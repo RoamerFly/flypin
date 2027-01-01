@@ -38,6 +38,7 @@ internal static class Recognition
         tableLayout = null;
         string path = Path.Combine(Portable.Temp, "flypin-ocr-" + Guid.NewGuid().ToString("N") + ".png");
         string layout = path + ".json";
+        string original = path + ".original.png";
         try
         {
             double factor = Math.Min(2.0, Math.Min(4000.0 / source.Width, 4000.0 / source.Height));
@@ -57,9 +58,22 @@ internal static class Recognition
                     File.WriteAllText(layout, tableLayout.OcrBounds(), new UTF8Encoding(false));
                 }
             }
+            // Large glyphs can lose detail in the OCR engine after the small-text enlargement.
+            bool compareOriginal = !table && factor > 1;
+            if (compareOriginal)
+            {
+                using (var native = new Bitmap(source.Width, source.Height))
+                using (var graphics = Graphics.FromImage(native))
+                {
+                    graphics.Clear(Color.White);
+                    graphics.DrawImageUnscaled(source, 0, 0);
+                    native.Save(original, ImageFormat.Png);
+                }
+            }
             string worker = Path.Combine(Portable.Root, "ocr", "ocr.cjs");
             var info = new ProcessStartInfo(Portable.Tool("node"), "\"" + worker + "\" \"" + path + "\"" +
-                                                                       (table ? " \"" + layout + "\"" : "")) {
+                                                                       (table ? " \"" + layout + "\"" :
+                                                                        compareOriginal ? " \"\" \"" + original + "\"" : "")) {
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
@@ -88,6 +102,8 @@ internal static class Recognition
         {
             if (File.Exists(path))
                 File.Delete(path);
+            if (File.Exists(original))
+                File.Delete(original);
             if (File.Exists(layout))
                 File.Delete(layout);
         }

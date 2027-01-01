@@ -17,7 +17,11 @@ settings.write_text("<Preferences><Delay>3</Delay></Preferences>")
 old = settings.read_bytes()
 ranges = data/"capture-regions-v2.txt"
 folder = data/"history"
-process = sp.Popen(["./FlyPin.Save"])
+# A normal boot is tray-only. Open an explicit, unrelated document so the
+# test also checks that an active workbench survives the capture.
+draft = ui.Image.new("RGB",(187,93),(255,139,95))
+draft.save("source.png")
+process = sp.Popen(["./FlyPin.Save","source.png"])
 
 
 def focus(name):
@@ -40,25 +44,25 @@ def paint(color):
 
 try:
     paint(0x114422)
-    focus("保存图片")
+    focus("截图与复拍")
     key("alt+1")
-    focus("延时截图")
+    focus("自定义截图")
     key("Escape")
-    focus("保存图片")
+    focus("截图与复拍")
     key("alt+1")
-    focus("延时截图")
+    focus("自定义截图")
     key("Return")
-    focus("截图倒计时")
+    focus("延时截图")
     key("Escape")
-    focus("保存图片")
+    focus("截图与复拍")
     ui.flush(3.5)
     assert not ranges.exists() and not list(folder.glob("*.flypin"))
     print("PASS cancel dialog and countdown")
     key("alt+1")
-    focus("延时截图")
+    focus("自定义截图")
     start = time.monotonic()
     key("Return")
-    focus("截图倒计时")
+    focus("延时截图")
     ui.flush(.6)
     paint(0x224488)
     focus("选择截图区域")
@@ -66,13 +70,11 @@ try:
     ui.move(80,80)
     ui.button(1,1)
     ui.move(400,240)
-    sp.run(["xdotool","keydown","Shift_L"],check=True)
     ui.button(1,0)
-    sp.run(["xdotool","keyup","Shift_L"],check=True)
     ui.flush(.2)
     focus("选择截图区域")
     key("Right","Down","ctrl+Left","ctrl+Down","shift+Right","shift+Up","Return")
-    focus("保存图片")
+    focus("截图与复拍")
     assert ranges.read_text().splitlines() == ["80,82,320,160"], ranges.read_text()
     path, = folder.glob("*.flypin")
     with ZipFile(path) as archive:
@@ -81,25 +83,25 @@ try:
         image = ui.Image.open(io.BytesIO(archive.read("baseline.png"))).convert("RGB")
         assert image.size == (320,160) and image.getcolors() == [(51200,(34,68,136))]
     assert settings.read_bytes() == old
-    print("PASS delayed frame, Shift preview, movement, expansion and contraction")
+    print("PASS delayed frame, staged preview, movement, expansion and contraction")
     key("F1")
     focus("选择截图区域")
     key("r","Left","Escape")
-    focus("保存图片")
+    focus("截图与复拍")
     assert ranges.read_text().splitlines() == ["80,82,320,160"]
     assert list(folder.glob("*.flypin")) == [path]
     print("PASS immediate F1 and recalled region adjustment cancellation")
     key("alt+1")
-    focus("延时截图")
+    focus("自定义截图")
     key("ctrl+a","6","1","Return")
-    focus("延时截图")
+    focus("自定义截图")
     key("ctrl+a","0")
     start = time.monotonic()
     key("Return")
     focus("选择截图区域")
     assert time.monotonic()-start < 3
     key("Escape")
-    focus("保存图片")
+    focus("截图与复拍")
     assert settings.read_bytes() == old and list(folder.glob("*.flypin")) == [path]
     print("PASS 61 rejected, zero seconds skips countdown, no legacy changes")
 finally:

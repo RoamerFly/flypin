@@ -105,7 +105,7 @@ def exercise(app, output, repeat_fixture, sample):
                     images.add(capture.size)
                     assert capture.convert("RGB").getcolors() == [(capture.width*capture.height,(29,106,141))]
         assert images == {(320,140),(640,280)}
-        print("PASS new baseline, negative origin, scaled rebind, preserved archive pixels and cancellation")
+        print("PASS new baseline, negative origin, exact-size rebind, preserved archive pixels and cancellation")
         copies = hashes(output/"env/data/history")
         assert len(copies) == 2 and set(copies.values()) == {before["z.FLYPIN"],before["old.flypin"]}
         print("PASS exact copies, concurrent and repeated import, cancelled and invalid imports")

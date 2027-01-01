@@ -48,6 +48,7 @@ internal static class ImageSaveSmoke
     }
     static int Run(string[] args)
     {
+        bool headless=args.Length==2 && args[1]=="--no-show";
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         output=Path.GetFullPath(args[0]);Directory.CreateDirectory(output);
         app=Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"FlyPin.exe"));
@@ -59,7 +60,7 @@ internal static class ImageSaveSmoke
             }
             using(var window=Window(original)){
                 ((TextBox)Field(window,"folder")).Text=Path.Combine(output,"记住目录");
-                Capture(window,"save-window.png");
+                if(!headless)Capture(window,"save-window.png");
                 ((NumericUpDown)Field(window,"width")).Value=240;
                 Check(((NumericUpDown)Field(window,"height")).Value==160,"Aspect ratio lock");
                 ((TextBox)Field(window,"filename")).Text="尺寸检查_%literal%";
@@ -97,14 +98,26 @@ internal static class ImageSaveSmoke
                 Check(((Label)Field(window,"error")).Text.Length>0,"Visible invalid filename error");
                 var theme=app.GetType("FlyPinTheme");
                 app.GetType("Aurora").GetMethod("ApplyTheme",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{Enum.Parse(theme,"Dark"),window});
-                window.ClientSize=new Size(920,650);Capture(window,"save-window-small-dark.png");
+                window.ClientSize=new Size(920,650);if(!headless)Capture(window,"save-window-small-dark.png");
             }
+            var profile=Path.Combine(output,"env","data","image-save.xml");
+            var previous=File.ReadAllBytes(profile);
+            using(var window=Window(original))
+            using(var held=File.Open(profile+".lock",FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
+                ((TextBox)Field(window,"folder")).Text=Path.Combine(output,"历史被占用");
+                ((TextBox)Field(window,"filename")).Text="独立导出";
+                Save(window);
+                Check(window.DialogResult==DialogResult.OK && (bool)Field(window,"historyFailed"),"Image success and separate history warning");
+                var path=(string)Field(window,"SavedPath");
+                using(var saved=new Bitmap(path))Check(saved.Size==original.Size,"Decode image despite locked profile");
+            }
+            Check(previous.SequenceEqual(File.ReadAllBytes(profile)),"Locked history changed");
             Check(original.Size==new Size(480,320) && original.GetPixel(0,0).A==0,"Original bitmap unchanged");
         }
         Check(!Directory.GetFiles(output,"*.tmp",SearchOption.AllDirectories).Any(),"No temporary files remain");
         var hookError=app.GetType("CapturePrivacy").GetField("LastHookError",BindingFlags.Static|BindingFlags.NonPublic).GetValue(null);
         Check(hookError==null,"Native callback error: "+hookError);
-        File.WriteAllText(Path.Combine(output,"result.txt"),"PASS: rendered dialog; PNG dimensions, alpha and pixels; JPEG encoding/white background; percent and aspect lock; rotation/crop dimensions; literal filenames; invalid-name error; remembered folder; original unchanged; no temporary files.");
+        File.WriteAllText(Path.Combine(output,"result.txt"),(headless?"PASS hidden controls":"PASS rendered dialog")+"; locked history preserves export; PNG dimensions, alpha and pixels; JPEG encoding/white background; percent and aspect lock; rotation/crop dimensions; literal filenames; invalid-name error; remembered folder; original unchanged; no temporary files.");
         return 0;
     }
 }

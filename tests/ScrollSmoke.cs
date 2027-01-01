@@ -23,6 +23,23 @@ internal static class ScrollSmoke
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window,uint message,IntPtr w,string text);
     [DllImport("user32")] static extern bool PostMessage(IntPtr window,int message,IntPtr w,IntPtr l);
     [DllImport("dwmapi.dll")] static extern int DwmFlush();
+    [StructLayout(LayoutKind.Sequential)]
+    struct CursorInfo
+    {
+        public int Size, Flags;
+        public IntPtr Handle;
+        public Point Position;
+    }
+    [DllImport("user32")] static extern bool GetCursorInfo(ref CursorInfo info);
+    static void RecordPointer(string phase, Rectangle area)
+    {
+        var info = new CursorInfo { Size = Marshal.SizeOf(typeof(CursorInfo)) };
+        Check(GetCursorInfo(ref info), "Cannot read pointer state");
+        var relative = new Point(info.Position.X - area.X, info.Position.Y - area.Y);
+        File.AppendAllText(Path.Combine(output, "pointer.txt"),
+            phase + " relative=" + relative + " flags=" + info.Flags + " handle=" + info.Handle +
+            " size=" + SystemInformation.CursorSize + Environment.NewLine);
+    }
     static string output;
     static void Check(bool result, string text)
     {
@@ -321,6 +338,7 @@ internal static class ScrollSmoke
 
     static void Run(Form app, bool horizontal, bool trim = false, bool large = false, bool quick = false, bool presentation = false, bool upward = false)
     {
+        var initialPointer = Cursor.Position;
         string name = horizontal ? "horizontal" : "vertical";
         string directFile = quick ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"env/data/quicks/long-330x361.png")
                                   : Path.Combine(output,"vertical-direct.png");
@@ -430,7 +448,11 @@ internal static class ScrollSmoke
                         SendMessage(docWindow, 0x20a, (IntPtr)(120 << 16), Coordinates(area.Location));
                         return;
                     }
-                    if (presentation) Cursor.Position = new Point(area.Left + 142, area.Top + 75);
+                    if (presentation)
+                    {
+                        DesktopPointer.MoveTo(new Point(area.Left + 142, area.Top + 75));
+                        RecordPointer("start", area);
+                    }
                     state = 2;
                     auto.Checked = true;
                 }
@@ -439,6 +461,7 @@ internal static class ScrollSmoke
                     state = 2;
                     auto.Checked = true;
                 }
+                if (presentation && state == 2) RecordPointer(auto.Checked ? "scroll" : "stop", area);
                 if (state == 2 && !auto.Checked)
                 {
                     var status = form.Controls.Find("progress", true).Single();
@@ -549,7 +572,11 @@ internal static class ScrollSmoke
                         }
                     if (presentation)
                     {
-                        Check(cursorPixels > 12, "missing final pointer");
+                        if (cursorPixels <= 12)
+                        {
+                            var samples = File.ReadAllLines(Path.Combine(output,"pointer.txt"));
+                            throw new InvalidOperationException("missing final pointer: " + samples.First() + " / " + samples.Last());
+                        }
                         File.AppendAllText(Path.Combine(output, "scroll.txt"),
                             "PASS: external blue pointer overlay removed; all " + cursorPixels +
                             " changed pixels confined to the single pointer at its final document position.\r\n");
@@ -573,6 +600,7 @@ internal static class ScrollSmoke
         }
         finally
         {
+            Cursor.Position = initialPointer;
             if (!target.HasExited)
             {
                 target.CloseMainWindow();
@@ -700,6 +728,7 @@ internal static class ScrollSmoke
     static int Main(string[] args)
     {
         output = args[args.Length - 1];
+        if (args[0] != "fixture") SmokeMetrics.Start(output, args.Length == 1 ? "scroll" : args[0]);
         try
         {
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);

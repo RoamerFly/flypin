@@ -375,16 +375,50 @@ internal static class MediaChecks
             }
         }
     }
-    public static void Run(string output)
+    public static void Components(string output)
     {
         Directory.CreateDirectory(output);
+        var audio = typeof(NAudio.Wave.WaveFormat).Assembly;
+        var barcode = typeof(ZXing.BarcodeWriter).Assembly;
+        var wasapi = typeof(NAudio.Wave.WasapiOut).Assembly;
+        Check(audio.GetName().Name == "NAudio.Core" && audio.Location.Length == 0 &&
+              wasapi.GetName().Name == "NAudio.Wasapi" && wasapi.Location.Length == 0, "未使用内置音频组件");
+        Check(barcode.GetName().Name == "zxing" && barcode.Location.Length == 0, "未使用内置二维码组件");
+        // Exercise the real codec without opening a microphone or an output device.
+        var samples = new byte[3200];
+        new Random(6172).NextBytes(samples);
+        var path = Path.Combine(output, "sample.wav");
+        using (var writer = new NAudio.Wave.WaveFileWriter(path, new NAudio.Wave.WaveFormat(16000, 16, 1)))
+            writer.Write(samples, 0, samples.Length);
+        using (var reader = new NAudio.Wave.WaveFileReader(path))
+        {
+            var decoded = new byte[samples.Length];
+            Check(reader.WaveFormat.SampleRate == 16000 && reader.WaveFormat.BitsPerSample == 16 &&
+                reader.WaveFormat.Channels == 1 && reader.Length == samples.Length &&
+                reader.Read(decoded, 0, decoded.Length) == samples.Length, "音频格式错误");
+            for (int i = 0; i < samples.Length; i++) Check(samples[i] == decoded[i], "音频样本不一致");
+        }
+        // 42 pt at 100% and 125% DPI. Keep both fixtures stable across machines.
+        foreach (int pixels in new[] { 56, 70 })
+        using (var sample = new Bitmap(480, 120))
+        using (var graphics = Graphics.FromImage(sample))
+        using (var font = new Font("Microsoft YaHei", pixels, GraphicsUnit.Pixel))
+        {
+            graphics.Clear(Color.White);
+            graphics.DrawString("截图验证", font, Brushes.Black, 25, 20);
+            string name = pixels == 56 ? "ocr" : "ocr-large";
+            sample.Save(Path.Combine(output, name + ".png"), ImageFormat.Png);
+            var text = Recognition.Read(sample, false);
+            File.WriteAllText(Path.Combine(output, name + ".txt"), text);
+            Check(text.Replace(" ", "").Contains("截图验证"), "离线中文识别失败");
+        }
         using (var qr = new ZXing
                             .BarcodeWriter { Format = ZXing.BarcodeFormat.QR_CODE,
                                              Options = new ZXing.Common.EncodingOptions { Width = 240, Height = 240 } }
                             .Write("FlyPin offline 6172"))
             Check(Workbench.DecodeCode(qr) == "FlyPin offline 6172", "二维码读回失败");
         using (var table = new Bitmap(485, 128)) using (var g = Graphics.FromImage(table)) using (
-            var font = new Font("Arial", 24))
+            var font = new Font("Arial", 32, GraphicsUnit.Pixel))
         {
             g.Clear(Color.White);
             for (int x = 2; x <= 482; x += 160)
@@ -394,12 +428,18 @@ internal static class MediaChecks
             var values = new[] { "120", "350", "814", "720", "560", "948" };
             for (int i = 0; i < values.Length; i++)
                 g.DrawString(values[i], font, Brushes.Black, 15 + 160 * (i % 3), 10 + 60 * (i / 3));
+            table.Save(Path.Combine(output, "table.png"), ImageFormat.Png);
             string cells = Recognition.Read(table, true);
             File.WriteAllText(Path.Combine(output, "table.tsv"), cells);
             Check(cells.Replace("\r", "").Replace(" ", "") == "120\t350\t814\n720\t560\t948",
                   "表格单元格读回：" + cells);
             TableGrid.Save(Path.Combine(output, "table.xlsx"), cells);
         }
+    }
+
+    public static void Run(string output)
+    {
+        Components(output);
         using (var page = new Bitmap(360, 800)) using (var g = Graphics.FromImage(page)) using (
             var font = new Font("Microsoft YaHei UI", 24, FontStyle.Bold))
         {

@@ -17,7 +17,7 @@ internal enum RecordingOverlay
 
 internal sealed class RecordingSession : IDisposable
 {
-    internal const int Fps = 12;
+    internal const int Fps = RecordingExport.Fps;
     sealed class Clip
     {
         public string File;
@@ -205,44 +205,12 @@ internal sealed class RecordingSession : IDisposable
         File.WriteAllText(manifest, list.ToString(), new UTF8Encoding(false));
         string temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file)),
                                    ".flypin-" + Guid.NewGuid().ToString("N") + ext);
-        string rate = Num(Fps * speed);
-        string filter = "[0:v]trim=start_frame=" + first + ":end_frame=" + end + ",settb=1/48000,setpts=N/(" + rate +
-                        "*TB):strip_fps=1";
-        filter += Decorations(overlay, end - first, speed, 0);
-        string codec;
-        switch (ext)
-        {
-        case ".mp4":
-            filter += ",pad=ceil(iw/2)*2:ceil(ih/2)*2[v]";
-            codec = "-c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -movflags +faststart";
-            break;
-        case ".gif":
-            filter += ",split[x][y];[x]palettegen=stats_mode=single[p];[y][p]paletteuse=new=1[v]";
-            codec = "-loop 0";
-            break;
-        case ".webp":
-            filter += "[v]";
-            codec = "-c:v libwebp_anim -quality 80 -loop 0";
-            break;
-        default:
-            throw new ArgumentException("选择 MP4、GIF 或 WebP。");
-        }
-        string audio = "-an";
-        if (ext == ".mp4" && (options.Microphone || options.SystemAudio))
-        {
-            string tempo = speed < 0.5 ? "atempo=0.5,atempo=" + Num(speed / 0.5)
-                           : speed > 2 ? "atempo=2,atempo=" + Num(speed / 2)
-                                       : "atempo=" + Num(speed);
-            filter += ";[0:a]atrim=start=" + Num(first / (double)Fps) + ":end=" + Num(end / (double)Fps) +
-                      ",asetpts=PTS-STARTPTS," + tempo + ",apad[a]";
-            audio = "-map \"[a]\" -c:a aac -b:a 160k";
-        }
+        // The bundled Windows FFmpeg 8.1.1 supports setpts:strip_fps.
+        string args = RecordingExport.Arguments(manifest, temp, first, end, speed,
+            options.Microphone || options.SystemAudio, Decorations(overlay, end - first, speed, 0), true);
         try
         {
-            RunEncoder("-f concat -safe 1 -i " + Quote(manifest) + " -filter_complex " + Quote(filter) +
-                           " -map \"[v]\" " + audio + " -r " + rate + " -fps_mode cfr " + codec + " -t " +
-                           Num((end - first) / (Fps * speed)) + " " + Quote(temp),
-                       null, cancel);
+            RunEncoder(args, null, cancel);
             if (!File.Exists(temp) || new FileInfo(temp).Length < 32)
                 throw new IOException("编码器没有生成文件。");
             cancel.ThrowIfCancellationRequested();

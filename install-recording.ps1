@@ -5,9 +5,18 @@ $bin = (New-Item -ItemType Directory -Force (Join-Path $runtime 'bin')).FullName
 $licenses = (New-Item -ItemType Directory -Force (Join-Path $runtime 'licenses')).FullName
 $temp = (New-Item -ItemType Directory -Force (Join-Path $runtime 'temp')).FullName
 $target = Join-Path $bin 'ffmpeg.exe'
+$notice = Join-Path $licenses 'FFmpeg-LICENSE.txt'
+$encoderHash = '09948D4CDD0650DA6FF5A87577469F2A218DC2615AE379F8F734D24C49DE0F73'
+$noticeHash = '8CEB4B9EE5ADEDDE47B31E975C1D90C73AD27B6B165A1DCD80C7C545EB65B903'
+$repairNotice = $false
 if (Test-Path -LiteralPath $target) {
-    Write-Output "Recording component already present at $target"
-    return
+    # A custom encoder has its own notices. Only repair our exact pinned build.
+    if ((Get-FileHash -LiteralPath $target).Hash -ne $encoderHash -or
+        ((Test-Path -LiteralPath $notice -PathType Leaf) -and (Get-FileHash -LiteralPath $notice).Hash -eq $noticeHash)) {
+        Write-Output "Recording component already present at $target"
+        return
+    }
+    $repairNotice = $true
 }
 $stage = (New-Item -ItemType Directory (Join-Path $temp ('ffmpeg-' + [guid]::NewGuid().ToString('N')))).FullName
 try {
@@ -46,11 +55,14 @@ try {
         throw 'FFmpeg download SHA-256 does not match the upstream archive.'
     }
     $candidate = Join-Path $stage 'bin/ffmpeg.exe'
-    if ((Get-FileHash -LiteralPath $candidate).Hash -ne '09948D4CDD0650DA6FF5A87577469F2A218DC2615AE379F8F734D24C49DE0F73') {
+    if ((Get-FileHash -LiteralPath $candidate).Hash -ne $encoderHash) {
         throw 'FFmpeg executable SHA-256 mismatch.'
     }
-    Copy-Item -LiteralPath (Join-Path $stage 'LICENSE') -Destination (Join-Path $licenses 'FFmpeg-LICENSE.txt')
-    [IO.File]::Move($candidate, $target)
+    if ((Get-FileHash -LiteralPath (Join-Path $stage 'LICENSE')).Hash -ne $noticeHash) {
+        throw 'FFmpeg license SHA-256 mismatch.'
+    }
+    Copy-Item -LiteralPath (Join-Path $stage 'LICENSE') -Destination $notice -Force
+    if (!$repairNotice) { [IO.File]::Move($candidate, $target) }
     Write-Output "Recording component installed at $target"
 } finally {
     if ($stage.StartsWith($temp.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {

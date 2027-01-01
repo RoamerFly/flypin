@@ -1,0 +1,15 @@
+<Project>
+  <!-- Pass only to the isolated picker check, never to a package build. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <StartupObject Condition="'$(CheckSelectionText)' != 'true'">FlyPin.Desktop.RegionPicker</StartupObject>
+    <StartupObject Condition="'$(CheckSelectionText)' == 'true'">FlyPin.Desktop.OcrWindow</StartupObject>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <Compile Condition="'$(CheckSelectionText)' != 'true' and '$(CheckSelectionMedia)' != 'true' and '$(CheckRegionPages)' != 'true'" Include="$(MSBuildThisFileDirectory)Picker.cs" />
+    <Compile Condition="'$(CheckSelectionText)' != 'true' and '$(CheckSelectionMedia)' != 'true' and '$(CheckRegionPages)' != 'true'" Include="$(MSBuildThisFileDirectory)RegionInkChecks.cs" />
+    <Compile Condition="'$(CheckSelectionText)' != 'true' and '$(CheckSelectionMedia)' == 'true'" Include="$(MSBuildThisFileDirectory)SelectionMedia.cs" />
+    <Compile Condition="'$(CheckRegionPages)' == 'true'" Include="$(MSBuildThisFileDirectory)RegionPagesChecks.cs" />
+    <Compile Condition="'$(CheckSelectionText)' == 'true'" Include="$(MSBuildThisFileDirectory)SelectionText.cs" />
+  </ItemGroup>
+</Project>

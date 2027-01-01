@@ -19,6 +19,13 @@ $notes = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $NotesPath).Path).Tri
 if (!$notes -or $notes.Length -gt 22000) { throw 'The update requires release notes of at most 22000 characters.' }
 $assembly = [Reflection.AssemblyName]::GetAssemblyName($source)
 if ($assembly.Name -ne 'FlyPin' -or $assembly.Version.ToString(3) -ne $Version) { throw 'The program does not match the requested FlyPin version.' }
+# Keep the same ordered component list as package.ps1 and ComponentRepair.Files.
+$runtime = 'env/bin/ffmpeg.exe','env/bin/node.exe','env/ocr/ocr.cjs',
+           'env/ocr/tesseract-core-lstm.js','env/ocr/tesseract-core-lstm.wasm',
+           'env/ocr/models/chi_sim.traineddata','env/ocr/models/eng.traineddata'
+$componentHashes = foreach ($file in $runtime) {
+    (Get-FileHash -LiteralPath (Join-Path (Split-Path $source) $file) -Algorithm SHA256).Hash
+}
 $signedBytes = $null
 $rsa = [Security.Cryptography.RSA]::Create()
 $verifier = [Security.Cryptography.RSA]::Create()
@@ -38,6 +45,7 @@ try {
         channel = 'windows-x64-portable'
         version = $Version
         minimumVersion = $MinimumVersion
+        componentHashes = $componentHashes
         asset = $asset
         length = $size
         sha256 = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -80,8 +80,12 @@ int main(int argc,char **argv) {
                     NSPasteboard *board=NSPasteboard.generalPasteboard;
                     if ([a[0] isEqual:@"source"]) {
                         puts(pixels([NSData dataWithContentsOfFile:@"source.png"],@"source.rgba")?"ok":"bad-source");
-                    } else if (pid<=1 || proc_pidpath(pid,path,sizeof(path))<=0 ||
-                               strcmp(path,expected.fileSystemRepresentation)) {
+                    } else if (pid<=1 || proc_pidpath(pid,path,sizeof(path))<=0) {
+                        puts("wrong-process");
+                    } else if ([a[0] isEqual:@"find"] && !strcmp(path,"/usr/bin/sandbox-exec")) {
+                        puts("pending");
+                    } else if (strcmp(path,expected.fileSystemRepresentation)) {
+                        fprintf(stderr,"Unexpected executable %s instead of %s\n",path,expected.fileSystemRepresentation);
                         puts("wrong-process");
                     } else if ([a[0] isEqual:@"copy"]) {
                         NSInteger current=board.changeCount;

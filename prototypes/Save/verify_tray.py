@@ -142,9 +142,9 @@ with sp.Popen(["./FlyPin.Save"]) as app:
             ui.flush(.3)
 
         def custom():
-            dialog = ui.window("自定义 / 延时截图")[0]
+            dialog = ui.window("自定义截图")[0]
             click("截图并复制")
-            assert ui.window("自定义 / 延时截图")[0] == dialog
+            assert ui.window("自定义截图")[0] == dialog
             cards.key(dialog,"Escape")
             assert ui.window("保存图片")[0] == editor
 

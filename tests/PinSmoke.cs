@@ -547,6 +547,7 @@ internal static partial class PinSmoke
     {
         int code = 1;
         output = args[1];
+        SmokeMetrics.Start(output, args[0]);
         try
         {
 

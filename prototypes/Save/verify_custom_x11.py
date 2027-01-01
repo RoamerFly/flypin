@@ -19,7 +19,11 @@ prefs.write_text("""<Preferences><Delay>5</Delay><CaptureSetup>
 original = prefs.read_bytes()
 config = data/"capture-setup.json"
 folder = data/"history"
-process = sp.Popen(["./FlyPin.Save"])
+# A normal boot is tray-only. Open an explicit, unrelated document so the
+# test also checks that an active workbench survives the capture.
+draft = ui.Image.new("RGB",(187,93),(255,139,95))
+draft.save("source.png")
+process = sp.Popen(["./FlyPin.Save","source.png"])
 
 
 def focus(name):
@@ -36,8 +40,8 @@ def key(*keys):
 
 def setup():
     key("alt+1")
-    focus("延时截图")
-    _,w,h,x,y = ui.window("延时截图")
+    focus("自定义截图")
+    _,w,h,x,y = ui.window("自定义截图")
     if os.environ.get("DIALOG"):
         ui.grab_area(x,y,w,h).save(os.environ["DIALOG"])
     return x,y
@@ -50,7 +54,7 @@ def paint(color):
 
 
 def check(n,rect,rgb):
-    focus("保存图片")
+    focus("截图与复拍")
     paths = sorted(folder.glob("*.flypin"))
     assert len(paths) == n,paths
     with ZipFile(paths[-1]) as archive:
@@ -67,11 +71,11 @@ def check(n,rect,rgb):
 
 
 try:
-    focus("保存图片")
+    focus("截图与复拍")
     paint(0x114422)
     setup()
     key("Escape")
-    focus("保存图片")
+    focus("截图与复拍")
     assert not config.exists()
     setup()
     key("Return")
@@ -81,21 +85,22 @@ try:
     ui.move(175,170)
     ui.button(1,0)
     key("ctrl+Down","Right","Return")
-    editor = check(1,(100,95,322,161),(17,68,34))
+    check(1,(100,95,322,161),(17,68,34))
     assert json.loads(config.read_text())["LockRatio"]
     paint(0x8844cc)
     x,y = setup()
-    ui.click(x+375,y+328)
+    ui.click(x+330,y+238)
     ui.flush(1.25)
     direct = check(2,(80,80,320,160),(136,68,204))
     png = sp.check_output(["xclip","-selection","clipboard","-t","image/png","-o"],timeout=5)
     assert ui.Image.open(io.BytesIO(png)).convert("RGB").tobytes() == direct.tobytes()
-    _,w,h,x,y = ui.window("保存图片")
-    ui.click(x+w-145,y+h-42)
+    key("ctrl+s")
+    focus("保存图片")
+    key("ctrl+a","e","x","p","o","r","t","Return")
     ui.flush(.9)
-    saved, = Path.cwd().glob("FlyPin_*.png")
+    saved, = Path.cwd().glob("export.png")
     with ui.Image.open(saved) as image:
-        assert image.size == editor.size and image.convert("RGB").tobytes() == editor.tobytes()
+        assert image.size == draft.size and image.convert("RGB").tobytes() == draft.tobytes()
     setup()
     key("Return")
     focus("选择截图区域")
@@ -106,26 +111,26 @@ try:
     key("Return")
     check(3,(80,80,360,180),(136,68,204))
     x,y = setup()
-    ui.click(x+219,y+85)
+    ui.click(x+227,y+69)
     key("ctrl+a","minus","1","Return")
-    focus("延时截图")
+    focus("自定义截图")
     key("Escape")
-    focus("保存图片")
+    focus("截图与复拍")
     assert len(list(folder.glob("*.flypin"))) == 3
     assert json.loads(config.read_text())["X"] == 80
     x,y = setup()
-    ui.click(x+375,y+177)
-    ui.click(x+375,y+328)
+    ui.click(x+405,y+150)
+    ui.click(x+330,y+238)
     ui.flush(1.3)
     check(4,(80,80,160,320),None)
     process.terminate()
     process.wait(timeout=6)
-    process = sp.Popen(["./FlyPin.Save"])
-    focus("保存图片")
+    process = sp.Popen(["./FlyPin.Save","source.png"])
+    focus("截图与复拍")
     x,y = setup()
-    ui.click(x+470,y+40)
+    ui.click(x+470,y+28)
     key("Up","Return")
-    ui.click(x+220,y+220)
+    ui.click(x+220,y+193)
     ui.move(260,210)
     key("Return")
     focus("选择截图区域")

@@ -22,7 +22,7 @@ public class Preferences
     public bool NestedCaptureCursor=true, OcrDirectCopy;
     public SelectionMouseAction CaptureDoubleClick = SelectionMouseAction.Copy, CaptureMiddleClick;
     public bool CheckUpdatesOnStartup = true;
-    public bool HideFromCapture = true;
+    public bool HideFromCapture;
     public string SkippedUpdateVersion = "";
     public int GuideMode, MagnifierZoom=11;
     public bool GuideCursor=true, GuideCenter=true, GuideEdges=true, GuideMagnifier=true, GuideThirds;
@@ -149,7 +149,66 @@ public class Preferences
             return p;
         }
     }
-    public void Write(string path)
+    internal void LoadUpdatePreferences(string data)
+    {
+        try
+        {
+            CheckUpdatesOnStartup = PortableLaunch.ReadStartupCheck(data) ?? CheckUpdatesOnStartup;
+            SkippedUpdateVersion = PortableLaunch.ReadSkipped(data, SkippedUpdateVersion);
+        }
+        catch (Exception)
+        {
+            // A broken preference must not enable an automatic check.
+            CheckUpdatesOnStartup = false;
+        }
+    }
+
+    internal void WriteSettings(string path, Preferences previous)
+    {
+        var data = Path.GetDirectoryName(path);
+        string startup = Path.Combine(data, "update-startup.txt");
+        if (CheckUpdatesOnStartup == previous.CheckUpdatesOnStartup || (!File.Exists(startup) && !Directory.Exists(startup)))
+        {
+            Write(path);
+            return;
+        }
+        if (Directory.Exists(startup)) throw new IOException("更新设置路径被目录占用。");
+
+        // Keep the original XML until the cross-platform override is durable.
+        string backup = File.Exists(path) ? path + "." + Guid.NewGuid().ToString("N") + ".bak" : null;
+        WriteXml(path, backup);
+        try { PortableLaunch.SaveStartupCheck(data, CheckUpdatesOnStartup); }
+        catch
+        {
+            if (backup != null) File.Replace(backup, path, null);
+            else File.Delete(path);
+            throw;
+        }
+        if (backup != null)
+        {
+            try { File.Delete(backup); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    internal void SkipUpdate(string data, string version, bool managed)
+    {
+        string skip = Path.Combine(data, "update-skip.txt");
+        if (managed || File.Exists(skip) || Directory.Exists(skip))
+            PortableLaunch.Skip(data, version);
+        else
+        {
+            var changed = Copy();
+            changed.SkippedUpdateVersion = version;
+            changed.Write(Path.Combine(data, "settings.xml"));
+        }
+        SkippedUpdateVersion = version;
+    }
+
+    public void Write(string path) { WriteXml(path, null); }
+
+    void WriteXml(string path, string backup)
     {
         Validate();
         Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -158,7 +217,7 @@ public class Preferences
         {
             using (var f = File.Create(tmp)) new XmlSerializer(typeof(Preferences)).Serialize(f, this);
             if (File.Exists(path))
-                File.Replace(tmp, path, null);
+                File.Replace(tmp, path, backup);
             else
                 File.Move(tmp, path);
         }
@@ -173,6 +232,9 @@ public class Preferences
 internal partial class SettingsWindow : AuroraWindow
 {
     internal Action RequestUpdate;
+    internal Action RequestRollback;
+    internal bool RollbackAfterSave;
+    internal bool CheckPortableAfterSave;
     internal StagedUpdate PendingUpdate;
     internal Preferences Draft;
     internal bool AutoStart, ExplorerMenu, ExplorerMenuChanged;
@@ -365,7 +427,7 @@ internal partial class SettingsWindow : AuroraWindow
             Group("启动与窗口");
             Switch("关闭主窗口时收至托盘", Draft.CloseToTray, b => Draft.CloseToTray = b);
             Switch("录制隐形", Draft.HideFromCapture, b => Draft.HideFromCapture = b);
-            Info("默认开启：整屏录制和共享时隐藏 FlyPin 的全部窗口、问答弹窗、菜单和标注。关闭后允许采集；点击应用设置后生效。");
+            Info("默认关闭。开启后，截图、录屏和屏幕共享可能看不到 FlyPin 窗口、错误弹窗和标注。点击应用设置后生效。");
             Switch("登录 Windows 后启动", AutoStart, b => AutoStart = b);
             Switch("启动时检查更新", Draft.CheckUpdatesOnStartup, b => Draft.CheckUpdatesOnStartup = b);
             Switch("在资源管理器右键菜单中显示 FlyPin", ExplorerMenu, b => {
@@ -544,6 +606,12 @@ internal partial class SettingsWindow : AuroraWindow
             var update = new SoftButton { Text = "检查更新…", Primary = true, Enabled = RequestUpdate != null };
             update.Click += (s,e) => { if (RequestUpdate != null) RequestUpdate(); };
             Row("版本更新", update);
+            if (PortableLaunch.Managed)
+            {
+                var rollback = new SoftButton { Text = "检查旧版备份…", Enabled = RequestRollback != null };
+                rollback.Click += (s,e) => { if (RequestRollback != null) RequestRollback(); };
+                Row("版本回退", rollback);
+            }
             AboutLink("开发者", "RoamerFly", FlyPinInfo.Developer);
             AboutLink("项目主页", "在 GitHub 打开", FlyPinInfo.Repository);
             AboutLink("问题反馈", "查看与提交问题", FlyPinInfo.Repository + "/issues");

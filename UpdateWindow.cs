@@ -57,7 +57,7 @@ internal sealed class UpdateWindow : AuroraWindow
                 DialogResult = DialogResult.OK;
             else if (update == null)
                 await Check();
-            else if (update.MinimumVersion > FlyPinInfo.Version)
+            else if (update.RequiresPackage)
             {
                 try { Process.Start(new ProcessStartInfo(FlyPinInfo.Repository + "/releases/tag/v" + update.Version) { UseShellExecute = true }); }
                 catch (Exception ex) { state.Text = "无法打开下载页。" + ex.Message; }
@@ -103,8 +103,8 @@ internal sealed class UpdateWindow : AuroraWindow
     void ShowVersion(UpdateInfo available)
     {
         update = available;
-        bool portablePackage = update.MinimumVersion > FlyPinInfo.Version;
-        state.Text = portablePackage ? "新版 " + update.Version + " 需要更新运行组件，请下载便携 ZIP。"
+        bool portablePackage = update.RequiresPackage;
+        state.Text = portablePackage ? "新版 " + update.Version + " 需要完整安装包或便携 ZIP。"
                                      : "当前版本 " + FlyPinInfo.Version + "    ·    可更新至 " + update.Version;
         notes.Text = update.Notes.Replace("\r\n", "\n").Replace("\n", "\r\n");
         notes.Select(0, 0);

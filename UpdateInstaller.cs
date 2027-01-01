@@ -120,12 +120,14 @@ internal static class UpdateInstaller
                     if (catalog.Length > UpdateInfo.CatalogLimit)
                         throw new InvalidDataException("更新清单超出大小限制。");
                     var update = UpdateInfo.Read(File.ReadAllBytes(stage.Catalog));
-                    if (update.Version <= FlyPinInfo.Version || update.MinimumVersion > FlyPinInfo.Version)
+                    if (update.Version <= FlyPinInfo.Version || !update.CheckRuntime(root))
                         throw new InvalidDataException("更新版本或运行组件与当前安装不兼容。");
                     update.VerifyProgram(stage.Incoming);
                     WaitForOriginal(pid, ticks, target);
                     if (AssemblyName.GetAssemblyName(target).Version.ToString(3) != FlyPinInfo.Version.ToString(3))
                         throw new IOException("当前程序版本已变化，请重新检查更新。");
+                    if (!update.CheckRuntime(root))
+                        throw new InvalidDataException("运行组件已变化，请下载完整安装包或便携 ZIP。");
                     using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, stage.ReadyEvent))
                     {
                         File.Replace(stage.Incoming, target, stage.Backup);

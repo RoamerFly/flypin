@@ -4,6 +4,15 @@ using System.Windows.Forms;
 
 internal static class JadeDialog
 {
+    // A hotkey can re-enter capture through ShowDialog's message loop.
+    [ThreadStatic] static Action<string> retryFailed;
+
+    internal static void CaptureError(string message)
+    {
+        if (retryFailed != null) { retryFailed(message); return; }
+        Open(Form.ActiveForm, "截图", message, MessageBoxButtons.OK, null, captureError: true);
+    }
+
     public static DialogResult Show(string message, string title = "FlyPin", MessageBoxButtons buttons = MessageBoxButtons.OK)
     {
         return Show(Form.ActiveForm, message, title, buttons);
@@ -19,7 +28,18 @@ internal static class JadeDialog
             return Open(owner, title, label, MessageBoxButtons.OKCancel, edit) == DialogResult.OK ? edit.Text : "";
     }
 
-    static DialogResult Open(IWin32Window owner, string title, string message, MessageBoxButtons buttons, TextBox input)
+    internal static bool ConfirmRollback(string prompt)
+    {
+        return Open(Form.ActiveForm, "FlyPin 版本回退", prompt, MessageBoxButtons.YesNo, null, true) == DialogResult.Yes;
+    }
+
+    internal static DialogResult PortableOffer(string message, bool startup)
+    {
+        return Open(Form.ActiveForm, "FlyPin 便携更新", message, MessageBoxButtons.YesNo, null, false,
+            startup ? "查看更新" : "重启并更新");
+    }
+
+    static DialogResult Open(IWin32Window owner, string title, string message, MessageBoxButtons buttons, TextBox input, bool rollback = false, string update = null, bool captureError = false)
     {
         using (var dialog = new AuroraWindow { Text = title, Banner = title, ShowInTaskbar = false, MinimizeBox = false,
             MaximizeBox = false, FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -46,20 +66,31 @@ internal static class JadeDialog
             var foot = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
             grid.Controls.Add(foot, 0, input == null ? 1 : 2);
             bool binary = buttons == MessageBoxButtons.YesNo;
-            var accept = new SoftButton { Text = binary ? "是" : "确定", Size = new Size(85, 33),
+            var accept = new SoftButton { Text = update ?? (rollback ? "重启并回退" : binary ? "是" : "确定"), Size = new Size(rollback || update != null ? 116 : 85, 33),
                 Primary = true, DialogResult = binary ? DialogResult.Yes : DialogResult.OK };
             foot.Controls.Add(accept);
             dialog.AcceptButton = accept;
             if (buttons != MessageBoxButtons.OK)
             {
-                var cancel = new SoftButton { Text = binary ? "否" : "取消", Size = new Size(76, 33),
+                var cancel = new SoftButton { Text = binary && !rollback && update == null ? "否" : "取消", Size = new Size(76, 33),
                     DialogResult = binary ? DialogResult.No : DialogResult.Cancel };
                 foot.Controls.Add(cancel);
                 dialog.CancelButton = cancel;
+                if (update != null)
+                    foot.Controls.Add(new SoftButton { Text = "跳过此版本", Size = new Size(110,33), DialogResult = DialogResult.Ignore });
+                if (rollback || update != null) { dialog.AcceptButton = cancel; dialog.Shown += (s, e) => cancel.Focus(); }
             }
             else dialog.CancelButton = accept;
             dialog.Controls.Add(grid);
-            return dialog.ShowDialog(owner);
+            if (!captureError) return dialog.ShowDialog(owner);
+            int retries = 0;
+            retryFailed = detail => {
+                scroll.Controls[0].Text = "再次截图失败（" + (++retries) + "）：" + detail + "\n\n首次错误：" + message;
+                dialog.ClientSize = new Size(dialog.ClientSize.Width, Math.Max(dialog.ClientSize.Height, 196));
+                scroll.AutoScrollPosition = Point.Empty;
+            };
+            try { return dialog.ShowDialog(owner); }
+            finally { retryFailed = null; }
         }
     }
 }

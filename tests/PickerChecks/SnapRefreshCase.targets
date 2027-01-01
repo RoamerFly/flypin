@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <FlyPinCase>SnapRefreshCase</FlyPinCase>
+  </PropertyGroup>
+  <Import Project="DesktopCase.targets" />
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <StartupObject>FlyPin.Desktop.SnapTestEntry</StartupObject>
+  </PropertyGroup>
+</Project>

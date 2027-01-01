@@ -1,0 +1,69 @@
+--- a/hfs/catalog.c
++++ b/hfs/catalog.c
+@@ -302,0 +303 @@
++#include <iconv.h>
+@@ -304,9 +305,8 @@
+-  int count;
+-
+-  count = 0;
+-  while(ascii[count] != '\0') {
+-    unistr->unicode[count] = ascii[count];
+-    count++;
+-  }
+-
+-  unistr->length = count;
++  char* input = (char*)ascii;
++  char* output = (char*)unistr->unicode;
++  size_t remaining = strlen(ascii), available = sizeof(unistr->unicode);
++  iconv_t cd = iconv_open("UTF-16LE", "UTF-8");
++  ASSERT(cd != (iconv_t)-1, "iconv_open");
++  ASSERT(iconv(cd, &input, &remaining, &output, &available) != (size_t)-1 && !remaining, "utf8 filename");
++  iconv_close(cd);
++  unistr->length = (sizeof(unistr->unicode) - available) / 2;
+--- a/hfs/utility.c
++++ b/hfs/utility.c
+@@ -10,8 +10 @@
+-void printUnicode(HFSUniStr255* str) {
+-  int i;
+-
+-  for(i = 0; i < str->length; i++) {
+-    printf("%c", (char)(str->unicode[i] & 0xff));
+-  }
+-}
+-
++#include <iconv.h>
+@@ -19,11 +12,15 @@
+-  int i;
+-  char* toReturn;
+-
+-  toReturn = (char*) malloc(sizeof(char) * (str->length + 1));
+-
+-  for(i = 0; i < str->length; i++) {
+-    toReturn[i] = (char)(str->unicode[i] & 0xff);
+-  }
+-  toReturn[i] = '\0';
+-
+-  return toReturn;
++  char* input = (char*)str->unicode;
++  size_t remaining = str->length * 2, available = 3 * str->length;
++  char* output = malloc(available+1);
++  char* start = output;
++  iconv_t cd = iconv_open("UTF-8", "UTF-16LE");
++  ASSERT(cd != (iconv_t)-1, "iconv_open");
++  ASSERT(iconv(cd, &input, &remaining, &output, &available) != (size_t)-1 && !remaining, "utf16 filename");
++  *output = 0;
++  iconv_close(cd);
++  return start;
++}
++void printUnicode(HFSUniStr255* str) {
++  char* s = unicodeToAscii(str);
++  printf("%s",s);
++  free(s);
+--- a/dmg/dmglib.c
++++ b/dmg/dmglib.c
+@@ -134 +134 @@
+-	partitions = createApplePartitionMap((volumeHeader->totalBlocks * volumeHeader->blockSize)/SECTOR_SIZE, HFSX_VOLUME_TYPE);
++	partitions = createApplePartitionMap((volumeHeader->totalBlocks * volumeHeader->blockSize)/SECTOR_SIZE, volumeHeader->signature == HFSX_SIGNATURE ? HFSX_VOLUME_TYPE : "Apple_HFS");
+@@ -154 +154 @@
+-	resources = insertData(resources, "blkx", 2, "Mac_OS_X (Apple_HFSX : 3)", (const char*) blkx, sizeof(BLKXTable) + (blkx->blocksRunCount * sizeof(BLKXRun)), ATTRIBUTE_HDIUTIL);
++	resources = insertData(resources, "blkx", 2, volumeHeader->signature == HFSX_SIGNATURE ? "Mac_OS_X (Apple_HFSX : 3)" : "FlyPin (Apple_HFS : 3)", (const char*) blkx, sizeof(BLKXTable) + (blkx->blocksRunCount * sizeof(BLKXRun)), ATTRIBUTE_HDIUTIL);

@@ -1,22 +1,44 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
 internal static class Program
 {
+    // A browser download can mark extracted DLLs as remote. Use the exact
+    // assemblies verified by build.ps1, including after an EXE-only upgrade.
+    static readonly Lazy<Assembly> audioCore = new Lazy<Assembly>(() => LoadBundled("NAudio.Core"));
+    static readonly Lazy<Assembly> wasapi = new Lazy<Assembly>(() => LoadBundled("NAudio.Wasapi"));
+    static readonly Lazy<Assembly> barcode = new Lazy<Assembly>(() => LoadBundled("zxing"));
+
+    static Assembly LoadBundled(string name)
+    {
+        using (var stream = typeof(Program).Assembly.GetManifestResourceStream("FlyPin." + name + ".dll"))
+        {
+            if (stream == null) throw new FileNotFoundException("缺少内置组件 " + name);
+            using (var reader = new BinaryReader(stream))
+                return Assembly.Load(reader.ReadBytes(checked((int)stream.Length)));
+        }
+    }
+
+    static Assembly ResolveBundled(object sender, ResolveEventArgs args)
+    {
+        switch (new AssemblyName(args.Name).Name)
+        {
+            case "NAudio.Core": return audioCore.Value;
+            case "NAudio.Wasapi": return wasapi.Value;
+            case "zxing": return barcode.Value;
+            default: return null;
+        }
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
-        AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
-        {
-            string name = new System.Reflection.AssemblyName(e.Name).Name;
-            return name == "zxing" || name == "NAudio"
-                       ? System.Reflection.Assembly.LoadFrom(Path.Combine(Portable.Root, "lib", name + ".dll"))
-                       : null;
-        };
+        AppDomain.CurrentDomain.AssemblyResolve += ResolveBundled;
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         CapturePrivacy.InstallForCurrentThread();
@@ -38,7 +60,7 @@ internal static class Program
             JadeDialog.Show("无法创建 FlyPin 的 env 目录，请放到可写目录。\n" + ex.Message);
             return 1;
         }
-        if (args.Length == 2 && (args[0] == "--media-test" || args[0] == "--recording-test"))
+        if (args.Length == 2 && (args[0] == "--media-test" || args[0] == "--recording-test" || args[0] == "--component-test"))
         {
             var folder = Path.GetFullPath(args[1]);
             Directory.CreateDirectory(folder);
@@ -51,9 +73,16 @@ internal static class Program
                                       "PASS: WASAPI loopback, four camera positions, pause/resume/restart, trimmed and retimed audio/video, timers, progress overlay and quick MP4.");
                     return 0;
                 }
+                if (args[0] == "--component-test")
+                {
+                    MediaChecks.Components(folder);
+                    File.WriteAllText(Path.Combine(folder, "result.txt"),
+                        "PASS: embedded NAudio PCM round trip, embedded ZXing QR, offline Chinese OCR and six numeric cells.");
+                    return 0;
+                }
                 MediaChecks.Run(folder);
                 File.WriteAllText(Path.Combine(folder, "result.txt"),
-                                  "PASS: QR, live pin window and verified frozen frame, offline Chinese OCR, six numeric table cells, Word, " +
+                                  "PASS: NAudio, QR, live pin window and verified frozen frame, offline Chinese OCR, six numeric table cells, Word, " +
                                       "down-scroll pixel comparison, MP4/GIF/WebP capture.");
                 return 0;
             }
@@ -101,11 +130,13 @@ internal static class Program
             {
                 app.EnablePinSession();
                 app.FormClosed+=(s,e)=>context.ExitThread();
+                if (!PortableLaunch.Enter()) return 1;
                 var handle=app.Handle;
                 using(var receiver=new PinFileReceiver(app.QueueImageFile))
                 {
                     app.BeginInvoke((Action)(()=>{
                         app.StartDesktop();
+                        if (!PortableLaunch.Confirm()) { context.ExitThread(); return; }
                         if(updateToken!=null) UpdateInstaller.ConfirmReady(updateToken);
                         if(pinFile!=null) app.QueueImageFile(pinFile);
                     }));

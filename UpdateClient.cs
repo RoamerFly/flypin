@@ -31,6 +31,7 @@ internal sealed class UpdateInfo
         public string channel { get; set; }
         public string version { get; set; }
         public string minimumVersion { get; set; }
+        public string[] componentHashes { get; set; }
         public string asset { get; set; }
         public long length { get; set; }
         public string sha256 { get; set; }
@@ -39,6 +40,8 @@ internal sealed class UpdateInfo
 
     internal readonly Version Version, MinimumVersion;
     internal readonly string Asset, Digest, Notes;
+    readonly string[] components;
+    internal bool RequiresPackage { get; private set; }
     internal readonly long Length;
     internal readonly byte[] Catalog;
 
@@ -46,11 +49,20 @@ internal sealed class UpdateInfo
     {
         Version = version;
         MinimumVersion = minimum;
+        components = payload.componentHashes;
+        RequiresPackage = true;
         Asset = payload.asset;
         Digest = payload.sha256;
         Notes = payload.notes;
         Length = payload.length;
         Catalog = catalog;
+    }
+
+    internal bool CheckRuntime(string root)
+    {
+        // Older catalogs contain no component contract. Keep the full-package route.
+        RequiresPackage = MinimumVersion > FlyPinInfo.Version || !ComponentRepair.MatchesRuntime(root, components);
+        return !RequiresPackage;
     }
 
     internal static UpdateInfo Read(byte[] catalog)
@@ -141,7 +153,10 @@ internal sealed class UpdateClient
                 using (var stream = new MemoryStream())
                 {
                     await Copy(response, stream, UpdateInfo.CatalogLimit, null, timeout.Token);
-                    return UpdateInfo.Read(stream.ToArray());
+                    var update = UpdateInfo.Read(stream.ToArray());
+                    if (update.Version > FlyPinInfo.Version)
+                        await Task.Run(() => update.CheckRuntime(AppDomain.CurrentDomain.BaseDirectory), timeout.Token);
+                    return update;
                 }
             }
         }
@@ -149,8 +164,9 @@ internal sealed class UpdateClient
 
     internal async Task<StagedUpdate> Download(UpdateInfo update, IProgress<int> progress, CancellationToken cancel)
     {
-        if (update.Version <= FlyPinInfo.Version || update.MinimumVersion > FlyPinInfo.Version)
-            throw new InvalidDataException("此版本需要从 GitHub 下载便携包。");
+        if (update.Version <= FlyPinInfo.Version ||
+            !await Task.Run(() => update.CheckRuntime(AppDomain.CurrentDomain.BaseDirectory), cancel))
+            throw new InvalidDataException("运行组件不匹配，请下载完整安装包或便携 ZIP。");
         var stage = StagedUpdate.Create();
         try
         {
@@ -158,18 +174,7 @@ internal sealed class UpdateClient
             {
                 timeout.CancelAfter(TimeSpan.FromMinutes(5));
                 var uri = new Uri(FlyPinInfo.Repository + "/releases/download/v" + update.Version + "/" + update.Asset);
-                using (var response = await Get(uri, timeout.Token))
-                {
-                    response.EnsureSuccessStatusCode();
-                    var length = response.Content.Headers.ContentLength;
-                    if (length.HasValue && length.Value != update.Length)
-                        throw new InvalidDataException("更新文件大小与清单不符。");
-                    using (var destination = new FileStream(stage.Incoming, FileMode.CreateNew, FileAccess.Write,
-                                                           FileShare.None, 65536, true))
-                        await Copy(response, destination, update.Length,
-                                   progress == null ? (Action<long>)null : bytes => progress.Report((int)(bytes * 99 / update.Length)),
-                                   timeout.Token);
-                }
+                await ReceiveProgram(uri, update, stage.Incoming, progress, timeout.Token);
                 await Task.Run(() => update.VerifyProgram(stage.Incoming), timeout.Token);
                 timeout.Token.ThrowIfCancellationRequested();
                 File.WriteAllBytes(stage.Catalog, update.Catalog);
@@ -182,6 +187,92 @@ internal sealed class UpdateClient
         {
             stage.Cleanup();
             throw;
+        }
+    }
+
+    async Task ReceiveProgram(Uri uri, UpdateInfo update, string incoming, IProgress<int> progress, CancellationToken cancel)
+    {
+        // Only a signed catalog can select the prefix. Never append to a pre-existing file.
+        string cache = Path.Combine(Portable.Temp, "resume-" + update.Digest + ".part");
+        long offset = 0;
+        if (File.Exists(cache))
+        {
+            StagedUpdate.CheckLocal(cache);
+            offset = new FileInfo(cache).Length;
+            if (offset <= 0 || offset >= update.Length)
+            {
+                File.Delete(cache);
+                offset = 0;
+            }
+        }
+        var reply = await Get(uri, cancel, offset);
+        if (offset > 0 && reply.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
+        {
+            reply.Dispose();
+            offset = 0;
+            reply = await Get(uri, cancel);
+        }
+        using (var response = reply)
+        {
+            response.EnsureSuccessStatusCode();
+            if (response.StatusCode == HttpStatusCode.OK)
+                offset = 0; // Servers may ignore Range and return the complete asset.
+            else
+            {
+                var range = response.Content.Headers.ContentRange;
+                if (response.StatusCode != HttpStatusCode.PartialContent || offset == 0 || range == null ||
+                    !String.Equals(range.Unit, "bytes", StringComparison.OrdinalIgnoreCase) ||
+                    range.From != offset || range.To != update.Length - 1 || range.Length != update.Length)
+                {
+                    File.Delete(cache);
+                    throw new InvalidDataException("更新文件续传范围与清单不符。");
+                }
+            }
+            long remaining = update.Length - offset;
+            var length = response.Content.Headers.ContentLength;
+            if (length.HasValue && length.Value != remaining)
+                throw new InvalidDataException("更新文件大小与清单不符。");
+
+            bool receiving = false;
+            try
+            {
+                using (var destination = new FileStream(incoming, FileMode.CreateNew, FileAccess.Write,
+                                                        FileShare.None, 65536, true))
+                {
+                    if (offset > 0)
+                    {
+                        StagedUpdate.CheckLocal(cache);
+                        using (var prefix = File.OpenRead(cache))
+                        {
+                            if (prefix.Length != offset)
+                                throw new InvalidDataException("更新缓存已变化，请重试。");
+                            await prefix.CopyToAsync(destination, 65536, cancel);
+                        }
+                    }
+                    File.Delete(cache);
+                    receiving = true;
+                    await Copy(response, destination, remaining,
+                        progress == null ? (Action<long>)null : bytes => progress.Report((int)((offset + bytes) * 99 / update.Length)),
+                        cancel);
+                    if (destination.Length != update.Length)
+                        throw new EndOfStreamException("更新下载中断。");
+                }
+            }
+            catch
+            {
+                if (receiving)
+                {
+                    try
+                    {
+                        long saved = new FileInfo(incoming).Length;
+                        if (saved > 0 && saved < update.Length)
+                            File.Move(incoming, cache);
+                    }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+                throw;
+            }
         }
     }
 
@@ -208,7 +299,7 @@ internal sealed class UpdateClient
         }
     }
 
-    async Task<HttpResponseMessage> Get(Uri uri, CancellationToken cancel)
+    async Task<HttpResponseMessage> Get(Uri uri, CancellationToken cancel, long offset = 0)
     {
         for (int redirect = 0; redirect < 5; redirect++)
         {
@@ -216,7 +307,13 @@ internal sealed class UpdateClient
                 (uri.Host != "github.com" && uri.Host != "release-assets.githubusercontent.com" &&
                  uri.Host != "objects.githubusercontent.com"))
                 throw new InvalidDataException("更新下载地址不受信任。");
-            var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancel);
+            HttpResponseMessage response;
+            using (var request = new HttpRequestMessage(HttpMethod.Get, uri))
+            {
+                if (offset > 0)
+                    request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(offset, null);
+                response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel);
+            }
             int status = (int)response.StatusCode;
             if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308)
                 return response;

@@ -42,12 +42,12 @@ def frame(bounds, label, visible):
 
 app = sp.Popen(["./FlyPin.Save", str(source)])
 try:
-    editor = ui.window("保存图片")
+    editor = ui.window("截图与复拍")
     frame(editor, "editor", [0, 1, 2])
-    key(editor[0], "ctrl+p")
+    key(editor[0], "ctrl+shift+p")
     dialog = ui.window("打印预览")
     frame(dialog, "fit", [0, 1, 2])
-    print("PASS Ctrl+P shows complete fitted image on one sheet")
+    print("PASS Ctrl+Shift+P shows complete fitted image on one sheet")
     # Initial focus is the scale selector. No mouse clicks or accept keys.
     key(dialog[0], "Down")
     frame(dialog, "page1", [0])
@@ -60,7 +60,7 @@ try:
     print("PASS long image split at A4 boundaries, PageDown and PageUp show matching colours")
     key(dialog[0], "Escape")
     assert "打印预览" not in sp.check_output(["xwininfo", "-root", "-tree"], text=True)
-    assert ui.window("保存图片")[0] == editor[0]
+    assert ui.window("截图与复拍")[0] == editor[0]
     frame(editor, "returned", [0, 1, 2])
     assert source.read_bytes() == original and not list(home.rglob("*.pdf"))
     print("PASS Escape restores editor, source unchanged, no PDF written")

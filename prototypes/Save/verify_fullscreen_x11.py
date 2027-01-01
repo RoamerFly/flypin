@@ -38,7 +38,8 @@ def activate(handle):
 def check(app):
     data=app/"env/data"
     (data/"global-f1").write_text("1")
-    (data/"pause-fullscreen").write_text("1")
+    passive=os.environ.get("FLYPIN_TEST_FOCUS")=="passive"
+    (data/"pause-fullscreen").write_text("0" if passive else "1")
     (data/"shortcuts.json").write_text('["F1","","F6","","",""]')
     log=app/"target.log"
     with ExitStack() as stack:
@@ -51,9 +52,13 @@ def check(app):
         start("stdbuf","-oL","xev","-name","FlyPinTarget","-event","keyboard",
               stdout=stack.enter_context(log.open("w")))
         target=wait(lambda: window("FlyPinTarget"),"xev")
-        editor=start("./FlyPin.Save")
-        wait(lambda: window("保存图片"),"editor")
-        time.sleep(.7)
+        # A normal launch is tray-only. Use a visible command to synchronise
+        # startup and return to the tray before changing the target's state.
+        editor=start("./FlyPin.Save","--capture-custom")
+        setup=wait(lambda:window("自定义截图"),"custom capture startup")
+        activate(setup)
+        out("xdotool","key","Escape")
+        wait(lambda:not window("自定义截图"),"return to tray")
 
         def mode(full):
             action="add" if full else "remove"
@@ -72,20 +77,37 @@ def check(app):
             assert picker!=paused and count==(2 if paused else 0)
             if picker:
                 out("xdotool","key","Escape")
-                wait(lambda:window("保存图片"),"return after capture")
+                wait(lambda:"选择截图区域" not in out("xwininfo","-root","-tree"),"return after capture")
             activate(foreground)
             prior=log.read_text().count("keysym 0xffc3")
             out("xdotool","key","F6")
             time.sleep(.9)
-            custom=bool(window("自定义 / 延时截图"))
+            custom=bool(window("自定义截图"))
             count=log.read_text().count("keysym 0xffc3")-prior
             print("paused",paused,"F6 events",count,"custom",custom)
             assert custom!=paused and count==(2 if paused else 0)
             if custom:
-                activate(window("自定义 / 延时截图"))
+                activate(window("自定义截图"))
                 out("xdotool","key","Escape")
-                wait(lambda:"自定义 / 延时截图" not in out("xwininfo","-root","-tree"),"return after custom")
+                wait(lambda:"自定义截图" not in out("xwininfo","-root","-tree"),"return after custom")
             assert editor.poll() is None and (data/"global-f1").read_bytes()==b"1"
+
+        if passive:
+            mode(True)
+            out("xdotool","key","F1")
+            wait(lambda:"选择截图区域" in out("xwininfo","-root","-tree"),"passive picker")
+            time.sleep(.4)
+            assert int(out("xdotool","getactivewindow"))==int(target,16)
+            out("xdotool","mousemove","110","105","mousedown","1","mousemove","560","300","mouseup","1")
+            time.sleep(.3)
+            assert int(out("xdotool","getactivewindow"))==int(target,16)
+            assert "选择截图区域" in out("xwininfo","-root","-tree")
+            out("xdotool","click","3")
+            wait(lambda:"选择截图区域" not in out("xwininfo","-root","-tree"),"right-click cancellation")
+            assert int(out("xdotool","getactivewindow"))==int(target,16)
+            assert editor.poll() is None
+            print("PASS X11 passive fullscreen picker, mouse drag, right-click cancel, original foreground retained")
+            return
 
         mode(False)
         test_key(False)

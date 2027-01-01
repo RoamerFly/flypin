@@ -45,8 +45,10 @@ internal partial class Workbench
         }
         catch (Exception ex)
         {
+            prefs.CheckUpdatesOnStartup = false;
             JadeDialog.Show("配置读取失败，本次使用默认值。\n" + ex.Message, "FlyPin");
         }
+        prefs.LoadUpdatePreferences(Portable.Data);
         ApplyAppearance();
     }
     void ApplyAppearance()
@@ -90,7 +92,11 @@ internal partial class Workbench
         using (var dialog = new SettingsWindow(prefs, login))
         {
             if (translationArea.HasValue) dialog.FocusTranslation(translationArea.Value);
-            if (owner == null) dialog.RequestUpdate = () => CheckForUpdates(dialog);
+            if (owner == null)
+            {
+                dialog.RequestUpdate = () => CheckForUpdates(dialog);
+                dialog.RequestRollback = () => CheckForUpdates(dialog, rollback: true);
+            }
             var result = owner != null ? dialog.ShowDialog(owner) : Visible ? dialog.ShowDialog(this) : dialog.ShowDialog();
             if (result != DialogResult.OK)
                 return;
@@ -98,7 +104,7 @@ internal partial class Workbench
                 SetLogin(dialog.AutoStart);
             try
             {
-                dialog.Draft.Write(Preferences.FilePath);
+                dialog.Draft.WriteSettings(Preferences.FilePath, prefs);
             }
             catch
             {
@@ -114,6 +120,8 @@ internal partial class Workbench
             ApplyAppearance();
             Bind();
             status.Text = "设置已保存。";
+            if (dialog.CheckPortableAfterSave)
+                BeginInvoke((Action)(() => CheckPortableUpdate(dialog.RollbackAfterSave)));
             if (dialog.PendingUpdate != null)
             {
                 var update = dialog.PendingUpdate;
@@ -329,7 +337,9 @@ internal partial class Workbench
             else Run(Settings);
         }, capture:true);
         a.Add(new ToolStripSeparator());
+        Item(a, "检查与修复组件…", CheckComponents);
         Item(a, "检查更新…", () => CheckForUpdates(), capture: true);
+        if (PortableLaunch.Managed) Item(a, "回退到旧版…", () => CheckPortableUpdate(true), capture: true);
         Item(a, "使用说明",
              () => Process.Start(
                  new ProcessStartInfo("https://github.com/RoamerFly/flypin#readme") { UseShellExecute = true }));

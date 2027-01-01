@@ -230,7 +230,7 @@ def picker_test():
 
 def pinyin(expected, attached):
     assert run("ibus", "engine") == "libpinyin"
-    event("key", "--delay", 100, *"nihao", "space", "c", "e", "Escape", "Return",
+    event("key", "--delay", 100, *"nihao", "space", "c", "e", "Escape", "shift+Return",
           *"zhongguo", "space")
     question(attached)
     check_text(expected)

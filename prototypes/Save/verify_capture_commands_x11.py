@@ -42,7 +42,7 @@ ui.x.XMapWindow(ui.d,win)
 ui.flush(.25)
 app = start("--capture-custom")
 try:
-    modal = ui.window("自定义 / 延时截图")[0]
+    modal = ui.window("自定义截图")[0]
     ui.flush(.5)
     cards.key(modal,"Escape")
     ui.window("保存图片")
@@ -87,7 +87,7 @@ try:
     ui.x.XSetInputFocus(ui.d,question,2,0)
     ui.flush()
     forward("--capture-custom")
-    modal = ui.window("自定义 / 延时截图")[0]
+    modal = ui.window("自定义截图")[0]
     cards.key(modal,"Escape")
     ui.x.XSetInputFocus(ui.d,question,2,0)
     ui.flush()

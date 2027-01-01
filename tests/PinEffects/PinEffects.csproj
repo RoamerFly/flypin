@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <Compile Include="../../prototypes/Save/PinTransform.cs" />
+    <Compile Include="../../prototypes/Save/PinMark.cs" />
+    <Compile Include="../../prototypes/Save/PinLabel.cs" />
+    <Compile Include="../../prototypes/Save/MacWindowPixels.cs" />
+    <Compile Include="../../prototypes/Save/WindowPixelMap.cs" />
+    <Compile Include="../../prototypes/Save/LiveFrameBuffer.cs" />
+  </ItemGroup>
+</Project>
