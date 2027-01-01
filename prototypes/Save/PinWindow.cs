@@ -327,19 +327,16 @@ internal sealed partial class PinWindow : Window
         ScheduleSave();
     }
 
-    private void Center(int index, PixelRect? fallback = null, bool preserveSize = false)
+    private void Center(int index, PixelRect? fallback = null)
     {
         var screen = (fallback is PixelRect r ? Screens.ScreenFromPoint(r.Position) : null)
             ?? Screens.Primary ?? Screens.All.First();
         var bounds = fallback ?? screen.Bounds;
         var area = screen.WorkingArea.Intersect(bounds);
         if (area.Width <= 0 || area.Height <= 0) area = bounds;
-        if (!preserveSize)
-        {
-            double fit = Math.Min(area.Width / (double)SnapshotSize.Width, area.Height / (double)SnapshotSize.Height);
-            if (OperatingSystem.IsMacOS()) fit *= screen.Scaling;
-            ResizeTo(documentZoom is double scale ? Math.Min(scale,fit/screen.Scaling) : Math.Min(1, fit * .85) / screen.Scaling);
-        }
+        double fit = Math.Min(area.Width / (double)SnapshotSize.Width, area.Height / (double)SnapshotSize.Height);
+        if (OperatingSystem.IsMacOS()) fit *= screen.Scaling;
+        ResizeTo(documentZoom is double scale ? Math.Min(scale,fit/screen.Scaling) : Math.Min(1, fit * .85) / screen.Scaling);
         documentZoom = null;
         double desktopScale = MacPointer.DesktopScale(screen.Scaling);
         int dx = Math.Max(0, (int)(area.Width - Width * desktopScale));
@@ -417,7 +414,14 @@ internal sealed partial class PinWindow : Window
                     // even when the actual saved image is entirely off it.
                     ResizeTo(layout.Scale);
                     if (Reachable(point)) Position = point;
-                    else Center(index,preserveSize:true);
+                    else if ((Screens.Primary ?? Screens.All.FirstOrDefault()) is { } primary)
+                    {
+                        // Pin.cs restores the image to the primary work area's
+                        // origin. Our shadow is inside the native window.
+                        var area = primary.WorkingArea;
+                        var inset = InsetPixels(MacPointer.DesktopScale(primary.Scaling));
+                        Position = new PixelPoint(area.X-inset, area.Y-inset);
+                    }
                 }
             }
             catch (JsonException)

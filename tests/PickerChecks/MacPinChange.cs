@@ -143,14 +143,14 @@ public partial class SaveWindow
                 await Wait(()=>pin.IsVisible && pin.MultiBounds().Size==moved.Size,"restore saved 25% size");
                 var area=Screens.All.Single().WorkingArea;
                 var actual=pin.MultiBounds();
-                if(number<=0 || !area.Contains(actual) ||
-                    Math.Abs(actual.X+actual.Width/2-area.X-area.Width/2)>1 ||
-                    Math.Abs(actual.Y+actual.Height/2-area.Y-area.Height/2)>1)
-                    throw new IOException($"Expected restored pin centred on {area}, got {actual}");
+                if(number<=0 || !area.Contains(actual) || actual.Position!=area.Position)
+                    throw new IOException($"Expected saved image at primary work origin {area}, got {actual}");
             }
             await Task.Delay(450,token);
             var work=pin.Screens.All.Single().WorkingArea;
             var returned=pin.MultiBounds();
+            if (resume && returned.Position!=work.Position)
+                throw new IOException($"Restored image moved off the primary work origin: {returned} / {work}");
             var visible=work.Intersect(returned);
             if(visible.Width<16 || visible.Height<16 || pin.PinChangeLocked || !pin.Topmost ||
                 MacPointer.PinChangeNumber(pin)!=number || pins.Single()!=pin || IsVisible)
