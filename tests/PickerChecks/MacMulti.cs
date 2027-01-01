@@ -16,7 +16,7 @@ internal sealed class MacMulti : Application
     public static int Main(string[] args)
     {
         static string? Env(string key) => Environment.GetEnvironmentVariable(key);
-        if (!OperatingSystem.IsMacOS() || args.Length != 0 || Env("GITHUB_ACTIONS") != "true" ||
+        if (!OperatingSystem.IsMacOS() || (args.Length != 0 && args is not ["--live-window-worker"]) || Env("GITHUB_ACTIONS") != "true" ||
             Env("RUNNER_ENVIRONMENT") != "github-hosted" || Env("FLYPIN_NATIVE_PORTRAIT") != "1" ||
             Env("HOME") is not { } home || !Path.IsPathFullyQualified(home) ||
             Path.GetDirectoryName(home) != Env("RUNNER_TEMP") || Env("CFFIXED_USER_HOME") != home ||
@@ -24,6 +24,12 @@ internal sealed class MacMulti : Application
             Environment.ProcessPath != Path.Combine(home,"bin/FlyPin.Save/release/FlyPin.Save") ||
             Directory.GetCurrentDirectory() != home || !CGPreflightScreenCaptureAccess() ||
             !CGPreflightPostEventAccess()) return 2;
+        if (args is ["--live-window-worker"])
+        {
+            if (Env("FLYPIN_MAC_MULTI_ROUTE")!="live" || !Console.IsInputRedirected || !Console.IsOutputRedirected) return 2;
+            File.WriteAllText("reader.pid",Environment.ProcessId.ToString());
+            return MacPointer.RunMacWindowWorker();
+        }
         return AppBuilder.Configure<MacMulti>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
     }
 
@@ -53,6 +59,8 @@ internal sealed class MacMulti : Application
                     await host.VerifyRetakeChange(stop.Token);
                 else if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE") is "pinchange" or "pinreturn")
                     await host.VerifyPinChange(stop.Token);
+                else if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="live")
+                    await host.VerifyMacMultiLive(stop.Token);
                 else await host.VerifyMacMulti(app, stop.Token);
                 app.Shutdown();
             }

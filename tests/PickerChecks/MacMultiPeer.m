@@ -29,7 +29,11 @@ static NSWindow *make(NSRect frame, BOOL decorated) {
     window.hasShadow = NO;
     window.backgroundColor = NSColor.magentaColor;
     [window setFrame:frame display:NO];
-    if (decorated) window.contentView = [MultiSwatch new];
+    if (decorated) {
+        window.contentView = [MultiSwatch new];
+        if ([NSProcessInfo.processInfo.environment[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"live"])
+            window.title = @"FlyPin Live Source";
+    }
     [window orderFrontRegardless];
     [window display];
     return window;
@@ -51,6 +55,11 @@ static void change(NSString *command) {
         [target display];
     } else if ([command isEqual:@"cover"]) {
         cover = make(NSMakeRect(moved.origin.x+96,moved.origin.y+38,70,50),NO);
+    } else if ([command isEqual:@"repaint"]) {
+        MultiSwatch *view = (MultiSwatch *)target.contentView;
+        view.moved = !view.moved;
+        [view setNeedsDisplay:YES];
+        [target display];
     } else if ([command isEqual:@"resize"]) {
         [cover close];
         cover = nil;
@@ -83,7 +92,7 @@ int main(void) {
         if (geteuid()==0 || ![env[@"GITHUB_ACTIONS"] isEqual:@"true"] ||
             ![env[@"RUNNER_ENVIRONMENT"] isEqual:@"github-hosted"] ||
             ![env[@"FLYPIN_NATIVE_PORTRAIT"] isEqual:@"1"] ||
-            !(retakeChange || [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"retake"]) ||
+            !(retakeChange || [@[@"live",@"retake"] containsObject:env[@"FLYPIN_MAC_MULTI_ROUTE"] ?: @""]) ||
             ![[env[@"HOME"] lastPathComponent] hasPrefix:@"flypin-multi-"] ||
             ![env[@"HOME"] isEqual:NSFileManager.defaultManager.currentDirectoryPath]) return 2;
         [NSApplication sharedApplication];

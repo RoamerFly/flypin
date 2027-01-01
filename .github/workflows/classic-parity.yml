@@ -309,8 +309,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, rid: osx-arm64, route: retakereturn }
-          - { runner: macos-15, rid: osx-arm64, route: pinreturn }
+          - { runner: macos-15, rid: osx-arm64, route: live }
+          - { runner: macos-15-intel, rid: osx-x64, route: live }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
