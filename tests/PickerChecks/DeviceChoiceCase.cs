@@ -27,16 +27,16 @@ public partial class SaveWindow
             : ["menu","reload","pending","missing"];
         var list=Environment.GetEnvironmentVariable("FLYPIN_DEVICE_CHOICE")?.Split(',') ?? all;
         if (list.Except(all).Any(s=>s is not ("linux-scan-failed" or "linux-audio-offline") &&
-            (s!="scan-failed" || !OperatingSystem.IsWindows())) || list.Distinct().Count()!=list.Length)
+            (s is not ("scan-failed" or "compact-repaired") || !OperatingSystem.IsWindows())) || list.Distinct().Count()!=list.Length)
             throw new ArgumentException("Unknown or duplicate device-choice case");
         using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(13));
         Task Wait(Func<bool> ready,string stage)=>InkUndoCase.Until(ready,stage,stop.Token);
 
         foreach (string route in list)
         {
-            if (route=="repaired")
+            if (route is "repaired" or "compact-repaired")
             {
-                await CheckRepairedDevices(app,stop.Token);
+                await CheckRepairedDevices(app,stop.Token,route=="compact-repaired");
                 continue;
             }
             const string longName="USB Microphone - Recording Interface 0123456789 - 录制麦克风";
@@ -323,7 +323,7 @@ public partial class SaveWindow
         }
     }
 
-    private async Task CheckRepairedDevices(IClassicDesktopStyleApplicationLifetime app,CancellationToken token)
+    private async Task CheckRepairedDevices(IClassicDesktopStyleApplicationLifetime app,CancellationToken token,bool compact)
     {
         if (!OperatingSystem.IsWindows() || !workbench || PortableLaunch.Managed || repairFixtureRoot!=null ||
             repairZipPicker!=null || capturing || source!=null || TestRecordDialog)
@@ -349,8 +349,9 @@ public partial class SaveWindow
                 new Dictionary<string,string> { ["cam-a"]="同名相机", ["cam-b"]="同名相机" } :
                 new Dictionary<string,string> { ["cam-b"]="保留的相机", ["cam-a"]="另一相机" });
         }
+        const string pause="若控制条自动隐藏，按 F8 暂停并调出控制条。";
         var options=new RecordingOptions(before,new PixelRect(10,20,320,160),Root,false,true,false,
-            false,false,"录音组件缺失或损坏 · 可修复或静音录制",[],Audio,Video);
+            false,false,"录音组件缺失或损坏 · 可修复或静音录制",[],Audio,Video,compactHint:compact ? pause : null);
         options.ChooseQuickPath=()=>{ starts++; return Task.FromResult<string?>(null); };
         Task Wait(Func<bool> ready,string label)=>InkUndoCase.Until(ready,"recording repair "+label,token);
         Window? Dialog()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="FlyPin 组件检查与修复");
@@ -387,6 +388,15 @@ public partial class SaveWindow
             var start=Field<Button>("start");
             if (speaker.IsEnabled || microphone.IsEnabled || !repair.IsVisible)
                 throw new IOException("Broken audio was available before repair");
+            void CheckHint(string expected)
+            {
+                options.UpdateLayout();
+                var hint=Field<TextBlock>("deviceNotice");
+                Check(hint.IsEffectivelyVisible && hint.Text==expected && hint.Bounds.Width>0 &&
+                    !hint.TextLayout.TextLines.Any(line=>line.HasCollapsed),
+                    $"F09-09 visible width={hint.Bounds.Width} text={hint.Text}");
+            }
+            if (compact) CheckHint("按 F8 暂停 · 录音组件异常，可静音录制");
             quick.IsChecked=true;
             Click(Field<Button>("loadCameras"));
             await Wait(()=>camera.IsDropDownOpen && camera.ItemCount==3,"initial cameras");
@@ -418,9 +428,10 @@ public partial class SaveWindow
             Click(Action(changed,"关闭")!);
             await Wait(()=>Dialog()==null && !repair.IsVisible && start.IsEffectivelyEnabled && audioReads==1 &&
                 cameraReads==2,"refresh original options");
+            if (compact) CheckHint(pause);
             Check(app.Windows.OfType<RecordingOptions>().Single(w=>w.IsVisible)==options && options.Availability.Audio==null &&
                 fixture.Matches() && picks==1 && speaker.IsEnabled && microphone.IsEnabled && options.Source==0 &&
-                output.ItemCount==2 && input.ItemCount==2 && Field<TextBlock>("deviceNotice").Text!.Contains("同时勾选") &&
+                output.ItemCount==2 && input.ItemCount==2 && (compact || Field<TextBlock>("deviceNotice").Text!.Contains("同时勾选")) &&
                 options.Camera=="cam-b" && camera.SelectedIndex==1 && corner.IsEnabled && options.Corner==3 &&
                 quick.IsChecked==true && !modal.IsCompleted && starts==0,
                 "F09-06/07/08 verified ZIP returns to same options, enables audio, keeps quick MP4 and camera by ID after reorder, no auto-start");
