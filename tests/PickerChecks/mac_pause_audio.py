@@ -115,6 +115,14 @@ def stage():
             source = source.replace(mark, "barDisplay=[metadata.firstObject[SCStreamFrameInfoDisplayTime] unsignedLongLongValue]; " + mark)
             source = source.replace(tick, tick + " barSample(image.bytes,width,height,pw/w);")
             probe = ["-include", str(Path(__file__).with_name("mac_bar_probe.h")), f'-DBAR_LOG="{log}"']
+        if os.getenv("FLYPIN_MAC_STALL_TRACE")=="1":
+            # Count quiet samples before staging. Do not change PCM, clocks or buffering.
+            hit="if (self.silentSamples == 960)"
+            assert source.count(hit)==1
+            source=source.replace(hit, """if (self.silentSamples == 480)
+                fprintf(stderr, "SCK input quiet for 10ms at %.3f\\n",
+                        CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)));
+            """ + hit)
         source_ci.write_text(source, encoding="utf-8")
         sp.run([*compiler, *probe, "-framework", "Cocoa", "-framework", "CoreMedia", "-framework", "CoreGraphics",
                 "-framework", "CoreVideo", "-framework", "ScreenCaptureKit", source_ci, "-o", capture],

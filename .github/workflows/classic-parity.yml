@@ -839,6 +839,7 @@ jobs:
           python-version: '3.12'
       - name: F09-15 native system audio during a suspended encoder
         env:
+          FLYPIN_MAC_STALL_TRACE: '1'
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           here="$PWD/artifacts/checks/bin/FlyPin.Save/release"

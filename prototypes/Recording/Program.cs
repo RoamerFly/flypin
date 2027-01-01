@@ -261,12 +261,17 @@ async Task<int> StalledEncoder(Process encoder, Task drain)
 }
 
 // ForwardFrames closes FFmpeg's stdin even on truncated input. Allow a
-// bounded muxer flush before the worker's finally block reaps the child.
-// Never seal this fragment as a normal pause; recovery inspects it offline.
+// bounded muxer flush. A suspended encoder can leave ForwardFrames blocked
+// on stdin while cleanup disposes the capture pipes. Reap it before the
+// interruption is visible and before closing any of those streams.
 static async Task<int> MacTransferInterrupted(Process encoder)
 {
     try { await encoder.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2)); }
-    catch (TimeoutException) { }
+    catch (TimeoutException)
+    {
+        if (!encoder.HasExited) encoder.Kill();
+        await encoder.WaitForExitAsync();
+    }
     Console.WriteLine("INTERRUPTED");
     return 4;
 }
