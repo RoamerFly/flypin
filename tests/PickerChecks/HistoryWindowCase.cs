@@ -18,7 +18,7 @@ public partial class SaveWindow
         string[] all=["open-enter","open-double","range","trash","pdf","png"];
         var cases=Environment.GetEnvironmentVariable("FLYPIN_HISTORY_WINDOW")?.Split(',') ?? all;
         string data=Path.Combine(Root,"env","data");
-        if (cases.Length==0 || cases.Except(all.Append("appearance").Append("selection-fill").Append("late").Append("composition")).Any() || Portable.Data!=data ||
+        if (cases.Length==0 || cases.Except(all.Append("bound-retake").Append("appearance").Append("selection-fill").Append("late").Append("composition")).Any() || Portable.Data!=data ||
             Directory.EnumerateFileSystemEntries(data).Any()) throw new IOException("Use a fresh history profile");
         if (cases.Contains("composition"))
         {
@@ -43,6 +43,12 @@ public partial class SaveWindow
             var time=new DateTime(2020,4,21+i,10,35,12);
             var xml=new XElement("ReviewInfo",new XElement("Captured",time),
                 new XElement("Note",i==3 ? "复拍" : "批量 "+i),new XElement("Marks",LegacyReview.WriteMark(mark)));
+            if (i==2 && cases.Contains("bound-retake"))
+            {
+                var archived=new ReviewAnchor(new(0,0,1024,768),new(1024,768),new(100,80,120,80),"x11")
+                    { NeedsWindow=true, SavedWindow=new(new(480,300),new(20,30),0) };
+                xml.Add(archived.Xml());
+            }
             if (i==3) xml.Add(new XElement("Repeated",time.AddSeconds(12)));
             await LegacyReview.Store(home,time,xml,before,i==3 ? EditorInkRenderer.Png(sample) : null,token);
         }
@@ -197,6 +203,35 @@ public partial class SaveWindow
             }
             var shown=dialog.GetVisualDescendants().OfType<Image>().Single(x=>x.Name=="preview");
             var detail=dialog.GetVisualDescendants().OfType<TextBlock>().Single(x=>x.Name=="detail");
+            if(name=="bound-retake")
+            {
+                var original=File.ReadAllBytes(selected.Path);
+                var stamp=File.GetLastWriteTimeUtc(selected.Path);
+                Click(dialog,"更多 ▾");
+                var again=Action(dialog,"原位复拍");
+                var rebind=Action(dialog,"重新框选");
+                await Wait(()=>again.Bounds.Width>0 && again.IsEffectivelyEnabled,"retake tools");
+                again.Focus();
+                await Wait(()=>again.IsFocused,"focus before retake");
+                bool hidden=false;
+                int reads=0;
+                dialog.PropertyChanged+=(_,e)=>{ if(e.Property==Window.IsVisibleProperty && !dialog.IsVisible) hidden=true; };
+                testCaptureSource=(_,_)=>{ reads++; throw new IOException("Unexpected screenshot"); };
+                try
+                {
+                    Click(dialog,"原位复拍");
+                    await Wait(()=>list.IsEnabled && detail.Text!="正在准备截图…","window anchor refusal");
+                    Check(!hidden && dialog.IsVisible && again.IsFocused && reads==0 && !capturing &&
+                        rebind.IsEffectivelyVisible && rebind.IsEffectivelyEnabled && rebind.Bounds.Width>0 &&
+                        detail.Text=="原窗口绑定已失效，请点“重新框选”选择 120 × 80 px 区域。" &&
+                        ReferenceEquals(list.SelectedItem,selected) && search.Text=="批量" && shown.Source!=null &&
+                        File.GetLastWriteTimeUtc(selected.Path)==stamp && File.ReadAllBytes(selected.Path).SequenceEqual(original) &&
+                        Directory.GetFiles(home,"*.flypin").Length==4,
+                        $"F05-18 bound-x11 history retained, hidden={hidden} focus={again.IsFocused} reads={reads} detail={detail.Text}");
+                    await Snap(dialog,"history-bound-retake");
+                }
+                finally { testCaptureSource=null; }
+            }
             if(name=="late")
             {
                 var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

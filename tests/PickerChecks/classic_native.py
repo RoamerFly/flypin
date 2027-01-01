@@ -18,6 +18,7 @@ groups_35 = {
     "history-page-edit": ("history-page", "roundtrip,draft"),
     "history-page-use": ("history-page", "pin,save,ask"),
     "history-quota": ("history-page", "settings"),
+    "history-bound": ("history-window", "bound-retake"),
     "history-open": ("history-window", "open-enter,open-double"),
     "history-range": ("history-window", "range,trash"),
     "history-export": ("history-window", "pdf,png"),

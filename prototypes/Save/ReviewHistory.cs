@@ -389,6 +389,7 @@ public partial class SaveWindow
         {
             var item = list.SelectedItem as LegacyReview;
             if (capturing || (!create && item == null)) return;
+            bool againFocused = again.IsFocused, restoreAgain = false;
             actions.IsEnabled = list.IsEnabled = search.IsEnabled = false;
             var cancel = lifetime.Token;
             try
@@ -397,6 +398,14 @@ public partial class SaveWindow
                 var seed = create ? null : await Task.Run(() => item!.Seed(), cancel);
                 cancel.ThrowIfCancellationRequested();
                 var anchor = samePlace ? ReviewAnchor.Read(seed!.Info, DesktopCapture.Displays(Screens).Areas) : null;
+                // An archived window has no live identity. Keep History open
+                // and refer to its own selection command, not the workbench's.
+                if (anchor is { NeedsWindow: true, ActiveWindow: null })
+                {
+                    restoreAgain = againFocused;
+                    message.Text = $"原窗口绑定已失效，请点“重新框选”选择 {seed!.Size.Width} × {seed.Size.Height} px 区域。";
+                    return;
+                }
                 var shot = new ReviewCapture(seed, anchor);
                 window.Hide();
                 try { await Capture(cancel: cancel, review: shot); }
@@ -422,7 +431,11 @@ public partial class SaveWindow
             }
             catch (OperationCanceledException) { message.Text = "已取消或超时。"; }
             catch (Exception ex) { message.Text = ex.Message; }
-            finally { actions.IsEnabled = list.IsEnabled = search.IsEnabled = true; }
+            finally
+            {
+                actions.IsEnabled = list.IsEnabled = search.IsEnabled = true;
+                if (restoreAgain && window.IsVisible) again.Focus();
+            }
         }
         async Task FollowWindow(LegacyReview? seed)
         {
