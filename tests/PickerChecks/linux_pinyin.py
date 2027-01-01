@@ -30,7 +30,7 @@ def exercise():
     import gi
     gi.require_version("IBus","1.0")
     from gi.repository import IBus
-    sp.run(["ibus-daemon","--daemonize","--xim"],check=True,timeout=10)
+    sp.run(["ibus-daemon","--daemonize","--xim","--panel","disable"],check=True,timeout=10)
     try:
         time.sleep(1)
         IBus.init()
@@ -50,7 +50,21 @@ def exercise():
         print("::notice title=IBus portal::"+probe.stdout.strip())
         env=dict(os.environ,AVALONIA_IM_MODULE="ibus")
         env.pop("IBUS_USE_PORTAL",None)
-        status=sp.run(["dotnet",target,out],timeout=45,env=env)
+        from collections import Counter
+        with tempfile.TemporaryFile() as trace:
+            monitor=sp.Popen(["dbus-monitor","--session","interface='org.freedesktop.IBus.InputContext'",
+                              "interface='org.freedesktop.IBus.Portal'"],stdout=trace)
+            try:
+                time.sleep(.4)
+                print(f"::notice title={route} start::"+bus.get_global_engine().get_name())
+                status=sp.run(["dotnet",target,out],timeout=45,env=env)
+            finally:
+                monitor.terminate()
+                monitor.wait(timeout=5)
+                trace.seek(0)
+                events=Counter(line.split("member=")[-1].strip() for line in trace.read().decode(errors="ignore").splitlines()
+                               if "member=" in line)
+                print(f"::notice title={route} end::"+bus.get_global_engine().get_name()+" "+str(events))
         log=out/"checks.txt"
         checks=log.read_text().splitlines() if log.is_file() else []
         print("::notice title=X11 native Pinyin::"+" / ".join(checks))
