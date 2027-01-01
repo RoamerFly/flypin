@@ -546,6 +546,20 @@ public partial class SaveWindow
                 }
                 Console.WriteLine($"::notice title=Mac F09-09 drag::{phase} {box} to {host.Position} via native pointer");
             }
+            if (confirms)
+            {
+                // Avalonia has laid out the client before AppKit has assigned
+                // key-window status. Require both native targets before input.
+                await Task.Delay(300,token);
+                var go=Field<Button>("start");
+                var pt=go.PointToScreen(new(go.Bounds.Width/2,go.Bounds.Height/2));
+                Console.WriteLine($"::notice title=Mac options::active={dialog.IsActive} {MacPointer.MacBarSpaceState(dialog)} hit={MacPointer.ScrollWindowAt(pt)} expected={MacPointer.MacBarIdentity(dialog)} at {pt}");
+                await Until(()=>Accessible(dialog,Field<Button>("start")) && Accessible(dialog,Field<Button>("cancel")),
+                    "full screen native option buttons");
+                await Task.Delay(220,token);
+                Check(Accessible(dialog,Field<Button>("start")) && Accessible(dialog,Field<Button>("cancel")),
+                    "F09-09 native full screen options start and cancel stable");
+            }
             async Task Confirm(string trigger,string title,string choice)
             {
                 await ClickNative(bar!,ButtonFor(trigger)!,trigger,false);
@@ -1313,7 +1327,8 @@ internal static partial class MacPointer
             InkFlag(window,sel_registerName("isVisible"))!=0 &&
             InkFlag(window,sel_registerName("ignoresMouseEvents"))==0 &&
             GetInteger(front,sel_registerName("processIdentifier"))==Environment.ProcessId &&
-            (modal==0 || bar is RecordingOptions && modal==window) && Send(app,sel_registerName("keyWindow"))==window &&
+            (modal==0 || modal==window && (bar is RecordingOptions ||
+                bar.Owner is Window { Title:"FlyPin · 录屏" } && bar.Title is "重新录制" or "退出录屏")) && Send(app,sel_registerName("keyWindow"))==window &&
             number>0 && ScrollWindowAt(point)==number;
     }
 
