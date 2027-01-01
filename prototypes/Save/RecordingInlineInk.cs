@@ -100,6 +100,7 @@ internal sealed partial class RecordingInkBoard
         if (!IsVisible)
         {
             if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(this, picker: true);
+            if (monitorLayer?.MultipleOutputs == true) board.Opacity = 0;
             Show();
             Position = overlay.Position;
             if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(this, picker: true);

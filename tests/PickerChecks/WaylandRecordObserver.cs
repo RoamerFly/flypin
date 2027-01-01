@@ -274,6 +274,16 @@ internal sealed partial class RegionPicker
             window.Closed+=(_,_)=>closed=true;
             if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime { MainWindow: SaveWindow owner })
                 throw new IOException("Missing recording owner");
+            if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_INK_SECONDARY")=="1")
+            {
+                void CheckMapping()
+                {
+                    if (window.IsVisible && window.Content is Control panel)
+                        Log($"mapping controls opacity={panel.Opacity}");
+                }
+                CheckMapping();
+                window.PropertyChanged+=(_,e)=>{ if (e.Property==Window.IsVisibleProperty) CheckMapping(); };
+            }
             int resumed=0,paused=0;
             while (!closed)
             {

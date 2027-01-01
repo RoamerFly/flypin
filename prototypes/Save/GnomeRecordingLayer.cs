@@ -13,6 +13,7 @@ internal sealed class GnomeRecordingLayer
     private readonly string id = Guid.NewGuid().ToString("N");
     private readonly PixelRect screen;
     private readonly int outputs;
+    internal bool MultipleOutputs => outputs > 1;
     private readonly CancellationToken revoked;
 
     private GnomeRecordingLayer(PixelRect area, PixelRect screen, int outputs, CancellationToken revoked) =>
@@ -127,7 +128,12 @@ internal sealed partial class RecordingInkBoard
             if (!layer.Matches(this)) break;
             if (await layer.Call(true))
             {
-                if (Current() && layer.Matches(this)) board.IsHitTestVisible = drawing;
+                if (Current() && layer.Matches(this))
+                {
+                    board.Opacity = 1;
+                    board.IsHitTestVisible = drawing;
+                }
+                else if (Current()) PlacementUnavailable();
                 return;
             }
         }

@@ -352,6 +352,14 @@ internal static class RecordingToolbar
             reference ?? frame);
         var monitorLayer = monitor ? await GnomeRecordingLayer.TryCreate(owner,cast,previewSize,region) : null;
         if (monitorLayer != null) monitorLayer.Identify(bar,true);
+        // Mutter needs a mapped surface to place it. Keep its contents
+        // transparent until it has moved off the default output.
+        var pausedPanel = monitorLayer?.MultipleOutputs == true ? bar.Content as Control : null;
+        if (pausedPanel != null)
+        {
+            bar.TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
+            bar.Background = Brushes.Transparent;
+        }
         RecordingInlineInk? inline = null;
         void AttachInline()
         {
@@ -967,10 +975,19 @@ internal static class RecordingToolbar
                 pauseRequested = false;
                 pauseKey?.Dispose();
                 pauseKey = null;
-                bar.Show();
-                bar.Activate();
+                if (pausedPanel != null) pausedPanel.Opacity = 0;
+                try
+                {
+                    bar.Show();
+                    bar.Activate();
+                    if (pausedPanel != null) await monitorLayer!.PositionControls(bar);
+                }
+                finally
+                {
+                    // Keep Stop and Save available even if the extension disappears.
+                    if (pausedPanel != null) pausedPanel.Opacity = 1;
+                }
             }
-            if (monitorLayer != null) await monitorLayer.PositionControls(bar);
             if (layoutLost) windowsControls?.RecoverPosition(bar,true);
             toggle.Content = "继续";
             if (pausedForInput) UpdateAudio();
