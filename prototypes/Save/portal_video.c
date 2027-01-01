@@ -8,6 +8,31 @@
 #include <unistd.h>
 #include "portal_cursor.h"
 
+#ifdef FLYPIN_WINDOW_PROBE
+#include <stdio.h>
+#include <time.h>
+// Hosted Mutter fixture only. Read the same stream as a normal window pin.
+static int64_t probe_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec*1000 + t.tv_nsec/1000000;
+}
+static void probe_buffer(struct spa_buffer *buf) {
+    struct spa_meta_header *header = spa_buffer_find_meta_data(buf, SPA_META_Header, sizeof *header);
+    struct spa_meta_region *crop = spa_buffer_find_meta_data(buf, SPA_META_VideoCrop, sizeof *crop);
+    struct spa_chunk *chunk = buf->n_datas ? buf->datas[0].chunk : NULL;
+    char meta[100] = {0};
+    size_t offset = 0;
+    for (uint32_t i=0; i<buf->n_metas && offset<sizeof meta; i++)
+        offset += snprintf(meta+offset,sizeof meta-offset,"%u,",buf->metas[i].type);
+    fprintf(stderr, "PWPROBE %" PRId64 " meta=%s header=%d crop=%d,%d,%u,%u chunk=%d/%u\n",
+            probe_ms(),meta,header ? (int)header->flags : -1,
+            crop ? crop->region.position.x : -1, crop ? crop->region.position.y : -1,
+            crop ? crop->region.size.width : 0, crop ? crop->region.size.height : 0,
+            chunk ? (int)chunk->flags : -1, chunk ? chunk->size : 0);
+}
+#endif
+
 struct capture {
     struct pw_thread_loop *loop;
     struct pw_context *context;
@@ -46,6 +71,10 @@ static const struct pw_registry_events registry_events = {
 static void state(void *data, enum pw_stream_state old,
                   enum pw_stream_state current, const char *error) {
     (void)error;
+#ifdef FLYPIN_WINDOW_PROBE
+    if (((struct capture *)data)->window_crop)
+        fprintf(stderr, "PWPROBE %" PRId64 " state=%d->%d\n",probe_ms(),old,current);
+#endif
     if (current == PW_STREAM_STATE_ERROR ||
         (current == PW_STREAM_STATE_UNCONNECTED && old != PW_STREAM_STATE_UNCONNECTED))
         fail(data);
@@ -53,6 +82,10 @@ static void state(void *data, enum pw_stream_state old,
 
 static void format(void *data, uint32_t id, const struct spa_pod *param) {
     struct capture *c = data;
+#ifdef FLYPIN_WINDOW_PROBE
+    if (c->window_crop)
+        fprintf(stderr, "PWPROBE %" PRId64 " param=%u/%d\n",probe_ms(),id,param!=NULL);
+#endif
     if (id != SPA_PARAM_Format || (c->first_only && c->latest)) return;
     free(c->latest);
     c->latest = NULL;
@@ -106,6 +139,9 @@ static void process(void *data) {
     struct pw_buffer *pw = pw_stream_dequeue_buffer(c->stream);
     if (!pw) return;
     struct spa_buffer *buf = pw->buffer;
+#ifdef FLYPIN_WINDOW_PROBE
+    if (c->window_crop) probe_buffer(buf);
+#endif
     uint32_t w = c->format.size.width, h = c->format.size.height;
     if (c->failed || !w || !h) goto done;
     // For a still image freeze both the very first complete frame and

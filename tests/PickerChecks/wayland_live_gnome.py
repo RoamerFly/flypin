@@ -155,8 +155,62 @@ lock-enabled=false
     print("::notice title=Mutter covered::"+str(obs())+" serial="+str(serial))
     top.destroy()
     if mode=="minimize":
+        # Observe the granted stream without sending Session.Closed or an app
+        # command. Keep the static control as long as the minimized control.
+        def pump(seconds):
+            until=time.monotonic()+seconds
+            while time.monotonic()<until and app.poll() is None:
+                for _ in range(30):
+                    if not GLib.MainContext.default().iteration(False): break
+                time.sleep(.02)
+        def snapshot():
+            rows=pipewire_snapshot()
+            item=next((n["info"] for n in rows if n["id"]==node and n["type"]=="PipeWire:Interface:Node"),{})
+            links=[n["info"]["state"] for n in rows if n["type"]=="PipeWire:Interface:Link" and
+                   int(n["info"]["output-node-id"])==node]
+            return {"state":item.get("state"),"links":links,"props":item.get("props",{}),
+                    "params":item.get("params",{})}
+        def mark(): return time.monotonic_ns()//1_000_000
+        def changes(before,after):
+            return {k:after.get(k) for k in before.keys()|after.keys() if before.get(k)!=after.get(k)}
+        pump(.4)
+        before=snapshot()
+        assert before["links"] and calls==expected
+        try:
+            values,=bus.call_sync(service,stream,"org.freedesktop.DBus.Properties","GetAll",
+                V("(s)",(service+".Stream",)),None,0,1500,None).unpack()
+            print("::notice title=Mutter Stream::"+str(values)[:500])
+        except GLib.Error as e:
+            print("::notice title=Mutter Stream::"+str(e)[:200])
+        start_static=mark()
+        pump(1.25)
+        assert app.poll() is None and linked() and not obs()["source"][-1]
+        started=mark()
         src.iconify()
         wait(lambda:obs().get("source",[False])[-1] is True,"real minimize")
+        pump(1.25)
+        after=snapshot()
+        print(f"::notice title=Mutter node::serial={serial} state={before['state']}->{after['state']} "
+              f"links={before['links']}->{after['links']} changed props={changes(before['props'],after['props'])} "
+              f"params={list(changes(before['params'],after['params']))}"[:700])
+        print("::notice title=Mutter node keys::"+str(sorted(before["props"]))[:700])
+        repaint=mark()
+        if app.poll() is None:
+            color[:]=[1,1,0]
+            src.queue_draw()
+            pump(1.25)
+            assert obs()["source"][-1]
+        records=[]
+        for line in (out/"app.log").read_text(errors="replace").splitlines():
+            if line.startswith("PWPROBE "):
+                _,stamp,event=line.split(" ",2)
+                records.append((int(stamp),event))
+        if records:
+            from collections import Counter
+            for label,lo,hi in [("covered",0,start_static),("static",start_static,started),
+                                ("minimize",started,repaint),("repaint",repaint,mark()+1)]:
+                counts=Counter(event for t,event in records if lo<=t<hi)
+                print(f"::notice title=Mutter SPA {label}::"+str(dict(counts))[:750])
     else:
         src.destroy()
         new=show("live",[1,1,0])
