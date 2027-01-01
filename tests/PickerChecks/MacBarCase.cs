@@ -603,7 +603,18 @@ public partial class SaveWindow
                 if (confirms && pass==1) await Confirm("重录","重新录制","是");
                 else if ((narrow || confirms) && pass==0) await ClickNative(dialog,Field<Button>("start"),"开始录制",false);
                 else if (pass!=0 && (narrow || drag))
+                {
+                    if (emptyResume)
+                    {
+                        // Repainting the simulated desktop can change AppKit's
+                        // key window after the initial paused-state checks.
+                        bar!.Activate();
+                        await Until(()=>ButtonFor("继续") is { } resume && Accessible(bar,resume) &&
+                            ButtonFor("停止并剪辑") is { } stop && Accessible(bar,stop),
+                            "recheck native controls after desktop repaint");
+                    }
                     await ClickNative(bar!,ButtonFor("继续")!,"继续",false,emptyResume ? "续录未开始" : null);
+                }
                 else if (pass==0) Field<Button>("start").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 else Press("继续");
                 await Until(()=>bar!=null,"controller");

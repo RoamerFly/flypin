@@ -3150,6 +3150,8 @@ jobs:
             contains(github.event.head_commit.message, '[mac-sck-source]') && '[{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-pauses-switch"}]' ||
             contains(github.event.head_commit.message, '[x11-tray-pause]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"origin-x-bar-full"}]' ||
             contains(github.event.head_commit.message, '[unconfirmed-resume]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"capture-retake"}]' ||
+            contains(github.event.head_commit.message, '[empty-arm]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"}]' ||
+            contains(github.event.head_commit.message, '[empty-intel]') && '[{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"}]' ||
             contains(github.event.head_commit.message, '[empty-resume]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"capture-retake","wayland":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[mac-tray-pause]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"}]' ||
             contains(github.event.head_commit.message, '[mac-mix-mute]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-pauses-switch"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-pauses-switch"}]' ||
@@ -3167,7 +3169,7 @@ jobs:
     env:
       X11_CASES: ${{ matrix.x11 }}
       FLYPIN_X11_TRAY_PAUSE: ${{ contains(github.event.head_commit.message, '[x11-tray-pause]') && '1' || '0' }}
-      FLYPIN_EMPTY_RESUME: ${{ contains(github.event.head_commit.message, '[empty-resume]') && '1' || contains(github.event.head_commit.message, '[unconfirmed-resume]') && '1' || '0' }}
+      FLYPIN_EMPTY_RESUME: ${{ contains(github.event.head_commit.message, '[empty-resume]') && '1' || contains(github.event.head_commit.message, '[unconfirmed-resume]') && '1' || contains(github.event.head_commit.message, '[empty-arm]') && '1' || contains(github.event.head_commit.message, '[empty-intel]') && '1' || '0' }}
       FLYPIN_UNCONFIRMED: ${{ contains(github.event.head_commit.message, '[unconfirmed-resume]') && '1' || '0' }}
       WAYLAND_CASES: ${{ matrix.wayland }}
       MAC_CASES: ${{ matrix.mac }}
