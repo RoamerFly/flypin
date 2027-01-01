@@ -102,6 +102,8 @@ class Monitor:
         # fragments and the exported cut, including the first frame of each.
         dropped=os.getenv("CLOCK_CAMERA_DROP")=="1"
         revoke=os.getenv("CLOCK_CAMERA_REVOKE")=="1"
+        audio_ready=os.getenv("CLOCK_REVOKE_AUDIO")=="1"
+        assert not audio_ready or revoke
         assert not (revoke and dropped)
         corner=int(os.getenv("CLOCK_CORNER","0"))
         assert 0<=corner<=3
@@ -130,14 +132,21 @@ class Monitor:
                 print("start-camera",file=worker.stdin,flush=True)
                 self.wait(lambda:any(p.is_socket() for p in Path.cwd().glob("flypin-camera-*/v")),
                           "resume camera socket",3)
-                assert (out/"worker.log").read_text().count("CAMERA_CONNECTED")==1
+                if audio_ready:
+                    reply(None,"CAMERA_READY")
+                    reply("commit","AUDIO_READY")
+                    assert len(routes())==1 and sealed()==original
+                else:
+                    assert (out/"worker.log").read_text().count("CAMERA_CONNECTED")==1
                 self.revoke()
                 self.bus.flush_sync(None)
                 self.wait(Path("revoked").is_file,"WindowCast received Session.Closed",4)
-                assert (out/"worker.log").read_text().count("CAMERA_CONNECTED")==1,"missed camera warm-up"
+                if not audio_ready:
+                    assert (out/"worker.log").read_text().count("CAMERA_CONNECTED")==1,"missed camera warm-up"
+                    assert reply(None,"CAMERA_READY")=="CAMERA_READY"
+                    assert not routes()
                 self.wait(lambda:active_links(self.node)==0,"revoked PipeWire link",4)
-                assert reply(None,"CAMERA_READY")=="CAMERA_READY"
-                assert not routes() and sealed()==original
+                assert sealed()==original
                 assert reply("cancel","CAMERA_CANCELLED")=="CAMERA_CANCELLED"
                 assert not routes() and sealed()==original
                 assert not list(Path.cwd().glob("flypin-camera-*")),"camera socket retained after cancel"
@@ -145,12 +154,13 @@ class Monitor:
                 Path("end").touch()
                 self.wait(lambda:self.app.poll() is not None,"revoked session release")
                 assert self.app.returncode==0 and self.calls==self.expected+["Close"],self.calls
-                revoked=dict(phase="camera warm-up",sha256=original[2],calls=self.calls)
+                revoked=dict(phase="audio ready" if audio_ready else "camera warm-up",sha256=original[2],calls=self.calls)
                 break
             if revoke:
                 assert reply("start-camera","CAMERA_READY")=="CAMERA_READY"
                 assert not routes() and not list(folder.glob("*.mkv"))
-                reply("commit","RECORDING")
+                reply("commit","AUDIO_READY")
+                reply("encode","RECORDING")
             else:
                 reply("start","RECORDING")
             startup.append(round((time.monotonic()-started)*1000))
@@ -176,9 +186,13 @@ class Monitor:
         assert events==expected,events
         if revoke:
             assert sealed()==original and active_links(self.node)==0
-            assert log.count("MONITOR_CONNECTED")==1 and not routes(),log
-            assert pulse_events()==before,pulse_events()
-            revoked.update(pulse=before,linksAfterExport=0)
+            assert log.count("MONITOR_CONNECTED")==1+int(audio_ready) and not routes(),log
+            if audio_ready:
+                self.wait(lambda:sum("'remove'" in e for e in pulse_events())==2,"Pulse released",3)
+                assert sum("'new'" in e for e in pulse_events())==2,pulse_events()
+            else:
+                assert pulse_events()==before,pulse_events()
+            revoked.update(pulse=pulse_events(),linksAfterExport=0)
         sources=sorted(folder.glob("clip-*.mkv"))
         assert len(sources)==len(counts)
         first=sources[0]

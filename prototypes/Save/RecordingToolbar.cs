@@ -559,6 +559,12 @@ internal static class RecordingToolbar
                 reply = command is "export" or "export-ink" or "export-fast" or "export-ink-fast" or "pause" or "recover" ? await response :
                     await response.WaitAsync(TimeSpan.FromSeconds(command == "start" && OperatingSystem.IsMacOS() && source >= 2 ? 65 : 15));
             } while (reply?.StartsWith("MONITOR ", StringComparison.Ordinal) == true);
+            if (command == "commit" && reply == "AUDIO_READY")
+            {
+                if (completed.Task.IsCompleted || ShareEnded() || resized)
+                    return await Expect("CAMERA_CANCELLED", "cancel");
+                return await Expect("RECORDING", "encode");
+            }
             if (command == "start-camera" && reply == "CAMERA_READY")
             {
                 // Recheck permission after warm-up, before starting audio,

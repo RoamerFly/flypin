@@ -511,6 +511,9 @@ try
                     if (decision != "commit") return 2;
                 }
             }
+            // A cancelled retry must not consume the previous cut's PCM tail.
+            var priorOutput = pulseRemainder;
+            var priorMic = microphoneRemainder;
             if (monitor && !windows && !mac)
             {
                 if (store.Frames > 0) pulseRemainder ??= [];
@@ -546,6 +549,25 @@ try
                 Add("-thread_queue_size", "512", "-probesize", "32", "-f", "s16le",
                     "-ar", "48000", "-ac", "1", "-i", microphone.Input);
                 nextInput++;
+            }
+
+            if (confirmCamera && audio)
+            {
+                // Pulse may take seconds to become ready. Do not open an
+                // encoder or touch staging after the portal grant has ended.
+                Console.WriteLine("AUDIO_READY");
+                var decision = await Console.In.ReadLineAsync();
+                if (decision == "cancel")
+                {
+                    if (microphone != null) { await microphone.DisposeAsync(); microphone = null; }
+                    if (systemSound != null) { await systemSound.DisposeAsync(); systemSound = null; }
+                    if (camera != null) { await camera.DisposeAsync(); camera = null; }
+                    pulseRemainder = priorOutput;
+                    microphoneRemainder = priorMic;
+                    Console.WriteLine("CAMERA_CANCELLED");
+                    continue;
+                }
+                if (decision != "encode") return 2;
             }
 
             // x11grab paces reads at a fixed rate but labels frames with wall
