@@ -8,10 +8,20 @@ using static FlyPin.Desktop.ClassicDesktopCheck;
 
 namespace FlyPin.Desktop;
 
+public partial class SaveWindow
+{
+    internal static string RequireToolbarDesktop() => ProfileTestDesktop.Require();
+}
+
 internal sealed partial class RegionPicker
 {
     internal static async Task CheckToolbarDock(IClassicDesktopStyleApplicationLifetime app)
     {
+        if (Environment.GetEnvironmentVariable("FLYPIN_TOOLBAR_DOCK_125")=="1")
+        {
+            await CheckPhysicalDock();
+            return;
+        }
         using var frame = new RenderTargetBitmap(new PixelSize(1024,544),new Vector(96,96));
         var picker = new RegionPicker(frame,_=>throw new IOException("exercising toolbar must not dispatch output"))
             { Focusable=true,picked=_=>{},regionAction=_=>{},primary=RegionAction.Copy };
@@ -82,5 +92,56 @@ internal sealed partial class RegionPicker
             }
         }
         finally {window.Close();}
+    }
+
+    private static async Task CheckPhysicalDock()
+    {
+        Check(SaveWindow.RequireToolbarDesktop().StartsWith("FlyPin-"),"isolated non-input Windows desktop");
+        var size=new PixelSize(1280,680);
+        using var frame=new RenderTargetBitmap(size,new Vector(96,96));
+        var picker=new RegionPicker(frame,_=>throw new IOException("Unexpected output"))
+            { Focusable=true,picked=_=>{},regionAction=_=>{},primary=RegionAction.Copy };
+        var window=new Window { Content=picker.Surface(),Width=1024,Height=544,WindowDecorations=WindowDecorations.None };
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        window.Show();
+        try
+        {
+            await InkUndoCase.Until(()=>picker.Bounds.Size==new Size(1024,544),"125% picker layout",stop.Token);
+            Check(window.RenderScaling==1.25,"F01-03 host scale "+window.RenderScaling);
+            PixelRect[] wide=[new(0,0,1280,680)];
+            PixelRect[] stepped=[new(0,108,640,572),new(640,0,640,680)];
+            (string name,PixelRect[] screens,PixelRect box)[] cases=[
+                ("below",wide,new(200,120,640,240)),
+                ("above",wide,new(200,400,640,280)),
+                ("full",wide,new(0,0,1280,680)),
+                ("offset",stepped,new(355,109,600,329))
+            ];
+            foreach (var (name,screens,box) in cases)
+            {
+                picker.monitorAreas=screens;
+                picker.combinedDisplay=screens.Length>1;
+                picker.recalled=box;
+                window.UpdateLayout();
+                await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(window.UpdateLayout,
+                    Avalonia.Threading.DispatcherPriority.Background);
+                var bar=(Border)picker.Child!;
+                var origin=picker.PointToScreen(default);
+                int top=bar.PointToScreen(default).Y-origin.Y;
+                int bottom=bar.PointToScreen(new Point(0,bar.Bounds.Height)).Y-origin.Y;
+                using var rendered=new RenderTargetBitmap(new PixelSize(1024,544),new Vector(96,96));
+                rendered.Render(picker);
+                rendered.Save(Path.Combine(Root,"dock-125-"+name+".png"),new PngBitmapEncoderOptions());
+                int gap=name switch { "full"=>size.Height-bottom,"above"=>box.Y-bottom,_=>top-box.Bottom };
+                Check(bar.IsEffectivelyVisible && bottom>top && gap==(name=="full"?3:10),
+                    $"F01-03/22 {name} region={box} bar={top}..{bottom} gap={gap}px");
+                if (name!="offset") continue;
+                var label=picker.SelectionLabel(box,picker.SelectionBounds(box),window.RenderScaling).Box;
+                var start=picker.PointToScreen(label.TopLeft)-origin;
+                var end=picker.PointToScreen(label.BottomRight)-origin;
+                Check(start.X==355 && start.Y==114 && end.X<=640 && end.Y<=680,
+                    $"F01-03 badge on left y+108 monitor: {start}..{end}");
+            }
+        }
+        finally { window.Close(); }
     }
 }
