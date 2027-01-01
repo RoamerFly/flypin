@@ -54,20 +54,25 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
     def allow():
         for top in children(Atspi.get_desktop(0)):
             exe=Path(f"/proc/{top.get_process_id()}/exe").resolve().name
-            if "shortcut" not in exe: continue
+            if exe!="gnome-control-center-global-shortcuts-provider": continue
             nodes=[top]
             for node in nodes:
                 assert len(nodes)<700
                 nodes.extend(children(node))
             names=[n.get_name() for n in nodes if n.get_name()]
             note((exe,names[:30]))
-            if not any("FlyPin" in n or "flypin" in n for n in names): continue
-            buttons=[n for n in nodes if n.get_name() in ("Allow","Save","Apply","Enable") and
+            # This GNOME dialog names the action rather than its application.
+            # Only accept the isolated FlyPin request for one specific chord.
+            if not {"Add Keyboard Shortcuts","截图","F1"}.issubset(names): continue
+            trace=log.read_text(errors="replace")
+            assert 'string "flypin"' in trace and 'string "capture"' in trace and 'string "F1"' in trace
+            buttons=[n for n in nodes if n.get_name()=="Add" and
                      n.get_role()==Atspi.Role.PUSH_BUTTON and n.get_state_set().contains(Atspi.StateType.SHOWING)]
-            if len(buttons)==1:
-                action=buttons[0].get_action_iface()
-                assert action and action.do_action(0),"provider authorization button"
-                return True
+            note([(n.get_role_name(),n.get_state_set().contains(Atspi.StateType.SHOWING)) for n in nodes if n.get_name()=="Add"])
+            for button in buttons:
+                action=button.get_action_iface()
+                if action and action.get_n_actions() and action.do_action(0): return True
+            raise AssertionError("GNOME Add not actionable")
         return False
     Atspi.init()
     log=out/"portal.log"
@@ -107,6 +112,18 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
         wait(lambda:not disabled(),"system grant",7)
         note("actual system grant "+str(list(menu()[2])[:8]))
         assert "member=BindShortcuts" in log.read_text(errors="replace")
+        settle(.6)
+        wait(origin.is_active,"foreground after grant")
+        events.clear()
+        key("F1")
+        settle(2)
+        trace=log.read_text(errors="replace")
+        activations=trace.count("interface=org.freedesktop.portal.GlobalShortcuts; member=Activated")
+        captures=trace.count("interface=org.freedesktop.portal.Screenshot; member=Screenshot")
+        note(("F1",activations,captures,events,states()[-3:]))
+        snap("activated")
+        if not origin.is_active(): key("Escape")
+        settle(.8)
         click(label)
         wait(disabled,"tray release")
         settle(1)
@@ -128,7 +145,8 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
                 proc.terminate()
                 proc.wait(timeout=5)
         trace=log.read_text(errors="replace")
-        if "method call" in trace: note(trace[-690:])
+        if "method call" in trace:
+            note([s.split("member=")[-1] for s in trace.splitlines() if "member=" in s])
         failures=[s for s in (out/"seat.log").read_text(errors="replace").splitlines()
                   if "portal" in s.lower() or "shortcut" in s.lower()]
         important=[s for s in failures if "shortcut" in s.lower() or "portal-gnome" in s or "failed" in s.lower()]
