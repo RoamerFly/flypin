@@ -94,6 +94,7 @@ internal static partial class MacPointer
         nint Property(string name)=>Marshal.ReadIntPtr(NativeLibrary.GetExport(lib,"kTISProperty"+name));
         var id=Property("InputSourceID");
         var enabled=Property("InputSourceIsEnabled");
+        var selectable=Property("InputSourceIsSelectCapable");
         string Name(nint source)
         {
             var text=TISGetInputSourceProperty(source,id);
@@ -122,9 +123,29 @@ internal static partial class MacPointer
             Console.WriteLine($"::notice title=F02-09 IME::source={name} previouslyEnabled={!added}");
             if (added && TISEnableInputSource(source) is int enable && enable!=0)
                 throw new IOException($"TIS enable {name} failed {enable}");
+            nint active=0;
             try
             {
-                int result=TISSelectInputSource(source);
+                // The includeAll list also contains disabled input modes. Re-query
+                // the active list after the system has processed the enable.
+                nint currentMode=0;
+                for (int attempt=0;attempt<20;attempt++)
+                {
+                    await Task.Delay(125,token);
+                    if (active!=0) CFRelease(active);
+                    active=TISCreateInputSourceList(0,0);
+                    if (active==0) continue;
+                    var available=Enumerable.Range(0,(int)CFArrayGetCount(active))
+                        .Select(i=>CFArrayGetValueAtIndex(active,i)).ToArray();
+                    currentMode=available.FirstOrDefault(s=>Name(s)==name && Enabled(s));
+                    if (currentMode!=0) break;
+                    if (attempt==19) throw new IOException("No enabled "+name+" in "+
+                        string.Join(',',available.Select(Name).Where(n=>n.Contains("SCIM"))));
+                }
+                if (currentMode==0) throw new IOException("No TIS active list");
+                var cap=TISGetInputSourceProperty(currentMode,selectable);
+                Console.WriteLine($"::notice title=F02-09 source::enabled={Enabled(currentMode)} sameRef={source==currentMode} selectable={cap!=0 && CFBooleanGetValue(cap)!=0}");
+                int result=TISSelectInputSource(currentMode);
                 if (result!=0) throw new IOException($"TIS select {name} failed {result}");
                 await InkUndoCase.Until(()=>Current()==name,"select "+name,token);
                 await Task.Delay(550,token);
@@ -135,6 +156,7 @@ internal static partial class MacPointer
                 int restore=TISSelectInputSource(original);
                 await Task.Delay(180);
                 int disable=added ? TISDisableInputSource(source) : 0;
+                if (active!=0) CFRelease(active);
                 await Task.Delay(180);
                 if (restore!=0 || disable!=0 || Current()!=Name(original) || Enabled(source)==added)
                     throw new IOException($"Failed restoring keyboard source, select={restore}, disable={disable}");
