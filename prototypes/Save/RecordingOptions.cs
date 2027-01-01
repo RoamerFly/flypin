@@ -102,8 +102,8 @@ internal sealed class RecordingOptions : Window
         else if (!canSample && DesktopCapture.UsesPortal)
         {
             // Disabled controls cannot reliably show tooltips on Wayland.
-            cues.Content = "共享时不自动显示输入提示，可在标注面板手动添加";
-            AutomationProperties.SetHelpText(cues,"共享时不采集其他窗口的点击和按键。可手动添加左右键和预设快捷键提示。");
+            cues.Content = "共享屏幕不自动提示点击和按键，暂停后可手动添加";
+            AutomationProperties.SetHelpText(cues,"不采集其他窗口的点击和按键。重新打开 FlyPin 暂停，点“提示…”或“标注”添加左右键和预设快捷键提示，继续录制时显示。");
         }
         ToolTip.SetTip(cues, boardCues ? BoardHelp : SupportsCommands
             ? "仅显示选区内点击，以及与选区相交的前台窗口中的常用快捷键和导航键。普通输入不显示，暂停时停用。"

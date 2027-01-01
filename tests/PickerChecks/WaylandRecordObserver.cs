@@ -336,6 +336,12 @@ internal sealed partial class RegionPicker
                     var at=b.TranslatePoint(new Point(b.Bounds.Width/2,b.Bounds.Height/2),window)!.Value;
                     Log($"monitor action {id} {Math.Round(at.X)} {Math.Round(at.Y)}");
                 }
+                if (Environment.GetEnvironmentVariable("FLYPIN_MONITOR_CUE_GUIDE")=="1" && paused==0)
+                {
+                    var draw=buttons.Single(c=>c.Content as string=="标注");
+                    var at=draw.TranslatePoint(new Point(draw.Bounds.Width/2,draw.Bounds.Height/2),window)!.Value;
+                    Log($"monitor action draw {Math.Round(at.X)} {Math.Round(at.Y)}");
+                }
                 await Task.Delay(180);
                 if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_MONITOR_INK")=="1")
                 {
@@ -364,7 +370,8 @@ internal sealed partial class RegionPicker
 
     private static async Task ObserveSharedInk(Window window)
     {
-        bool manual = Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_CUES")=="1";
+        bool manual = Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_CUES")=="1" ||
+            Environment.GetEnvironmentVariable("FLYPIN_MONITOR_CUE_GUIDE")=="1";
         bool board = window is RecordingInkBoard;
         string name = board ? "board" : "bar";
         try
@@ -485,6 +492,20 @@ internal sealed partial class RegionPicker
             }
             var point = cancel.TranslatePoint(new Point(cancel.Bounds.Width/2,cancel.Bounds.Height/2),dialog)
                 ?? throw new IOException("Detached cancel");
+            if (Environment.GetEnvironmentVariable("FLYPIN_MONITOR_CUE_GUIDE")=="1")
+            {
+                var cues=Field<CheckBox>("inputCues");
+                var label=cues.GetVisualDescendants().OfType<TextBlock>().Single();
+                var help=AutomationProperties.GetHelpText(cues) ?? "";
+                if (cues.IsChecked!=false || cues.IsEffectivelyEnabled || !cues.IsEffectivelyVisible ||
+                    dialog.SupportsCommands || dialog.Clicks || label.Text!="共享屏幕不自动提示点击和按键，暂停后可手动添加" ||
+                    !label.IsEffectivelyVisible || label.Bounds.Width<=0 || label.TextLayout.TextLines.Count()!=1 ||
+                    label.TextLayout.TextLines.Any(l=>l.HasCollapsed) || !help.Contains("不采集其他窗口") ||
+                    !help.Contains("重新打开 FlyPin 暂停") || !help.Contains("提示…") || !help.Contains("标注") ||
+                    !help.Contains("继续录制时显示"))
+                    throw new IOException("Monitor manual cue guide missing, clipped or enabled");
+                Log($"monitor manual cues disabled width={label.Bounds.Width} {label.Text}");
+            }
             if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_MONITOR")=="1")
                 Log("monitor hint "+Field<TextBlock>("deviceNotice").Text);
             bool defaults = dialog.Source==0 && dialog.Camera==null && dialog.Corner==0 && !dialog.Clicks &&

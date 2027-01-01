@@ -1,5 +1,6 @@
 """Check the real shared-screen pause command in the private Weston test seat."""
 from pathlib import Path
+import os
 import subprocess
 from PIL import Image
 import numpy as np
@@ -10,6 +11,9 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
     hint, = [s for s in observed() if s.startswith("monitor hint ")]
     assert "重新打开 FlyPin" in hint and "截图快捷键" not in hint,hint
     reopen=hasattr(origin,"unbind_capture")
+    guide=os.getenv("FLYPIN_MONITOR_CUE_GUIDE")=="1"
+    if guide:
+        assert reopen and not xd and any(s.startswith("monitor manual cues disabled ") for s in observed())
     if reopen:
         assert not xd and Path.cwd()==Path.home()/"FlyPin"
         origin.unbind_capture()
@@ -29,7 +33,7 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
         if xd and n==1 and overlay.secondary:
             overlay.place_receiver()
         wait(lambda:origin.is_active(),"GTK can receive F1")
-        settle(1.35)
+        settle(2.2 if guide and n==2 else 1.35)
         if xd:
             overlay.hidden()
         assert "Close" not in cast and not movie.exists()
@@ -49,6 +53,27 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
             wait(lambda:source.sent>=6,"magenta while paused")
             if xd:
                 left,top=overlay.draw()
+            if guide:
+                draw,=[s.split()[3:5] for s in observed() if s.startswith("monitor action draw ")]
+                click(left+int(draw[0]),top+int(draw[1]))
+                wait(lambda:"ink board ready" in observed(),"paused manual cue board")
+                move(1380,830)
+                settle(.35)
+                bx,by=locate(out,"board","manual-cue-board",snap,settle)
+                assert "cue fixed Ctrl+C" in observed()
+                for name in ("ink-left","ink-right","ink-key"):
+                    row,=[s for s in observed() if s.startswith("ink button "+name+" ")]
+                    assert "enabled=True" in row,row
+                x,y=map(int,row.split()[3:5])
+                click(bx+x,by+y)
+                wait(lambda:"ink clicked ink-key" in observed(),"manual Ctrl+C")
+                settle(.35)
+                snap("manual-cue-added")
+                key("Escape")
+                wait(lambda:"ink board hidden" in observed(),"close manual board")
+                move(1380,830)
+                settle(.35)
+                left,top=locate(out,"bar","manual-resume",snap,settle)
             source.update(Image.new("RGB",source.size,"blue"))
             wait(lambda:source.sent>=6,"second clip source")
         button="pause" if n==1 else "save"
@@ -61,6 +86,18 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
     frames=np.frombuffer(raw,np.uint8).reshape(-1,166,420,3)[:,:165]
     if xd:
         return overlay.verify(movie,frames)
+    if guide:
+        # Locate the join from source pixels outside the lower-centre preset.
+        cut=int((frames[:,4,4,1]>210).sum())
+        assert cut>=6 and len(frames)>cut+15,(cut,len(frames))
+        cap=frames[:,127:155,182:238]
+        white=(cap.min(axis=3)>140).sum(axis=(1,2))
+        expected=(np.arange(len(frames))>=cut)&(np.arange(len(frames))<cut+15)
+        assert np.array_equal(white>7,expected),("Ctrl+C duration",cut,white.tolist())
+        for n in (cut-1,cut,cut+14,cut+15):
+            Image.fromarray(frames[n]).save(out/f"manual-{n}.png")
+        frames=frames.copy()
+        frames[expected,112:165,144:276]=(0,0,255)
     green=np.abs(frames.astype(np.int16)-[0,255,0]).max(axis=(1,2,3))
     blue=np.abs(frames.astype(np.int16)-[0,0,255]).max(axis=(1,2,3))
     cut=int((green<=12).sum())
@@ -68,5 +105,8 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
     assert cut>=6 and len(frames)-cut>=6 and np.all(green[:cut]<=12) and np.all(blue[cut:]<=12),(
         "unexpected colors",green.tolist(),blue.tolist())
     method="second launch x2 after unbinding capture" if reopen else "GTK F1 x2"
+    if guide:
+        return (f"F09-14 Weston monitor manual cues only, visible disabled guide, reopen and click annotation, "
+                f"Ctrl+C on first 15 resumed frames, green {cut} + blue {len(frames)-cut}, outside peak={peak}")
     return (f"F09-09 private monitor grant, hidden twice, {method} restores 446x192 toolbar, "
             f"MP4 green {cut} + blue {len(frames)-cut} frames, RGB peak={peak}, no paused magenta, released")
