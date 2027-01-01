@@ -1,5 +1,6 @@
 <Project>
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <DefineConstants>$(DefineConstants);FLYPIN_AX_TRACE</DefineConstants>
     <StartupObject>FlyPin.Desktop.MacMulti</StartupObject>
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">

@@ -72,6 +72,9 @@ internal static partial class MacPointer
             return null;
         }
 
+        [System.Diagnostics.Conditional("FLYPIN_AX_TRACE")]
+        private static void TraceSelection(string value) => Console.WriteLine("AX select "+value);
+
         private static bool SelectWindow(LiveSource target,PixelRect frame,bool raise)
         {
             if (!CanReadControls()) return false;
@@ -92,6 +95,7 @@ internal static partial class MacPointer
                         var w=CFArrayGetValueAtIndex(windows,i);
                         if (w==0 || CFGetTypeID(w)!=AXUIElementGetTypeID() || elapsed.ElapsedMilliseconds>250 ||
                             tree.BoundsFor(w) is not PixelRect bounds) return false;
+                        TraceSelection($"frame {bounds} target {frame}");
                         if (bounds!=frame) continue;
                         if (match!=0) return false;
                         match=w;
@@ -99,13 +103,23 @@ internal static partial class MacPointer
                     if (match==0 || UniqueFrame(target)!=frame) return false;
                     if (raise)
                     {
-                        if (AXUIElementPerformAction(match,tree.Key("AXRaise"))!=0) return false;
-                        // Some apps expose a read-only focused window. Raise
-                        // alone is sufficient only if the app confirms focus.
-                        AXUIElementSetAttributeValue(app,tree.Key("AXFocusedWindow"),match);
+                        // An inactive app need not have a focused window. Select
+                        // the main window first, then verify focus after activation.
+                        int raised=AXUIElementPerformAction(match,tree.Key("AXRaise"));
+                        TraceSelection($"raise {raised}");
+                        if (raised!=0 || UniqueFrame(target)!=frame) return false;
+                        nint library=NativeLibrary.Load(Foundation);
+                        try
+                        {
+                            var yes=Marshal.ReadIntPtr(NativeLibrary.GetExport(library,"kCFBooleanTrue"));
+                            int result=AXUIElementSetAttributeValue(match,tree.Key("AXMain"),yes);
+                            TraceSelection($"main {result} front={FrontWindow(target.Pid)}");
+                        }
+                        finally { NativeLibrary.Free(library); }
                     }
-                    if (AXUIElementCopyAttributeValue(app,tree.Key("AXFocusedWindow"),out var focused)!=0 ||
-                        focused==0) return false;
+                    int status=AXUIElementCopyAttributeValue(app,tree.Key(raise ? "AXMainWindow" : "AXFocusedWindow"),out var focused);
+                    TraceSelection($"selected {status} match={focused!=0 && CFEqual(focused,match)!=0}");
+                    if (status!=0 || focused==0) return false;
                     try { return CFEqual(focused,match)!=0 && UniqueFrame(target)==frame; }
                     finally { CFRelease(focused); }
                 }
@@ -119,6 +133,7 @@ internal static partial class MacPointer
         {
             var single=target.IsOnlyVisibleWindow();
             PixelRect? frame=single ? null : UniqueFrame(target);
+            TraceSelection($"single={single} bounds={frame}");
             if (!single && frame==null) return false;
             var app=RunningApp(objc_getClass("NSRunningApplication"),
                 sel_registerName("runningApplicationWithProcessIdentifier:"),target.Pid);
