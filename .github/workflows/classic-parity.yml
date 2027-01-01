@@ -350,6 +350,7 @@ jobs:
             contains(github.event.head_commit.message, '[seam-arm]') && '[{"runner":"macos-15","rid":"osx-arm64","route":"seam"}]' ||
             contains(github.event.head_commit.message, '[seam-intel]') && '[{"runner":"macos-15-intel","rid":"osx-x64","route":"seam"}]' ||
             contains(github.event.head_commit.message, '[nudge-arm]') && '[{"runner":"macos-15","rid":"osx-arm64","route":"nudge2x"}]' ||
+            contains(github.event.head_commit.message, '[pin-resume]') && '[{"runner":"macos-15","rid":"osx-arm64","route":"pinreturn"},{"runner":"macos-15-intel","rid":"osx-x64","route":"pinreturn"}]' ||
             contains(github.event.head_commit.message, '[mac-retake-combined]') && '[{"runner":"macos-15","rid":"osx-arm64","route":"retakecombined"},{"runner":"macos-15-intel","rid":"osx-x64","route":"retakecombined"}]' ||
             contains(github.event.head_commit.message, '[mac-combined-nudge]') && '[{"runner":"macos-15","rid":"osx-arm64","route":"nudge2x"},{"runner":"macos-15-intel","rid":"osx-x64","route":"nudge2x"}]' ||
             contains(github.event.head_commit.message, '[seam-mixed]') && '[{"runner":"macos-15","rid":"osx-arm64","route":"seam"},{"runner":"macos-15-intel","rid":"osx-x64","route":"seam"}]' ||
@@ -371,6 +372,7 @@ jobs:
           export MAC_CASES=native-multi FLYPIN_MAC_MULTI_ROUTE="${{ matrix.route }}" RID="${{ matrix.rid }}"
           export FLYPIN_SEAM_REVERSE="${{ contains(github.event.head_commit.message, '[seam-reverse]') && '1' || '0' }}"
           export FLYPIN_SEAM_MIXED="${{ contains(github.event.head_commit.message, '[seam-mixed]') && '1' || '0' }}"
+          export FLYPIN_PIN_RESUME="${{ contains(github.event.head_commit.message, '[pin-resume]') && '1' || '0' }}"
           xcrun clang -fobjc-arc -framework AppKit -framework CoreGraphics tests/PickerChecks/MacNarrowDisplay.m -o "$RUNNER_TEMP/multi"
           if [[ "${{ contains(github.event.head_commit.message, '[seam-record]') }}" == true ]]; then
             failed=0

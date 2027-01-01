@@ -30,7 +30,9 @@ public partial class SaveWindow
         for(int x=0;x<200;x++)
             pixels.SetPixel(x,y,(x<100)==(y<60)?SKColors.Black:SKColors.White);
         bool returning=Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="pinreturn";
-        var moved=new PixelRect(start.X+22,start.Y+36,220,132);
+        bool resume=returning && Environment.GetEnvironmentVariable("FLYPIN_PIN_RESUME")=="1";
+        var moved=resume ? new PixelRect(-160,250,50,30) : new PixelRect(start.X+22,start.Y+36,220,132);
+        if(resume && !side.Contains(moved)) throw new IOException("Need a negative X display");
         var initial=returning ? moved : start;
         var previous=pinSession;
         try
@@ -118,8 +120,34 @@ public partial class SaveWindow
             }
             await CheckPixels(side,moved,false);
             await MacMulti.Mouse(5,primary.Width/2,primary.Height/2);
+            if(resume)
+            {
+                pin.TogglePersistence();
+                pin.ExitSession();
+                await Wait(()=>pins.Count==0,"close saved pin");
+                var path=Directory.GetFiles(Path.Combine(Portable.Data,"pin-prototype"),"*.json").Single();
+                using var saved=System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(path));
+                var layout=saved.RootElement;
+                int x=layout.GetProperty("X").GetInt32();
+                if(layout.GetProperty("Scale").GetDouble()!=.25 || x+200<16 || x+70>=0)
+                    throw new IOException("Wrong negative X pin layout "+layout);
+                Console.WriteLine($"Saved 25% image {moved} at outer X={x}, closed before disconnect");
+            }
             await MacMulti.Disconnect(token);
-            await Wait(()=>Screens.All.Count==1 && pin.Screens.All.Count==1,"Avalonia removal",6000);
+            await Wait(()=>Screens.All.Count==1 && (resume || pin.Screens.All.Count==1),"Avalonia removal",6000);
+            if(resume)
+            {
+                RestorePins();
+                pin=pins.Single();
+                number=MacPointer.PinChangeNumber(pin);
+                await Wait(()=>pin.IsVisible && pin.MultiBounds().Size==moved.Size,"restore saved 25% size");
+                var area=Screens.All.Single().WorkingArea;
+                var actual=pin.MultiBounds();
+                if(number<=0 || !area.Contains(actual) ||
+                    Math.Abs(actual.X+actual.Width/2-area.X-area.Width/2)>1 ||
+                    Math.Abs(actual.Y+actual.Height/2-area.Y-area.Height/2)>1)
+                    throw new IOException($"Expected restored pin centred on {area}, got {actual}");
+            }
             await Task.Delay(450,token);
             var work=pin.Screens.All.Single().WorkingArea;
             var returned=pin.MultiBounds();
@@ -137,7 +165,8 @@ public partial class SaveWindow
             for(int y=0;y<120;y++)
             for(int x=0;x<200;x++)
                 if(original.GetPixel(x,y)!=pixels.GetPixel(x,y)) throw new IOException("Source mutated");
-            string steps=returning ? "return only" : "four physical nudges, lock blocks arrow/move/resize, corner 240x144 edge 220x132, drag";
+            string steps=resume ? "saved at 25%, closed, restored from disk after disconnect" :
+                returning ? "return only" : "four physical nudges, lock blocks arrow/move/resize, corner 240x144 edge 220x132, drag";
             Console.WriteLine($"MULTI F04-07 PASS 1x NSWindow {number}, {steps} {moved}, disconnected {side}, returned {returned}, actual drag to {final}, 24000 original pixels");
         }
         finally

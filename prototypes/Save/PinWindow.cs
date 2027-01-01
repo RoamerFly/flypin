@@ -327,16 +327,19 @@ internal sealed partial class PinWindow : Window
         ScheduleSave();
     }
 
-    private void Center(int index, PixelRect? fallback = null)
+    private void Center(int index, PixelRect? fallback = null, bool preserveSize = false)
     {
         var screen = (fallback is PixelRect r ? Screens.ScreenFromPoint(r.Position) : null)
             ?? Screens.Primary ?? Screens.All.First();
         var bounds = fallback ?? screen.Bounds;
         var area = screen.WorkingArea.Intersect(bounds);
         if (area.Width <= 0 || area.Height <= 0) area = bounds;
-        double fit = Math.Min(area.Width / (double)SnapshotSize.Width, area.Height / (double)SnapshotSize.Height);
-        if (OperatingSystem.IsMacOS()) fit *= screen.Scaling;
-        ResizeTo(documentZoom is double scale ? Math.Min(scale,fit/screen.Scaling) : Math.Min(1, fit * .85) / screen.Scaling);
+        if (!preserveSize)
+        {
+            double fit = Math.Min(area.Width / (double)SnapshotSize.Width, area.Height / (double)SnapshotSize.Height);
+            if (OperatingSystem.IsMacOS()) fit *= screen.Scaling;
+            ResizeTo(documentZoom is double scale ? Math.Min(scale,fit/screen.Scaling) : Math.Min(1, fit * .85) / screen.Scaling);
+        }
         documentZoom = null;
         double desktopScale = MacPointer.DesktopScale(screen.Scaling);
         int dx = Math.Max(0, (int)(area.Width - Width * desktopScale));
@@ -408,10 +411,13 @@ internal sealed partial class PinWindow : Window
                     if (adjusted != null) Center(index);
                 }
                 var point = new PixelPoint(layout.X, layout.Y);
-                if (Reachable(point) && double.IsFinite(layout.Scale) && layout.Scale > 0)
+                if (double.IsFinite(layout.Scale) && layout.Scale > 0)
                 {
+                    // A larger default preview can reach the remaining screen
+                    // even when the actual saved image is entirely off it.
                     ResizeTo(layout.Scale);
-                    Position = point;
+                    if (Reachable(point)) Position = point;
+                    else Center(index,preserveSize:true);
                 }
             }
             catch (JsonException)
