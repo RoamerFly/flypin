@@ -133,6 +133,17 @@ static void produce(void *unused)
     struct spa_data *plane=&frame->datas[0];
     const int bytes=mode==2 ? 0 : FRAME;
     if (bytes) memcpy(plane->data,page+row*STRIDE,FRAME);
+#ifdef FLYPIN_TEST_SYNC
+    // Repeat a source sequence in each corner of the 320x128 recording.
+    // The last two cells identify the corner, catching mirrored crops.
+    if (bytes) for (int k=0;k<4;k++) {
+        int left=(k&1)?208:0, top=36+((k&2)?120:0);
+        unsigned code=(serial & 4095) | (k<<12);
+        for (int bit=0;bit<14;bit++) for (int dy=0;dy<8;dy++)
+            memset((uint8_t *)plane->data+(top+dy)*STRIDE+4*(left+8*bit),
+                   (code>>bit)&1 ? 235 : 16,32);
+    }
+#endif
 #ifdef FLYPIN_TEST_MONITOR
     // Distinguish a stale frame, a stale cursor and a mix of the two.
     if (serial) {

@@ -68,6 +68,27 @@ class Monitor:
         assert Path(self.address).is_socket() and Path(self.address).parent.parent==home
         self.probe()
 
+    def verify_corners(self,out,frames,cut):
+        import numpy as np
+        data=sp.check_output(["ffmpeg","-nostdin","-v","error","-i",out/"selected.mp4",
+            "-map","0:v:0","-vf","scale=40:16:flags=area","-fps_mode","passthrough",
+            "-pix_fmt","gray","-f","rawvideo","pipe:1"],timeout=16)
+        grid=np.frombuffer(data,np.uint8).reshape(frames,16,40)
+        stamps=np.stack([grid[:,y,x:x+14] for y in (0,15) for x in (0,26)],axis=1)
+        assert np.all((stamps<65)|(stamps>185)),("corrupt corner",stamps.min(),stamps.max())
+        values=(stamps>128)@(1<<np.arange(14))
+        assert np.all((values>>12)==np.arange(4)),"wrong corner identity"
+        seq=values&4095
+        assert np.all(seq==seq[:,:1]),"torn frame"
+        step=np.diff(seq[:,0])%4096
+        gap=int(step[cut-1]) if cut else 0
+        live=np.delete(step,cut-1) if cut else step
+        details=dict(corners=frames*4,first=int(seq[0,0]),last=int(seq[-1,0]),pauseSkip=gap,
+                     maxLiveStep=int(live.max()),repeats=int((live==0).sum()))
+        print(f"::notice title=Wayland four corners::{details}")
+        assert live.max()<25 and (not cut or 25<=gap<500),details
+        return details
+
     def probe(self):
         assert self.calls==self.expected and active_links(self.node)==1,self.calls
         src,=[n for n in pipewire_snapshot() if n["id"]==self.node]

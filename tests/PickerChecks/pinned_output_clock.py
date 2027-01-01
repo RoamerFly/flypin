@@ -226,7 +226,11 @@ def seat(stack,out,portal=None):
     logfile=(out/"worker.log").read_text()
     events=[s for s in logfile.splitlines() if s.startswith(("MONITOR_","MIC_"))]
     assert events==["MONITOR_CONNECTED","MONITOR_UNDERRUNS 0"]*(2 if paused else 1),events
-    return verify(out,frames,elapsed,witness)
+    result=verify(out,frames,elapsed,witness)
+    if portal is not None:
+        result.update(portal.verify_corners(out,frames,cut if paused else None))
+        (out/"measurements.json").write_text(json.dumps(result,indent=2))
+    return result
 
 
 def main(worker):
