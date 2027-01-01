@@ -132,6 +132,8 @@ public partial class SaveWindow
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
         bool x11=page!=null;
+        bool defaultStream=Environment.GetEnvironmentVariable("FLYPIN_DEFAULT_STREAM_LOSS")=="1";
+        if (defaultStream) Check(loss && !x11 && !output && !manual && !pipewire,"private default input test");
         Step(x11?"X11 profile":"Wayland profile");
         var folder=Directory.GetCurrentDirectory();
         Check(HasWaylandWindow!=x11 && !IsVisible && !capturing && tray==null &&
@@ -207,9 +209,9 @@ public partial class SaveWindow
             devices.SelectedIndex==0 && (pipewire ? devices.ItemCount==3 && devices.SelectedItem?.ToString()==defaultLabel :
                 Labels()==defaultLabel+"|FlyPin-M800|FlyPin-Z1200"),State());
         toggle.IsChecked=true;
-        devices.SelectedIndex=pipewire?Named(devices,"flypin_selected"):2;
+        devices.SelectedIndex=defaultStream?0:pipewire?Named(devices,"flypin_selected"):2;
         Idle();
-        Check((pipewire ? devices.SelectedIndex>0 : devices.SelectedItem?.ToString()=="FlyPin-Z1200") && start.IsEffectivelyEnabled,State());
+        Check((defaultStream ? devices.SelectedItem?.ToString()==defaultLabel : pipewire ? devices.SelectedIndex>0 : devices.SelectedItem?.ToString()=="FlyPin-Z1200") && start.IsEffectivelyEnabled,State());
         int notices=0,editors=0;
         bool savedOnOpen=false;
         using var observe=quick?Window.WindowOpenedEvent.AddClassHandler<Window>((w,_)=>{
@@ -226,7 +228,15 @@ public partial class SaveWindow
             Check(dialog.Source==3 && unused.IsEffectivelyEnabled && unused.SelectedIndex>0 &&
                 Field<CheckBox>("quick").IsChecked!=true && start.IsEffectivelyEnabled,State());
         }
-        if (quick)
+        if (quick && defaultStream)
+        {
+            Step("default microphone only and quick MP4");
+            dialog.ChooseQuickPath=()=>Task.FromResult<string?>(movie);
+            Field<CheckBox>("quick").IsChecked=true;
+            Check(dialog.Source==2 && !unused.IsEffectivelyEnabled && devices.SelectedIndex==0 &&
+                start.IsEffectivelyEnabled && !File.Exists(movie),State());
+        }
+        else if (quick)
         {
             Step("select both named inputs and quick MP4");
             Field<CheckBox>("systemAudio").IsChecked=true;
@@ -265,10 +275,10 @@ public partial class SaveWindow
             Check(Labels()=="默认麦克风|FlyPin-A1200|FlyPin-M800" && devices.SelectedIndex==1 &&
                 start.IsEffectivelyEnabled && hint.Text=="同时勾选可混录两路声音，MP4 保留音轨。",State());
         }
-        Step(output || pipewire?"Start before playback device removal":loss?"Start before live microphone removal":"explicit Start with reconnected microphone");
+        Step(defaultStream?"Start before default mic stream disconnect":output || pipewire?"Start before playback device removal":loss?"Start before live microphone removal":"explicit Start with reconnected microphone");
         Click(start);
         await Wait(()=>Controller()!=null);
-        var expectedAudio=output?new RecordingAudioSelection("tone1200",null):new RecordingAudioSelection(quick || pipewire?"tone1600":null,"flypin_selected");
+        var expectedAudio=defaultStream?new RecordingAudioSelection():output?new RecordingAudioSelection("tone1200",null):new RecordingAudioSelection(quick || pipewire?"tone1600":null,"flypin_selected");
         Check(!dialog.IsVisible && dialog.Audio==expectedAudio,"wrong named ID");
         var bar=Controller()!;
         bool Recording()=>bar.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Name=="recordingStatus" &&
@@ -289,7 +299,7 @@ public partial class SaveWindow
             watch.Renamed+=(_,e)=>clips.Enqueue(e.Name!);
             watch.Created+=(_,e)=>clips.Enqueue(e.Name!);
             watch.EnableRaisingEvents=true;
-            Step("quick mixed recording, waiting for microphone loss");
+            Step(defaultStream?"quick default mic, waiting for stream loss":"quick mixed recording, waiting for microphone loss");
             File.WriteAllText("selected","");
             await Wait(()=>File.Exists("removed"));
             Window? Notice()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="快速 MP4");
@@ -354,7 +364,7 @@ public partial class SaveWindow
             bool HasCommand(string name,string label)=>Command(name) is { IsEffectivelyVisible:true, IsEffectivelyEnabled:true }
                 && Command(name).Content as string==label;
             string paused=manual?"所选音源不可用 · 重连后点继续，也可停止并剪辑":"音频设备中断 · 重连后点继续，也可停止并剪辑";
-            Step(manual?"request manual pause before removal":"detach during recording");
+            Step(defaultStream?"disconnect default mic stream only":manual?"request manual pause before removal":"detach during recording");
             File.WriteAllText("selected","");
             if (retakeRace)
             {
@@ -380,7 +390,7 @@ public partial class SaveWindow
                 Environment.SetEnvironmentVariable("FLYPIN_TEST_AUDIO_RACE","1");
                 try
                 {
-                    Click(question.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="重录"));
+                    Click(question.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="是" && b.IsDefault));
                     await Wait(()=>File.Exists("removed"));
                     await Wait(()=>
                     {
@@ -494,14 +504,14 @@ public partial class SaveWindow
             await Wait(()=>File.Exists("restored"));
             await Task.Delay(600,token);
             CheckPaused();
-            if (manual || pipewire)
+            if (manual || pipewire || defaultStream)
             {
                 File.WriteAllText("retry-ready","");
                 await Wait(()=>File.Exists("retry-now"));
                 CheckPaused();
             }
             await VerifyDesktop(SKColors.Magenta);
-            Step("explicit resume with retained ID");
+            Step(defaultStream?"explicit resume with default microphone":"explicit resume with retained ID");
             video.Phase=2;
             if (page!=null)
             {

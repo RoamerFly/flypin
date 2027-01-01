@@ -2425,6 +2425,16 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends pulseaudio pulseaudio-utils xvfb xauth openbox
           dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/audio-reconnect" -c Release -p:NuGetAudit=false -p:FlyPinDiagnostics=${{ contains(github.event.head_commit.message, '[retake-audio-race]') && 'true' || 'false' }}
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/audio-reconnect" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandAudioReconnect.targets"
+          if [[ "${{ contains(github.event.head_commit.message, '[default-loss]') }}" == true ]]; then
+            export FLYPIN_DEFAULT_STREAM_LOSS=1
+            result=0
+            for mode in loss quick-mix-loss; do
+              if [[ "${{ contains(github.event.head_commit.message, '[only-quick]') }}" == true && "$mode" == loss ]]; then continue; fi
+              if [[ "${{ contains(github.event.head_commit.message, '[only-normal]') }}" == true && "$mode" == quick-mix-loss ]]; then continue; fi
+              /usr/bin/python3 -Bu tests/PickerChecks/wayland_audio_reconnect.py "$PWD/artifacts/audio-reconnect/bin/FlyPin.Save/release" "$mode" || result=1
+            done
+            exit "$result"
+          fi
           /usr/bin/python3 -Bu tests/PickerChecks/wayland_audio_reconnect.py "$PWD/artifacts/audio-reconnect/bin/FlyPin.Save/release" "$RECORDING_CASE"
       - uses: actions/upload-artifact@v6
         if: always()

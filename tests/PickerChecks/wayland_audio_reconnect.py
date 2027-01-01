@@ -196,6 +196,9 @@ def stop_private_pulse(pulse,path):
 
 
 def seat(stack,out,loss,x11,output,manual,quick):
+    default_stream=os.getenv("FLYPIN_DEFAULT_STREAM_LOSS")=="1"
+    if default_stream:
+        assert loss and not (x11 or output or manual) and sys.argv[-1] in ("loss","quick-mix-loss")
     default_source="tone800.monitor" if output else "flypin_default"
     selected_source="tone1200.monitor" if output else "flypin_selected"
     kind="output monitor" if output else "microphone"
@@ -278,8 +281,72 @@ def seat(stack,out,loss,x11,output,manual,quick):
                 if not s["name"].endswith(".monitor")}
 
     def routes():
+        if default_stream:
+            return [item["source"] for item in recorder_streams()]
         return [s["source"] for s in json.loads(ctl("-f","json","list","source-outputs"))
                 if s["properties"].get("media.name","").startswith("flypin-")]
+
+    def recorder_streams():
+        # A default microphone uses pacat, not the named libpulse stream.
+        # Require the exact isolated app -> worker -> pacat lineage. The
+        # independent witness shares its source index, never its stream ID.
+        assert app.poll() is None and witness.poll() is None
+        rows=[row for row in json.loads(ctl("-f","json","list","source-outputs"))
+              if row["source"] in {v[0] for v in initial.values()}]
+        def pid(row): return int(row["properties"]["application.process.id"])
+        def parent(proc):
+            return int(next(s.split()[1] for s in (proc/"status").read_text().splitlines() if s.startswith("PPid:")))
+        observer,=[row for row in rows if pid(row)==witness.pid]
+        assert observer["source"]==initial[default_source][0]
+        take=[row for row in rows if pid(row)!=witness.pid]
+        for row in take:
+            process=Path("/proc")/str(pid(row))
+            worker=Path("/proc")/str(parent(process))
+            assert (process/"exe").samefile("/usr/bin/pacat") and (worker/"exe").samefile("env/recorder/FlyPin.Recording")
+            assert parent(worker)==app.pid and row["index"]!=observer["index"]
+            assert "--device="+default_source in (process/"cmdline").read_bytes().decode().split(chr(0))
+            assert row["source"]==initial[default_source][0]
+        return take
+
+    def cut_default_stream():
+        import socket as unix
+        import struct
+        def check_peer(peer,path):
+            assert pulse.poll() is None and path.is_socket() and path.resolve(strict=True)==path
+            peer.settimeout(3)
+            peer.connect(str(path))
+            pid,uid,_=struct.unpack("3i",peer.getsockopt(unix.SOL_SOCKET,unix.SO_PEERCRED,12))
+            assert pid==pulse.pid and uid==os.geteuid()
+        with unix.socket(unix.AF_UNIX,unix.SOCK_STREAM) as peer:
+            check_peer(peer,socket)
+            target,=recorder_streams()
+            index=target["index"]
+            assert type(index) is int and index>=0
+            if "kill-source-output" in ctl("--help"):
+                ctl("kill-source-output",str(index))
+            else:
+                # PulseAudio 16 exposes this command in its native CLI only.
+                path=home/"pulse/cli"
+                assert not path.exists()
+                module=ctl("load-module","module-cli-protocol-unix","socket="+str(path))
+                assert module.isdecimal()
+                try:
+                    with unix.socket(unix.AF_UNIX,unix.SOCK_STREAM) as cli:
+                        check_peer(cli,path)
+                        def prompt():
+                            answer=b""
+                            while b">>>" not in answer:
+                                part=cli.recv(4096)
+                                assert part and len(answer)<8192,answer
+                                answer+=part
+                            return answer
+                        prompt()
+                        assert [s["index"] for s in recorder_streams()]==[index]
+                        cli.sendall(f"kill-source-output {index}".encode()+bytes([10]))
+                        print("private CLI",prompt())
+                finally:
+                    ctl("unload-module",module)
+        return index
 
     def endpoint(label):
         if not output:
@@ -304,10 +371,10 @@ def seat(stack,out,loss,x11,output,manual,quick):
     ctl("set-default-source",default_source)
     initial=sources()
     assert set(initial)=={default_source,selected_source} and initial[selected_source][1]=="FlyPin-Z1200",initial
-    active=[initial[selected_source][0]]
+    active=[initial[default_source if default_stream else selected_source][0]]
     if quick:
         monitor,=[s["index"] for s in json.loads(ctl("-f","json","list","sources")) if s["name"]=="tone1600.monitor"]
-        active.append(monitor)
+        if not default_stream: active.append(monitor)
         sinks=sorted(s["index"] for s in json.loads(ctl("-f","json","list","sinks")))
         assert len(sinks)==3
     for hz in ((800,1200,1600) if quick else (800,1200)):
@@ -333,6 +400,53 @@ def seat(stack,out,loss,x11,output,manual,quick):
             witness_before=guard.stat().st_size//2
     else:
         assert not routes(),"premature capture"
+    if default_stream:
+        size=guard.stat().st_size
+        index=cut_default_stream()
+        mark=time.monotonic()
+        Path("removed").touch()
+        wait(Path("quick-ready" if quick else "paused").is_file,"auto-save" if quick else "automatic pause")
+        elapsed=round((time.monotonic()-mark)*1000)
+        assert sources()==initial and not routes() and witness.poll() is None
+        if not quick:
+            clip,=root.glob(".FlyPin-*/clip-*.mkv")
+            assert clip.name==Path("paused").read_text() and not Path("named.mp4").exists()
+            unchanged=watch_sealed(stack,clip)
+            Path("restored").touch()
+            wait(Path("retry-ready").is_file,"paused with live default mic")
+            for _ in range(8):
+                assert not routes() and sources()==initial,"unrequested retry"
+                time.sleep(.08)
+            unchanged()
+            Path("retry-now").touch()
+            wait(Path("recording").is_file,"explicit resume")
+            current,=recorder_streams()
+            assert current["index"]!=index and routes()==active
+        time.sleep(1.65)
+        assert sources()==initial and routes()==([] if quick else active)
+        control=array.array("h",guard.read_bytes()[size:])
+        assert len(control)>48000
+        strength=levels(control,len(control)//4000)
+        assert strength[0][0]>=1000 and strength[1][1]<300,("witness interrupted",strength)
+        Path("verified").touch()
+        assert app.wait(timeout=24)==0 and Path("step.txt").read_text()=="done"
+        assert witness.poll() is None and sources()==initial and all(p.poll() is None for p in players)
+        movie=shutil.copy2("named.mp4",out/"named.mp4")
+        segments=[int(s) for s in Path("segments.txt").read_text().split()]
+        frames,samples=decode_samples(movie)
+        assert len(segments)==(1 if quick else 2) and min(segments)>=12 and sum(segments)==frames
+        peak=check_colors(movie,frames,segments[0])
+        left=levels(samples[:4000*12],12)[0]
+        right=None if quick else levels(samples[4000*(segments[0]+1):],segments[1]-1)[0]
+        wrong=max(bands(samples,1200))
+        assert left[0]>=1000 and (quick or right[0]>=1000) and wrong<300,(left,right,wrong)
+        action="auto-save, one notice" if quick else "paused, retained original, explicit Continue and edit"
+        report=(f"Default mic unchanged, killed private recorder stream {index}, {action} in {elapsed} ms. "
+                f"Weston routed controls, synthetic frames {segments}, RGB peak {peak}, 800Hz mic {left}/{right}, "
+                f"1200Hz max {wrong}, independent live witness {strength}.")
+        (out/"result.txt").write_text(report)
+        print("::notice title=Wayland F09-15 default microphone::"+report)
+        return
     if sys.argv[-1]=="retake-audio-race":
         import hashlib
         assert loss and x11 and not (output or manual or quick)
@@ -639,6 +753,9 @@ def isolated(binary,name,script,args,x11=False):
                    XDG_CACHE_HOME=temp+"/cache",XDG_SESSION_TYPE="wayland",WAYLAND_DISPLAY="flypin-audio",
                    PULSE_SERVER="unix:"+str(pulse/"native"),PULSE_RUNTIME_PATH=str(pulse),PULSE_STATE_PATH=str(pulse),
                    PULSE_COOKIE=str(pulse/"cookie"),LANG="C.UTF-8",NO_AT_BRIDGE="1",LIBGL_ALWAYS_SOFTWARE="1")
+        if os.getenv("FLYPIN_DEFAULT_STREAM_LOSS")=="1":
+            assert not x11 and args in (["loss"],["quick-mix-loss"]) and Path(script).resolve()==Path(__file__).resolve()
+            env["FLYPIN_DEFAULT_STREAM_LOSS"]="1"
         command=["dbus-run-session","--",sys.executable,"-Bu",Path(script).resolve(),"--seat",out,*args]
         if x11:
             env.pop("WAYLAND_DISPLAY")
