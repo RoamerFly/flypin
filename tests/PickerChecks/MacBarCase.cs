@@ -30,7 +30,8 @@ public partial class SaveWindow
         // Like 1.0.1 CaptureTools.cs:286, reserve a full toolbar on the
         // other monitor when recording the narrow secondary display.
         if (portrait) compact=false;
-        bool micLoss=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="micloss";
+        bool mutedReconnect=Env("FLYPIN_MAC_MUTED_RECONNECT")=="1";
+        bool micLoss=(portrait || mutedReconnect) && Env("FLYPIN_MAC_MULTI_ROUTE")=="micloss";
         bool encoder=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="encoderchange";
         bool encoderAudio=Env("FLYPIN_MAC_ENCODER_AUDIO")=="1";
         if (encoderAudio && (!encoder || Env("FLYPIN_TEST_MIC")!="tone"))
@@ -94,6 +95,9 @@ public partial class SaveWindow
         bool confirms=Env("FLYPIN_MAC_BAR_CONFIRM")=="1";
         bool trayPause=Env("FLYPIN_MAC_TRAY_PAUSE")=="1";
         bool emptyResume=Env("FLYPIN_MAC_EMPTY_RESUME")=="1";
+        if (mutedReconnect && (!micLoss || mutedRetake || !simulated || portrait || scope || stages || drag || confirms ||
+            trayPause || emptyResume || Env("FLYPIN_TEST_MIC")!="tone" || Env("MAC_CASES")!="capture-mac-bar-narrow"))
+            throw new IOException("Muted reconnect requires a private virtual microphone");
         if (mutedRetake && (!simulated || portrait || scope || stages || drag || confirms || trayPause || emptyResume ||
             Env("FLYPIN_TEST_MIC")!="tone" || Env("MAC_CASES")!="capture-mac-bar-narrow"))
             throw new IOException("Muted retake requires the isolated virtual microphone");
@@ -317,6 +321,15 @@ public partial class SaveWindow
                     return;
                 }
                 if (decoder.ExitCode!=0 || pcmBytes.Length<48000*(quickLoss?1:3)*2) throw new IOException("Missing mic track");
+                if (mutedReconnect)
+                {
+                    double before=Amplitude(12000);
+                    int peak=0;
+                    for (int i=pcmBytes.Length-96000;i<pcmBytes.Length;i+=2)
+                        peak=Math.Max(peak,Math.Abs((int)BitConverter.ToInt16(pcmBytes,i)));
+                    Check(before>1800 && peak==0,$"F09-15 before disconnect 1200 Hz={before:F0}, final second peak={peak}");
+                    return;
+                }
                 if (encoderAudio)
                 {
                     // VerifyBarPixels has already verified every pixel. Decode one 2x2 block per
@@ -674,6 +687,22 @@ public partial class SaveWindow
                     await Task.Delay(Math.Max(0,1150-(int)elapsed.ElapsedMilliseconds),token);
                 }
                 else await Task.Delay(1150,token);
+                if (mutedReconnect)
+                {
+                    await Until(()=>State().StartsWith("音频设备中断") && recordingPause==null && bar!.IsVisible &&
+                        ButtonFor("继续")!=null && ButtonFor("停止并剪辑")!=null,"automatic mic pause");
+                    bar!.Activate();
+                    string caption=pass==0?"麦克风断开·关麦":"麦克风断开·开麦";
+                    await Until(()=>ButtonFor(caption) is { } button && Accessible(bar,button),"microphone action "+caption);
+                    if (pass==1) break;
+                    await ClickNative(bar,ButtonFor(caption)!,caption,false);
+                    await Until(()=>ButtonFor("麦克风断开·开麦")!=null,"mute while disconnected");
+                    page.Background=Brushes.Lime;
+                    await Task.Delay(320,token);
+                    bar.Activate();
+                    await Until(()=>ButtonFor("继续") is { } resume && Accessible(bar,resume),"retry target");
+                    continue;
+                }
                 if (compact)
                 {
                     if (bar!.IsVisible || recordingPause==null || nativeSpace && !InSpace() ||
@@ -957,7 +986,7 @@ public partial class SaveWindow
             await editor.Export(movie).WaitAsync(token);
             Check(await run.WaitAsync(token)==movie && File.Exists(movie) && recordingPause==null,
                 label+(withMic?" final mic MP4":" final silent MP4")+
-                (trayPause?", native status click then F8 released":compact?", two real F8 events released":""));
+                (mutedReconnect?", two automatic pauses released F8":trayPause?", native status click then F8 released":compact?", two real F8 events released":""));
             bool stagesClean=true;
             if (stages)
             {

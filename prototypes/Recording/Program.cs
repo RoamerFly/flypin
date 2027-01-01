@@ -603,7 +603,10 @@ try
             else Add("-map", "0:v:0", "-vf", timeline + "," + pad);
 
             if (mac && audio) Add("-map", "1:a:0");
-            else if (windows && audio) Add("-map", "1:a:0", "-shortest");
+            // Both streams are continuous. FFmpeg's default ten-second
+            // shortest queue can keep live video running through the entire
+            // pause timeout after PCM closes, leaving the controller blocked.
+            else if (windows && audio) Add("-map", "1:a:0", "-shortest", "-shortest_buf_duration", "0.5");
             // Both Linux sources have the same two-block jitter reserve.
             // Another half frame of delay on the mic creates a gap at cuts.
             else if (mix)
