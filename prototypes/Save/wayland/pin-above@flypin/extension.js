@@ -127,10 +127,13 @@ export default class PinAbove extends Extension {
                         const rect = pin.get_frame_rect();
                         const x = absolute ? dx : rect.x+dx;
                         const y = absolute ? dy : rect.y+dy;
-                        const work = pin.get_work_area_current_monitor();
-                        if ((!absolute && !anchor) || ((anchor || global.display.get_n_monitors() === 1) &&
-                            x>=work.x && y>=work.y && x+rect.width<=work.x+work.width &&
-                            y+rect.height<=work.y+work.height)) {
+                        // The transparent glow may extend beyond a display.
+                        // Only accept an unambiguous target for the visible image.
+                        const fits = area => x+10>=area.x && y+10>=area.y &&
+                            x+rect.width-10<=area.x+area.width && y+rect.height-10<=area.y+area.height;
+                        const displays = Array.from({length: global.display.get_n_monitors()},
+                            (_, i) => pin.get_work_area_for_monitor(i));
+                        if ((!absolute && !anchor) || displays.filter(fits).length === 1) {
                             pin.move_frame(false, x, y);
                             moved = true;
                         }

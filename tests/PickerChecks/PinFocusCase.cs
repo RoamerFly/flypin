@@ -66,6 +66,17 @@ public partial class SaveWindow
         EnablePinSession();
         using var raw=new SKBitmap(340,210,SKColorType.Bgra8888,SKAlphaType.Premul);
         raw.Erase(SKColors.CadetBlue);
+        if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE")=="second")
+        {
+            Console.WriteLine("Displays "+string.Join(" / ",Screens.All.Select(s=>$"{s.Bounds} primary={s.IsPrimary}")));
+            Check(Screens.All.Count==2 && Screens.All.All(s=>s.Scaling==1),"GNOME two scale-one outputs");
+            var bounds=Screens.All.Single(s=>!s.IsPrimary).Bounds;
+            PinSelection(raw,new PixelRect(bounds.Right-344,bounds.Y+180,340,210),[],null);
+            var selected=app.Windows.OfType<PinWindow>().Single();
+            await selected.ObserveGnomeKeys();
+            Check(!IsVisible && !app.Windows.OfType<SaveWindow>().Any(w=>w.IsVisible),"GNOME secondary display no workbench");
+            return;
+        }
         var pin=new PinWindow(CopyPreview(raw),Report);
         if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE") is "nudge" or "grip")
             pin.PrepareSelection(new PixelRect(490,271,340,210),[]);
@@ -247,6 +258,11 @@ internal sealed partial class PinWindow
         File.WriteAllText(Path.Combine(Root,"expect.tmp"),JsonSerializer.Serialize(new {pid=Environment.ProcessId,title=Title}));
         File.Move(Path.Combine(Root,"expect.tmp"),Path.Combine(Root,"expect"));
         for (int i=0;i<500 && !File.Exists(Path.Combine(Root,"done"));i++) await Task.Delay(50);
+        if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE")=="second")
+        {
+            Check(File.Exists(Path.Combine(Root,"done")) && observed.Count==0 && IsVisible,"GNOME secondary display aligned");
+            return;
+        }
         if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE")=="grip")
         {
             Check(File.Exists(Path.Combine(Root,"done")) && observed.Count==0 && !locked && IsVisible,

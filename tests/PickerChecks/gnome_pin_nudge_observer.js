@@ -7,7 +7,7 @@ export default class NudgeObserver extends Extension {
     enable() {
         const root = GLib.getenv('FLYPIN_ORDER_ROOT');
         if (!root || GLib.getenv('RUNNER_ENVIRONMENT') !== 'github-hosted' ||
-            !['nudge','grip'].includes(GLib.getenv('FLYPIN_GNOME_PIN_CASE'))) return;
+            !['nudge','grip','second'].includes(GLib.getenv('FLYPIN_GNOME_PIN_CASE'))) return;
         const parent = GLib.path_get_dirname(root);
         let serial = 0, previous = '', log = '', target = null;
         let ready=false;
@@ -25,6 +25,11 @@ export default class NudgeObserver extends Extension {
             const r = pin.get_frame_rect();
             const active = Number(pin === target && global.display.focus_window === pin &&
                 pin.showing_on_its_workspace() && pin.is_above());
+            if (GLib.getenv('FLYPIN_GNOME_PIN_CASE') === 'second') {
+                if (global.display.get_n_monitors() !== 2) return GLib.SOURCE_CONTINUE;
+                const screen = global.display.get_monitor_geometry(1-global.display.get_primary_monitor());
+                GLib.file_set_contents(root+'/goal',[screen.x+screen.width-354,screen.y+170,360,230].join(' '));
+            }
             const detail = [active, r.x, r.y, r.width, r.height].join(' ');
             if (detail !== previous) {
                 previous = detail;

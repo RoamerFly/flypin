@@ -236,8 +236,8 @@ internal sealed partial class PinWindow
     // that surface, but never move it back after a pointer or key gesture.
     private async Task PlaceGnomeSelection(PixelRect bounds)
     {
-        if (DBusAddress.Session is not { } address || Screens.All is not [var screen] ||
-            screen.Scaling!=1 || !screen.Bounds.Contains(bounds)) return;
+        if (DBusAddress.Session is not { } address || Screens.All.Any(s=>s.Scaling!=1) ||
+            Screens.All.Count(s=>s.Bounds.Contains(bounds))!=1) return;
         int margin=InsetPixels(1);
         try
         {
