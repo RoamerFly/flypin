@@ -1969,6 +1969,7 @@ jobs:
           CHECK_PIN_ORIGIN: ${{ contains(github.event.head_commit.message, '[gnome-pin-origin]') }}
           FLYPIN_GNOME_MIXED: ${{ contains(github.event.head_commit.message, '[gnome-mixed]') && '1' || '0' }}
           FLYPIN_GNOME_FRACTION: ${{ contains(github.event.head_commit.message, '[gnome-fraction]') && '1' || '0' }}
+          PIN_LAYOUTS: ${{ contains(github.event.head_commit.message, '[gnome-left]') && 'seam edge' || contains(github.event.head_commit.message, '[gnome-three]') && 'right seam edge' || 'right' }}
           FLYPIN_GNOME_PIXEL: ${{ contains(github.event.head_commit.message, '[gnome-pixel]') && '1' || '0' }}
           PIXEL_SCALES: ${{ contains(github.event.head_commit.message, '[only-125]') && '125' || contains(github.event.head_commit.message, '[only-200]') && '200' || '125 200' }}
         run: |
@@ -1981,6 +1982,14 @@ jobs:
             export FLYPIN_GNOME_PIN_CASE=select FLYPIN_GNOME_REAL_SHOT=1 FLYPIN_GNOME_SEAM=1
           else
             export FLYPIN_GNOME_PIN_CASE=retake
+          fi
+          if [[ "$FLYPIN_GNOME_FRACTION" == 1 ]]; then
+            failed=0
+            for target in $PIN_LAYOUTS; do
+              export FLYPIN_GNOME_LEFT="${target/right/}"
+              xvfb-run -a -s '-screen 0 1800x1200x24 -dpi 96 -nolisten tcp' /usr/bin/python3 -IBu tests/PickerChecks/gnome_pin_order.py || failed=1
+            done
+            exit "$failed"
           fi
           if [[ "$FLYPIN_GNOME_PIXEL" == 1 ]]; then
             failed=0

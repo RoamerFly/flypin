@@ -106,6 +106,14 @@ export default class PinAbove extends Extension {
         this._movePin(id, x, y, invocation, true, false, 2);
     }
 
+    PlaceFractionAsync([id,x,y,quarters], invocation) {
+        if (![5,6,7].includes(quarters)) {
+            invocation.return_value(new GLib.Variant('(b)', [false]));
+            return;
+        }
+        this._movePin(id, x, y, invocation, true, false, quarters/4);
+    }
+
     AnchorAsync([id,dx,dy], invocation) {
         this._movePin(id, dx, dy, invocation, false, true);
     }
@@ -138,11 +146,11 @@ export default class PinAbove extends Extension {
                         const displays = Array.from({length: global.display.get_n_monitors()},
                             (_, i) => pin.get_work_area_for_monitor(i));
                         // A selected image may span adjacent work areas. Require
-                        // full coverage and an integer Shell raster matching
+                        // full coverage and a Shell raster matching
                         // the current outputs. Preserve the existing grip policy.
                         const covered = () => {
                             const scales = displays.map((_, i) => global.display.get_monitor_scale(i));
-                            if (Math.max(...scales) !== raster || scales.some(s => s !== 1 && s !== 2))
+                            if (Math.max(...scales) !== raster || scales.some(s => ![1,1.25,1.5,1.75,2].includes(s)))
                                 return false;
                             const parts = [];
                             let area = 0;
@@ -233,6 +241,8 @@ export default class PinAbove extends Extension {
                 <arg type="i" direction="in"/><arg type="b" direction="out"/></method>
             <method name="Place"><arg type="s" direction="in"/><arg type="i" direction="in"/>
                 <arg type="i" direction="in"/><arg type="b" direction="out"/></method>
+            <method name="PlaceFraction"><arg type="s" direction="in"/><arg type="i" direction="in"/>
+                <arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="b" direction="out"/></method>
             <method name="PlaceDouble"><arg type="s" direction="in"/><arg type="i" direction="in"/>
                 <arg type="i" direction="in"/><arg type="b" direction="out"/></method>
             <method name="Nudge"><arg type="s" direction="in"/><arg type="i" direction="in"/>

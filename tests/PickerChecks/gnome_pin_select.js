@@ -19,7 +19,11 @@ export default class Selection extends Extension {
         const pixel=real && GLib.getenv('FLYPIN_GNOME_PIXEL')==='1';
         const seam=real && GLib.getenv('FLYPIN_GNOME_SEAM')==='1';
         const fractional=GLib.getenv('FLYPIN_GNOME_FRACTION')==='1';
-        const left=fractional?1430:seam?1412:2510;
+        const layout=GLib.getenv('FLYPIN_GNOME_LEFT');
+        const reversed=fractional && (layout==='seam' || layout==='edge');
+        const primaryX=reversed?1280:0;
+        const left=reversed?(layout==='seam'?1070:26):fractional?1430:seam?1412:2510;
+        const dragStart=primaryX+(layout==='edge'?20:600);
         const top=fractional?238:220, width=fractional?380:371;
         if (real && (!GLib.path_get_basename(GLib.get_home_dir()).startsWith('flypin-real-pin-') ||
             GLib.path_get_dirname(GLib.get_home_dir())!==GLib.getenv('RUNNER_TEMP') ||
@@ -46,9 +50,11 @@ export default class Selection extends Extension {
             if (!ready) {
                 if (GLib.getenv('FLYPIN_GNOME_MIXED')==='1' &&
                     !GLib.file_test(parent+'/mixed-ready',GLib.FileTest.EXISTS)) return GLib.SOURCE_CONTINUE;
-                if (global.display.get_n_monitors()!==2 || global.display.get_primary_monitor()!==0)
+                if (global.display.get_n_monitors()!==2) return GLib.SOURCE_CONTINUE;
+                const primary=global.display.get_primary_monitor();
+                if (primary<0 || (reversed?global.display.get_monitor_geometry(primary).x!==primaryX:primary!==0))
                     return GLib.SOURCE_CONTINUE;
-                pointer.notify_absolute_motion(GLib.get_monotonic_time(),300,450);
+                pointer.notify_absolute_motion(GLib.get_monotonic_time(),primaryX+300,450);
                 if (real) {
                     if (!this.landmarks) {
                         this.landmarks=new St.Widget({x:pixel?2420:left,y:top,width,height:200,
@@ -94,16 +100,16 @@ export default class Selection extends Extension {
                 }
                 const now=GLib.get_monotonic_time();
                 const send=(v,d)=>keyboard.notify_keyval(now,v,d?Clutter.KeyState.PRESSED:Clutter.KeyState.RELEASED);
-                // Both drag endpoints must be on an output. The bottom
-                // right corner of the 2880x1000 desktop is an unlit gap.
+                // The lower corner under the shorter display is an unlit gap.
+                // Always finish on the taller primary monitor.
                 switch (auth++) {
                     case 2: send(Clutter.KEY_s,true); break;
                     case 3: send(Clutter.KEY_s,false); break;
-                    case 4: pointer.notify_absolute_motion(now,2879,0); break;
+                    case 4: pointer.notify_absolute_motion(now,reversed?0:2879,0); break;
                     case 5: pointer.notify_button(now,1,Clutter.ButtonState.PRESSED); break;
-                    case 6: pointer.notify_absolute_motion(now,2250,210); break;
-                    case 7: pointer.notify_absolute_motion(now,1320,575); break;
-                    case 8: pointer.notify_absolute_motion(now,0,999); break;
+                    case 6: pointer.notify_absolute_motion(now,reversed?629:2250,210); break;
+                    case 7: pointer.notify_absolute_motion(now,reversed?1559:1320,575); break;
+                    case 8: pointer.notify_absolute_motion(now,reversed?2879:0,999); break;
                     case 9: pointer.notify_button(now,1,Clutter.ButtonState.RELEASED); break;
                     case 12: {
                         const bounds=ui._areaSelector?.getGeometry?.();
@@ -143,7 +149,7 @@ export default class Selection extends Extension {
                 GLib.file_set_contents(parent+'/order.txt',log);
             }
             const now=GLib.get_monotonic_time();
-            if (w.get_title()==='选择截图区域' && r.x===0 && r.y===0 && r.width===1600 && r.height===1000) {
+            if (w.get_title()==='选择截图区域' && r.x===primaryX && r.y===0 && r.width===1600 && r.height===1000) {
                 if (++settled<6) return GLib.SOURCE_CONTINUE;
                 const key=(v,d)=>keyboard.notify_keyval(now,v,d?Clutter.KeyState.PRESSED:Clutter.KeyState.RELEASED);
                 if (pixel) {
@@ -167,12 +173,17 @@ export default class Selection extends Extension {
                     step++;
                     return GLib.SOURCE_CONTINUE;
                 }
+                if (reversed && step===8 && !GLib.file_test(root+'/selection.png',GLib.FileTest.EXISTS))
+                    return GLib.SOURCE_CONTINUE;
                 switch (step++) {
-                    case 0: pointer.notify_absolute_motion(now,fractional?800:seam?790:1400,fractional?360:350); break;
+                    case 0: pointer.notify_absolute_motion(now,reversed?dragStart:fractional?800:seam?790:1400,fractional?360:350); break;
                     case 1: pointer.notify_button(now,1,Clutter.ButtonState.PRESSED); break;
-                    case 2: pointer.notify_absolute_motion(now,seam?880:1490,400); break;
-                    case 3: pointer.notify_absolute_motion(now,fractional?1000:seam?985:1595,fractional?460:450); break;
+                    case 2: pointer.notify_absolute_motion(now,reversed?dragStart+100:seam?880:1490,400); break;
+                    case 3: pointer.notify_absolute_motion(now,reversed?dragStart+200:fractional?1000:seam?985:1595,fractional?460:450); break;
                     case 4: pointer.notify_button(now,1,Clutter.ButtonState.RELEASED); break;
+                    case 7:
+                        if (reversed) this.shot(root,'selection.png').catch(e=>note('selection error '+e));
+                        break;
                     case 8: key(Clutter.KEY_Control_L,true); break;
                     case 9: key(Clutter.KEY_t,true); break;
                 }

@@ -1,6 +1,7 @@
 """Observe the pin adapter inside an isolated GNOME session."""
 from pathlib import Path
 from contextlib import nullcontext
+import json
 import os
 import re
 import shutil
@@ -30,6 +31,10 @@ if pixel and (not mixed or pixel_scale not in ("125","200")):
     raise SystemExit("Expected a private mixed-scale seat")
 fraction=env.get("FLYPIN_GNOME_FRACTION")=="1"
 if fraction and (pixel or not mixed): raise SystemExit("Expected a fractional mixed pin selection")
+left=env.get("FLYPIN_GNOME_LEFT","")
+if left=="0": left=""
+if left and (left not in ("seam","edge") or not fraction):
+    raise SystemExit("Expected a 125% secondary display on the left, seam or edge")
 secondary=(1600,900,1.25) if fraction or (pixel and pixel_scale=="125") else (2560,1440,2.)
 if mixed and (not real or case!="select" or env.get("FLYPIN_GNOME_SEAM")!="1" or no_file):
     raise SystemExit("Expected private cross-display selection")
@@ -63,6 +68,7 @@ nudge = case in ("nudge","grip","second","select","retake")
 batch = case=="batch"
 result = workspace / "artifacts/parity/gnome-order"
 if nudge: result=result/("retake" if retake else "select-real" if real else "unplug" if unplug else case)
+if left: result=result/("left-"+left)
 if pixel: result=result/("pixel-"+pixel_scale)
 field=env.get("GNOME_FIELD","")
 if field:
@@ -172,17 +178,20 @@ def configure_mixed(shell):
     serial,monitors,_,props=call("GetCurrentState")
     layout=[]
     assert len(monitors)==2
-    for x,w,h,scale in [(0,1600,1000,1.),(1600,*secondary)]:
+    # Mutter normalizes the stage origin, independently of which display is primary.
+    primary_x=1280 if left else 0
+    for x,w,h,scale in sorted([(primary_x,1600,1000,1.),(0 if left else 1600,*secondary)]):
         (connector,mode,scales),=[(spec[0],m[0],m[5]) for spec,modes,_ in monitors
             for m in modes if tuple(m[1:3])==(w,h) and m[-1].get("is-current")]
         print("mixed output",connector,mode,scales)
         assert scale in scales
-        layout.append((x,0,scale,0,x==0,[(connector,mode,{})]))
+        layout.append((x,0,scale,0,x==primary_x,[(connector,mode,{})]))
     options={"layout-mode":GLib.Variant("u",1)} if props.get("supports-changing-layout-mode") else {}
     call("ApplyMonitorsConfig",GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})",(serial,1,layout,options)))
     _,_,live,props=call("GetCurrentState")
     print("::notice title=Live GNOME outputs::"+str(live))
     assert props.get("layout-mode")==1 and sorted(tuple(r[:5]) for r in live)==[r[:5] for r in layout]
+    if left: (result/"layout.json").write_text(json.dumps([r[:5] for r in live]))
 
 def bus_pid(service):
     reply=sp.check_output(["gdbus","call","--session","--dest","org.freedesktop.DBus",
@@ -259,7 +268,6 @@ def check_screenshot():
     assert path.is_relative_to(Path.home())
     assert (result/"confirmed").is_file()
     if pixel:
-        import json
         data=json.loads((root/"pixel.json").read_text())
         with Image.open(path) as source:
             assert (data["width"],data["height"])==source.size
@@ -284,6 +292,10 @@ def check_screenshot():
     seam=env.get("FLYPIN_GNOME_SEAM")=="1"
     bounds=(1422,230,1773,410) if seam else (2520,230,2871,410)
     if fraction: bounds=(1440,248,1800,428)
+    if left:
+        bounds=(1080,248,1440,428) if left=="seam" else (36,248,396,428)
+        assert bounds[0]<1280 and (bounds[2]>1280)==(left=="seam")
+        assert (root/"selection.png").is_file()
     factor=1.25 if fraction else 2 if mixed else 1
     bounds=tuple(round(v*factor) for v in bounds)
     crop_size=(bounds[2]-bounds[0],bounds[3]-bounds[1])
@@ -292,12 +304,16 @@ def check_screenshot():
             assert image.size==((2880*factor,1000*factor) if full else crop_size),(file,image.size)
             return (image.crop(bounds) if full else image).convert("RGB")
     ref=load(result/"reference.png")
+    if left: ref.save(result/"reference-crop.png")
     assert len({ref.getpixel((round(x*factor),round(y*factor))) for x,y in [(2,2),(36,41),(300,99)]})==3,"missing independent desktop landmarks"
     for name,image in [("portal",load(path)),("saved",load(saved,False)),("shown",load(root/"rendered.png"))]:
         image.save(result/(name+"-crop.png"))
         diff=ImageChops.difference(ref,image).getbbox()
         print("::notice title=GNOME crop::",name,image.size,diff)
         assert not diff,(name,diff)
+    if left:
+        (result/"pixels.json").write_text(json.dumps(dict(case=left,source_bounds=bounds,
+            pixels=crop_size[0]*crop_size[1],exact=["reference","portal","saved","shown"])))
     print("::notice title=GNOME F04-01 real screenshot::"+str(bounds)+" Shell selection confirmed, Screenshot Response 0, "+str(crop_size[0]*crop_size[1])+" desktop, portal, persisted and shown RGB pixels exact")
 
 
@@ -428,6 +444,10 @@ per-window=false
                         if real:
                             requested=(1412 if env.get("FLYPIN_GNOME_SEAM")=="1" else 2510,220,371,200)
                             if fraction: requested=(1430,238,380,200)
+                            if left:
+                                requested=(1070 if left=="seam" else 26,238,380,200)
+                                (result/"placement.json").write_text(json.dumps(dict(case=left,
+                                    expected=requested,observed=actual[1:],above=actual[0])))
                             assert target==requested
                         assert actual==(1,*target)
                         if unplug: removable.detach(child)

@@ -121,11 +121,18 @@ public partial class SaveWindow
             "F04-01 only full unscaled grants can map into an unchanged desktop layout");
         var twice=new PortalPinOrigin(original,new(5760,2000));
         var pixels=new PixelRect(2844,460,702,360);
-        Check(twice.DoubleRasterSelection(original,pixels)==new PixelRect(1422,230,351,180) &&
-            twice.DoubleRasterSelection(original,pixels.WithY(461))==null &&
-            twice.DoubleRasterSelection([primary],pixels)==null &&
-            layout.DoubleRasterSelection(original,pixels)==null,
+        Check(twice.ScaledSelection(original,pixels)?.Rect==new PixelRect(1422,230,351,180) &&
+            twice.ScaledSelection(original,pixels.WithY(461))==null &&
+            twice.ScaledSelection([primary],pixels)==null &&
+            layout.ScaledSelection(original,pixels)==null,
             "F04-01 exact logical placement for unchanged double raster only");
+        var fractional=new PortalPinOrigin(original,new(3600,1250));
+        var crop=new PixelRect(1800,310,450,225);
+        Check(fractional.ScaledSelection(original,crop)==(new PixelRect(1440,248,360,180),1.25) &&
+            fractional.ScaledSelection(original,crop.WithY(311))==null &&
+            fractional.ScaledSelection([primary],crop)==null &&
+            new PortalPinOrigin(original,new(3600,1251)).ScaledSelection(original,crop)==null,
+            "F04-01 stable fractional frame, exact selection edges only");
     }
 
     private async Task CheckSecondaryPinSelection(IClassicDesktopStyleApplicationLifetime app)
