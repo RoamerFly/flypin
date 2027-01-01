@@ -23,7 +23,8 @@ def main():
             os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
         raise SystemExit("Requires a hosted macOS runner")
     from build_macos import metadata
-    if sys.argv[1:] == ["--build"]:
+    external = sys.argv[1:] == ["--external"]
+    if external or sys.argv[1:] == ["--build"]:
         output = ROOT / "artifacts/finder"
         target = Path(__file__).resolve().with_name("MacPinServiceCase.targets")
         build = subprocess.run(["dotnet", "build", "prototypes/Save/FlyPin.Save.csproj", "-c", "Release",
@@ -58,7 +59,15 @@ def main():
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         before = {p.relative_to(contents): (p.stat().st_size, p.stat().st_mtime_ns)
                   for p in contents.rglob("*") if p.is_file()}
-        env = dict(os.environ, HOME=directory, CFFIXED_USER_HOME=directory, RUNNER_TEMP=str(temp))
+        env = dict(os.environ, HOME=directory, CFFIXED_USER_HOME=directory, RUNNER_TEMP=str(temp),
+                   FLYPIN_FINDER_EXTERNAL="1" if external else "0")
+        if external:
+            client = Path(__file__).resolve().with_name("MacPinClient.m")
+            compile_client = subprocess.run(["xcrun", "clang", "-fobjc-arc", "-framework", "AppKit",
+                                             "-framework", "ApplicationServices", client, "-o", home / "finder-client"],
+                                            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if compile_client.returncode:
+                raise RuntimeError(f"Native client compile failed {compile_client.stdout[-1800:]}")
         try:
             result = subprocess.run([binary / info["CFBundleExecutable"]], cwd=home, env=env, text=True,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=55)
@@ -66,15 +75,17 @@ def main():
             annotation("error", (e.stdout or b"").decode(errors="replace")[-1800:])
             raise
         print(platform.machine(), result.stdout)
-        if result.returncode or "FINDER_RECEIVER_PASS " not in result.stdout:
+        prefix = "FINDER_EXTERNAL_PASS " if external else "FINDER_RECEIVER_PASS "
+        if result.returncode or prefix not in result.stdout:
             raise RuntimeError(f"Native receiver exit={result.returncode} {result.stdout[-1800:]}")
         if before != {p.relative_to(contents): (p.stat().st_size, p.stat().st_mtime_ns)
                       for p in contents.rglob("*") if p.is_file()}:
             raise SystemExit("Test bundle changed at runtime")
         if (home / "Library/Application Support/FlyPin/data/finder-pin-service").read_bytes() != b"0":
             raise SystemExit("Opt-out not persisted in isolated profile")
-        marker = next(line for line in result.stdout.splitlines() if line.startswith("FINDER_RECEIVER_PASS "))
-        annotation("notice", marker + " damaged-file-dialog isolated-profile bundle-unchanged")
+        marker = next(line for line in result.stdout.splitlines() if line.startswith(prefix))
+        detail = next(line for line in result.stdout.splitlines() if line.startswith("External client ")) if external else "damaged-file-dialog"
+        annotation("notice", f"{marker} {detail} isolated-profile bundle-unchanged")
 
 
 if __name__ == "__main__":

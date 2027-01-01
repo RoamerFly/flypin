@@ -69,13 +69,46 @@ public partial class SaveWindow
             return true;
         }
         int stage = 0;
+        System.Diagnostics.Process? client = null;
         DispatcherTimer.Run(() =>
         {
             if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime app ||
                 app.MainWindow is not SaveWindow window || !window.workbench) return true;
             try
             {
-                if (stage == 0)
+                if (stage == 0 && Environment.GetEnvironmentVariable("FLYPIN_FINDER_EXTERNAL") == "1")
+                {
+                    var image = Path.Combine(home, "Finder check.png");
+                    Fixture(image, SKColors.Blue);
+                    FileManagerIntegration.Set(true);
+                    client = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = Path.Combine(home, "finder-client"), ArgumentList = { image },
+                        RedirectStandardOutput = true, UseShellExecute = false
+                    }) ?? throw new IOException("Missing external client");
+                    stage = 20;
+                }
+                else if (stage == 20 && client is { HasExited: true })
+                {
+                    var details = client.StandardOutput.ReadToEnd().Trim().ReplaceLineEndings(" / ");
+                    Console.WriteLine("External client " + details);
+                    if (client.ExitCode != 0) throw new IOException("Service unavailable");
+                    client.Dispose();
+                    stage = 21;
+                }
+                else if (stage == 21 && !window.openingDocuments &&
+                    window.pins.SingleOrDefault() is { IsVisible:true, Topmost:true } externalPin)
+                {
+                    using var bitmap = SKBitmap.Decode(externalPin.ExportSnapshot(PinOutput.Original).Png);
+                    if (!Pixels(bitmap, SKColors.Blue) || window.IsVisible || window.source != null ||
+                        window.documentWindows.Count != 0 || OpenAsPins.Read(Portable.Data))
+                        throw new IOException("external pin");
+                    FileManagerIntegration.Set(false);
+                    Console.WriteLine("FINDER_EXTERNAL_PASS single topmost 32256 pixels editor-hidden");
+                    app.Shutdown();
+                    return false;
+                }
+                else if (stage == 0)
                 {
                     Fixture(first, SKColors.Red);
                     Fixture(second, SKColors.Blue);

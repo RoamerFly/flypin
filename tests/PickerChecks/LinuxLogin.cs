@@ -76,7 +76,17 @@ public partial class SaveWindow
             var view=new ClassicPreferences();
             new PreferenceEditor(this,view).Open("系统");
             var accepted=ShowSettingsDialog(view,this);
-            while (!view.IsActive || view.ApplyButton.Bounds.Width<=0) await Task.Delay(40,token);
+            // Openbox can leave the owner active when reopening this modal.
+            // Routed settings commands require a mounted, enabled view.
+            if (Environment.GetEnvironmentVariable("XDG_SESSION_TYPE")=="x11")
+            {
+                while (!view.IsVisible || view.Body.Viewport.Height<=100 || view.ApplyButton.Bounds.Width<=0 ||
+                    !view.ApplyButton.IsEffectivelyEnabled || !view.DismissButton.IsEffectivelyEnabled)
+                    await Task.Delay(40,token);
+                if (!view.IsActive) view.Activate();
+                await Task.Delay(180,token);
+            }
+            else while (!view.IsActive || view.ApplyButton.Bounds.Width<=0) await Task.Delay(40,token);
             ToggleButton Field()=>view.Rows.GetVisualDescendants().OfType<ToggleButton>().Single(t=>
                 AutomationProperties.GetName(t)=="登录后启动 FlyPin");
             if (phase=="move")
