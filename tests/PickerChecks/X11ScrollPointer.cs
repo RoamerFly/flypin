@@ -15,6 +15,10 @@ public partial class SaveWindow
         if (!OperatingSystem.IsLinux() || Environment.GetEnvironmentVariable("FLYPIN_XVFB")!="1" ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
             Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")!=null) return;
+        if (Environment.GetEnvironmentVariable("FLYPIN_PIN_OFFSET")=="1")
+            Window.WindowOpenedEvent.AddClassHandler<Window>((w,_) =>
+                File.AppendAllText(Path.Combine(AppContext.BaseDirectory,"opened.txt"),w.GetType().Name+"\n"),
+                Avalonia.Interactivity.RoutingStrategies.Direct|Avalonia.Interactivity.RoutingStrategies.Bubble);
         string? last=null;
         void Note(string text)
         {

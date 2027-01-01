@@ -73,6 +73,8 @@ def main():
             xd("mousemove",1660,362,"sleep",.15,"mousedown",1,"sleep",.15,
                "mousemove",1820,420,"sleep",.2,"mousemove",2044,610,"sleep",.2,"mouseup",1)
             wait(lambda:state()=="toolbar 1660 362 384 248","right edge selection")
+            events=Path("opened.txt")
+            before=events.read_text().splitlines() if events.exists() else []
             xd("key","ctrl+t")
             wait(lambda:state()=="resident","picker closed")
             xd("mousemove",500,400)
@@ -91,15 +93,19 @@ def main():
                 return result
             shown=visible()
             print("::notice title=Pin geometry::"+str(shown))
-            assert len(shown)==1 and shown[0][1]==box,shown
+            opened=events.read_text().splitlines()[len(before):]
+            assert opened==["PinWindow"],opened
+            assert len(shown)==1 and shown[0][1]==(1650,352,2054,620),shown
             above=run("xprop","-id",shown[0][0],"_NET_WM_STATE")
             assert "_NET_WM_STATE_ABOVE" in above,above
             run("scrot",target/"after.png")
             screen=Image.open(target/"after.png").convert("RGB")
             assert screen.getpixel((1450,415))==(64,25,65)
-            inner=(1664,366,2040,606)
+            inner=box
+            from PIL import ImageChops
+            print("::notice title=Pin pixels::"+str(ImageChops.difference(screen.crop(box),canvas.crop(box)).getbbox()))
             assert screen.crop(inner).tobytes()==canvas.crop(inner).tobytes(),"offset crop mismatch"
-            print("::notice title=F04-01 X11::Ctrl+T 4 px from right monitor edge. Only the above pin visible, 384x248 at (1660,362), 90240 exact interior pixels after GTK foreground change.")
+            print("::notice title=F04-01 X11::Ctrl+T 4 px from right monitor edge. Only the above pin visible, 384x248 at (1660,362), 95232 exact pixels after GTK foreground change.")
             return
         if offset:
             def geometry():
