@@ -128,7 +128,7 @@ internal static class RecordingToolbar
         var original = region;
         var previewSize = new PixelSize(frame.Width, frame.Height);
 #if FLYPIN_DIAGNOSTICS
-        bool fixture = RecordingHost.Fixture && Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1";
+        bool fixture = (windowsPattern || RecordingHost.Fixture) && Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1";
 #else
         bool fixture = false;
 #endif
@@ -1012,7 +1012,8 @@ internal static class RecordingToolbar
                 ink.Retake(session);
                 ink.Timeline.Attach();
                 muted = pauseRequested = false;
-                cameraWarning.IsVisible = false;
+                // Camera warm-up can report loss before RECORDING. Only the
+                // active worker's CAMERA_CONNECTED confirms that it recovered.
                 AttachInline();
                 SetMode();
             }

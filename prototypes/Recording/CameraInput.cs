@@ -83,6 +83,8 @@ internal sealed class CameraInput : IAsyncDisposable
 #if FLYPIN_DIAGNOSTICS
             if (device == "fixture" && Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1")
             {
+                if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("FLYPIN_CAMERA_DROP") == "missing" &&
+                    Interlocked.Exchange(ref interruptedFixture,1)==0) return;
                 if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("FLYPIN_CAMERA_DROP") == "1")
                     foreach (var arg in new[] { "-t", "1.5" }) info.ArgumentList.Add(arg);
                 if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("FLYPIN_SLOW_CAMERA")=="1")

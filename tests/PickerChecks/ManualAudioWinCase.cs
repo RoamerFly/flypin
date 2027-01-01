@@ -18,7 +18,10 @@ public partial class SaveWindow
     {
         ProfileTestDesktop.Require();
         string? route=Environment.GetEnvironmentVariable("FLYPIN_MANUAL_AUDIO_WIN");
-        if (route is not ("resume" or "edit" or "retake" or "retake-resume" or "retake-success" or "retake-ink") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
+        bool camera=route=="retake-camera";
+        if (route is not ("resume" or "edit" or "retake" or "retake-resume" or "retake-success" or "retake-camera" or "retake-ink") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
+            camera && (Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA")!="1" ||
+                Environment.GetEnvironmentVariable("FLYPIN_CAMERA_DROP")!=null) ||
             canReactivate || tray!=null || source!=null || TestRecordDialog || capturing || editingVideo ||
             Portable.Data!=Path.Combine(Path.GetFullPath(Root),"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any() ||
@@ -26,11 +29,11 @@ public partial class SaveWindow
             !File.Exists(Path.Combine(AppContext.BaseDirectory,"pattern-test-only")) ||
             !RecordingToolbar.Available || RecordingToolbar.DropPatternInput!=null || RecordingToolbar.RefusePatternResume!=null)
             throw new IOException("Requires a manual audio retry or retake route on an isolated Windows diagnostics pattern worker");
-        bool replaceTake=route=="retake-success";
+        bool replaceTake=camera || route=="retake-success";
         bool ink=route=="retake-ink";
         bool resume=ink || route is "resume" or "retake-resume", retake=ink || replaceTake || route is "retake" or "retake-resume";
         string tag="F09-15 manual pause "+route;
-        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(ink ? 25 : 15));
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(ink || camera ? 25 : 15));
         var token=limit.Token;
         string target=Directory.CreateDirectory(Path.Combine(Root,"manual-"+route)).FullName;
         string movie=Path.Combine(target,"after-retry.mp4");
@@ -39,10 +42,10 @@ public partial class SaveWindow
         frame.Erase(SKColors.Teal);
         var running=UseSelection(frame,new PixelRect(0,0,1280,720),new PixelRect(40,40,320,160),
             null,true,null,windowsPattern:true);
-        var options=await ChooseRecordingFixture(app,running,3,0,0,token);
-        if (options.Source!=3 || options.Camera!=null || options.Clicks || options.SupportsCommands ||
+        var options=await ChooseRecordingFixture(app,running,3,camera ? 1 : 0,0,token);
+        if (options.Source!=3 || options.Camera!=(camera ? "fixture" : null) || options.Clicks || options.SupportsCommands ||
             Environment.GetEnvironmentVariable("FLYPIN_TEST_SYNC_WINDOW")!=null)
-            throw new IOException("No camera, screen, cues or device access permitted");
+            throw new IOException("No physical camera, screen, cues or device access permitted");
         options.GetVisualDescendants().OfType<CheckBox>().Single(b=>b.Name=="quick").IsChecked=false;
         static void Press(Button button)
         {
@@ -64,6 +67,8 @@ public partial class SaveWindow
         Press(options.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="start"));
         await Wait(()=>Live() && RecordingToolbar.DropPatternInput!=null,"start pattern");
         var original=Bar()!;
+        TextBlock Warning()=>original.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Text=="摄像头不可用");
+        if (camera) Check(!Warning().IsEffectivelyVisible,tag+" initial camera available");
         if (ink)
         {
             // Drive the recording toolbar and its actual overlay. The pattern
@@ -145,6 +150,7 @@ public partial class SaveWindow
                     var question=Prompt()!;
                     Check(question.Owner==original && starts==0 && File.ReadAllBytes(firstClip).SequenceEqual(before),
                         tag+" no replacement before confirmation");
+                    if (camera) Environment.SetEnvironmentVariable("FLYPIN_CAMERA_DROP","missing");
                     Press(question.GetVisualDescendants().OfType<Button>().Single(b=>Equals(b.Content,"重录")));
                     await Wait(()=>!question.IsVisible,"retake prompt closed");
                     if (replaceTake)
@@ -154,6 +160,24 @@ public partial class SaveWindow
                         Check(next!=session && Bar()==original && starts==1,tag+" new session with the same controller");
                         session=next;
                         await Task.Delay(1250,token);
+                        if (camera)
+                        {
+                            Environment.SetEnvironmentVariable("FLYPIN_CAMERA_DROP",null);
+                            var warning=Warning();
+                            Check(Live() && warning.IsEffectivelyVisible && warning.Bounds.Width>0 && warning.Bounds.Height>0 &&
+                                ToolTip.GetTip(warning) as string=="请检查摄像头权限和连接。暂停后点继续，可重试原摄像头。",
+                                tag+" warning still visible after replacement starts without camera");
+                            Press(Find("暂停")!);
+                            await Wait(()=>Find("继续")!=null && Status()?.StartsWith("已暂停")==true,"pause replacement");
+                            Check(warning.IsEffectivelyVisible && ToolTip.GetTip(warning) as string=="请检查摄像头权限和连接。点继续可重试原摄像头。",
+                                tag+" retry available while paused");
+                            RecordingToolbar.RefusePatternResume=null;
+                            Press(Find("继续")!);
+                            await Wait(()=>Live() && !warning.IsEffectivelyVisible,"camera restored");
+                            await Task.Delay(1250,token);
+                            Check(Bar()==original && Live() && !warning.IsEffectivelyVisible,
+                                tag+" camera warning cleared on resume in replacement session");
+                        }
                         break;
                     }
                 }
@@ -189,9 +213,9 @@ public partial class SaveWindow
             int total=clips.Sum(Count);
             if (replaceTake)
             {
-                Check(clips.Length==1 && clips[0]!=firstClip && !File.Exists(firstClip) && !File.Exists(movie),
+                Check(clips.Length==(camera ? 2 : 1) && clips[0]!=firstClip && !File.Exists(firstClip) && !File.Exists(movie),
                     tag+" only replacement in editor");
-                first=total;
+                first=Count(clips[0]);
             }
             else Check(starts==(retake && !resume ? 1 : 2) && clips.Length==(resume?2:1) && clips[0]==firstClip &&
                 File.ReadAllBytes(firstClip).SequenceEqual(before) && !File.Exists(movie),
@@ -204,7 +228,11 @@ public partial class SaveWindow
             if (resume) await CheckManualResumeTones(movie,first,total,token);
             else await CheckLossMedia(movie,tag,first,total,token);
         }
-        finally { RecordingToolbar.RefusePatternResume=null; }
+        finally
+        {
+            if (camera) Environment.SetEnvironmentVariable("FLYPIN_CAMERA_DROP",null);
+            RecordingToolbar.RefusePatternResume=null;
+        }
     }
 
     private static async Task CheckRetakeInk(string movie,int from,int cut,int total,CancellationToken token)

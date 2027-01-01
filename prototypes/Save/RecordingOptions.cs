@@ -116,7 +116,7 @@ internal sealed class RecordingOptions : Window
         mic.IsCheckedChanged += (_,_) => UpdateDevices();
         foreach (var choices in new[] { output,input,camera })
             choices.SelectionChanged += (_,_) => { if (!reading) UpdateDevices(); };
-        load.IsEnabled = cameraAllowed = !pattern;
+        load.IsEnabled = cameraAllowed = !pattern || fixture;
         if (!load.IsEnabled) load.Content = "此录制源不支持画中画";
         load.Click += async (_,_) => await LoadCameras();
         refresh.Click += async (_,_) => await RefreshDevices();
