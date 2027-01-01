@@ -306,7 +306,23 @@ for case in suites:
             command = ["/usr/bin/python3","-IBu",str(Path(__file__).with_name("record_pause_audio.py")),*command]
         if display == "x11" and case.startswith("residence-"):
             command = ["/usr/bin/python3", "-IBu", str(Path(__file__).with_name("tray_residence.py")), *command]
+        if case=="controls-ime-mac":
+            if os.getenv("RUNNER_ENVIRONMENT")!="github-hosted" or not display.startswith("osx-"):
+                raise RuntimeError("Hosted Mac required")
+            helper=directory.parent/"read-input-state"
+            subprocess.run(["xcrun","clang","-fobjc-arc","-framework","Carbon","-framework","Foundation",
+                            Path(__file__).with_name("mac_input_state.m"),"-o",helper],timeout=45,check=True)
+            def keyboard_state():
+                return subprocess.check_output([helper],timeout=8,env=env,text=True).splitlines()
+            original_sources=keyboard_state()
+            env["FLYPIN_VERIFY_TIS"]="external"
         probe = subprocess.run(command, timeout=325 if case=="ocr-seams" else 51, env=env)
+        if case=="controls-ime-mac":
+            restored=keyboard_state()
+            if restored!=original_sources:
+                raise RuntimeError(f"New TIS process changed keyboard or enabled set: {original_sources[0]} to {restored[0]}, "
+                                   f"added {set(restored)-set(original_sources)} removed {set(original_sources)-set(restored)}")
+            print(f"::notice title={display} TIS::current keyboard and all {len(restored)-1} enabled sources equal in new processes")
         report = (directory / "checks.txt").read_text(encoding="utf-8").splitlines()
         if probe.returncode != 0 or report[-1:] != ["PASS"]:
             raise RuntimeError("probe returned " + str(probe.returncode))

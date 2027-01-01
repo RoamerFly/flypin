@@ -245,9 +245,10 @@ internal static partial class MacPointer
                 if (stillOn==added)
                     Console.WriteLine($"::warning title=F02-09 catalog::mode={stillOn} engine={engineOn} available={after.Contains(name)}");
                 if (restore!=0 || Current()!=Name(original) || engine!=0 && engineOn==enableEngine ||
-                    !baseline.SequenceEqual(after) || (stillOn==added && (!enableEngine || engineOn || after.Contains(name))))
+                    (Environment.GetEnvironmentVariable("FLYPIN_VERIFY_TIS")!="external" &&
+                        (!baseline.SequenceEqual(after) || stillOn==added)))
                     throw new IOException($"Failed restoring input select={restore} current={Current()} original={Name(original)} mode={stillOn} engine={engineOn}");
-                Console.WriteLine("::notice title=F02-09 IME::original keyboard and full enabled source list restored");
+                Console.WriteLine("::notice title=F02-09 IME::original keyboard and engine restored, verify full list at process exit");
             }
         }
         finally
