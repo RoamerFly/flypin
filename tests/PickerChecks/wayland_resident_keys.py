@@ -9,16 +9,19 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
     gi.require_version("Atspi","2.0")
     from gi.repository import Atspi,GLib
     home=Path.home()
-    assert name=="resident-keys" and os.environ["WAYLAND_DISPLAY"]=="flypin-test" and not os.getenv("DISPLAY")
+    assert name in ("resident-keys","resident-fresh") and os.environ["WAYLAND_DISPLAY"]=="flypin-test" and not os.getenv("DISPLAY")
+    fresh=name=="resident-fresh"
     assert home.parent==Path(os.environ["RUNNER_TEMP"]) and Path.cwd()==home/"FlyPin"
     assert Path(os.environ["XDG_DATA_HOME"])==home/"data" and os.environ["GSETTINGS_BACKEND"]=="memory"
     desktop=home/"data/applications/flypin.desktop"
     desktop.parent.mkdir(exist_ok=True)
     desktop.write_text(f'[Desktop Entry]\nType=Application\nName=FlyPin\nExec="{Path.cwd()}/FlyPin.Save"\n')
     data=Path("env/data")
-    data.mkdir(parents=True)
+    assert not Path("env").exists()
     legacy=b"<Preferences><Hotkeys>true</Hotkeys><CaptureKey>F1</CaptureKey><PinKey/><DelayKey/><RestoreKey/><ClosePinsKey/><CopyKey/><PauseFullscreen>true</PauseFullscreen></Preferences>"
-    (data/"settings.xml").write_bytes(legacy)
+    if not fresh:
+        data.mkdir(parents=True)
+        (data/"settings.xml").write_bytes(legacy)
     dbus="org.freedesktop.DBus"
     V=GLib.Variant
     root="/org/freedesktop/portal/desktop"
@@ -61,7 +64,7 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
                 nodes.extend(children(node))
             names=[n.get_name() for n in nodes if n.get_name()]
             # This GNOME dialog names the action rather than its application.
-            # Only accept the isolated FlyPin request for one specific chord.
+            # Only accept the isolated FlyPin request containing screenshot F1.
             if not {"Add Keyboard Shortcuts","截图","F1"}.issubset(names): continue
             trace=log.read_text(errors="replace")
             assert 'string "flypin"' in trace and 'string "capture"' in trace and 'string "F1"' in trace
@@ -80,6 +83,7 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
             "interface='org.freedesktop.portal.GlobalShortcuts'",
             "interface='org.freedesktop.impl.portal.GlobalShortcuts'",
             "interface='org.freedesktop.portal.Request'",
+            "interface='org.freedesktop.portal.Session',member='Close'",
             "interface='org.freedesktop.portal.Screenshot'"],stdout=f,stderr=sp.STDOUT)
     app=None
     try:
@@ -97,10 +101,10 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
         before=snap("before").crop((120,198,1470,902))
         app=sp.Popen(["./FlyPin.Save"])
         (home/"resident-owner").write_text(str(app.pid))
-        wait(lambda:registrations and states() and states()[-1]=="-","legacy background",14)
+        wait(lambda:registrations and states() and states()[-1]=="-","background",14)
         settle(.7)
         assert origin.is_active() and disabled() and set(states())=={"-"}
-        assert before.tobytes()==snap("legacy").crop((120,198,1470,902)).tobytes()
+        assert before.tobytes()==snap("fresh" if fresh else "legacy").crop((120,198,1470,902)).tobytes()
         assert not menu()[2]["全屏时暂停快捷键"][1].get("enabled",True)
         click(label)
         settle(4)
@@ -145,12 +149,45 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
         key("F1")
         assert events==["F1"],events
         assert activations==captures==1,"one native F1 must yield a single portal request"
-        assert not (data/"wayland-shortcuts-on-start").exists() and (data/"settings.xml").read_bytes()==legacy
+        assert any("picker" in s for s in states()),"no actual selection surface"
+        assert not (data/"wayland-shortcuts-on-start").exists()
+        if fresh:
+            assert not any("workbench" in s or "save" in s for s in states())
+            assert not (data/"settings.xml").exists() and not (data/"shortcuts.json").exists()
+            note("F10-01 clean start, GTK pixels and focus intact, one SNI, one actual F1 frame, picker without workbench, disable returns F1")
+            click("重新注册快捷键")
+            settle(4)
+            snap("rebind")
+            if disabled() and allow(): settle(1)
+            wait(lambda:not disabled(),"renewed grant",7)
+            renewed=list(menu()[2])
+            note(("renewed",renewed[:10]))
+            assert "截图    Press F1" in renewed
+            wait(origin.is_active,"keyboard returned by provider")
+            events.clear()
+            key("F1")
+            settle(2)
+            again=log.read_text(errors="replace")
+            for interface,method in (("GlobalShortcuts","CreateSession"),("GlobalShortcuts","BindShortcuts"),
+                                    ("GlobalShortcuts","Activated"),("Screenshot","Screenshot")):
+                assert again.count(f"interface=org.freedesktop.portal.{interface}; member={method}")==2,method
+            assert not events and "interface=org.freedesktop.portal.Session; member=Close" in again
+            key("Escape")
+            settle(1)
+            if "412x" in states()[-1]:
+                import wayland_gnome_input as shell
+                shell.drive("mousemove",795,490,"click",1)
+                settle(.35)
+                key("Return")
+            wait(lambda:states()[-1]=="-" and origin.is_active(),"end second request",5)
+            assert not (data/"wayland-shortcuts-on-start").exists()
+        else:
+            assert (data/"settings.xml").read_bytes()==legacy
         click("退出 FlyPin")
         wait(lambda:app.poll() is not None,"resident exit")
         assert app.returncode==0 and len(registrations)==1
+        if fresh: return "clean no-args startup, actual GNOME grant, one picker, F1 released then re-registered, one new F1 request, cancelled"
         note("tray release returned F1 to GTK, legacy unchanged")
-        assert any("picker" in s for s in states()),"no actual selection surface"
         return "legacy cold start, installed GNOME GlobalShortcuts grant via SNI, one F1 capture, disable returns F1 to GTK, XML unchanged"
     finally:
         for proc in (app,monitor):

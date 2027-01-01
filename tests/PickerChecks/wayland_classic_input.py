@@ -38,7 +38,8 @@ REFRESH_SCENARIOS = ("refresh-source", "refresh-button", "refresh-denied", "refr
                      "refresh-missing", "refresh-focus", "refresh-late")
 QUESTION_SCENARIOS = ("question-web","question-chat","question-copy","question-copy-gnome",
                       "question-copy-weston","question-copy-hold","question-overlap","question-fullscreen")
-RESIDENT_SCENARIOS = ("resident-duplicate","resident-image","resident-delay","resident-keys")
+GRANT_SCENARIOS = ("resident-keys","resident-fresh")
+RESIDENT_SCENARIOS = ("resident-duplicate","resident-image","resident-delay",*GRANT_SCENARIOS)
 REUSE_SCENARIOS = ("record-reuse","record-moved","record-gone","record-size","record-stale","record-redraw",
                    "record-dry","record-still")
 REVOKE_SCENARIOS = ("record-encoder-live","record-resize-live","record-revoked","record-revoked-quick","record-revoked-paused")
@@ -108,7 +109,7 @@ def run_cases():
                 env.pop(key, None)
             if name in FOCUS_SCENARIOS or name in NESTED_SCENARIOS:
                 env["FLYPIN_WAYLAND_OBSERVE"] = "1"
-            if name=="resident-keys":
+            if name in GRANT_SCENARIOS:
                 env.pop("NO_AT_BRIDGE",None)
                 # GNOME itself can activate the portal during session startup,
                 # before the GTK test window exists. Set its D-Bus environment
@@ -251,7 +252,7 @@ def seat(name, out):
     backend = compositor_for(name)
     if backend=="gnome":
         import wayland_gnome_input as gnome
-        if name=="resident-keys":
+        if name in GRANT_SCENARIOS:
             host.pop("WAYLAND_DISPLAY")
             os.environ.pop("WAYLAND_DISPLAY")
         env = gnome.profile(host,out,resident=name in RESIDENT_SCENARIOS)
@@ -278,7 +279,7 @@ def seat(name, out):
                 if (Path.home()/socket).is_socket() and (out/"shell-ready").is_file():
                     os.environ.pop("DISPLAY")
                     os.environ["WAYLAND_DISPLAY"] = socket
-                    if name=="resident-keys":
+                    if name in GRANT_SCENARIOS:
                         sp.run(["dbus-update-activation-environment","XDG_CURRENT_DESKTOP",
                                 "WAYLAND_DISPLAY","DISPLAY=","GDK_BACKEND","GTK_A11Y"],check=True)
                     exercise(name,out,{},None)
@@ -1599,10 +1600,10 @@ def exercise(name, out, host, win):
 
     cast = []
     try:
-        if os.getenv("FLYPIN_CHECK_PASSIVE")=="1" or name=="resident-keys":
+        if os.getenv("FLYPIN_CHECK_PASSIVE")=="1" or name in GRANT_SCENARIOS:
             # GNOME 50 may leave a newly mapped private client inactive.
             # Establish a real foreground document before launching FlyPin.
-            document=origin if name=="resident-keys" else panel
+            document=origin if name in GRANT_SCENARIOS else panel
             wait(lambda:origin.get_mapped() and document.get_allocated_width()>800,"source mapped")
             settle(.6)
             if not origin.is_active():
@@ -1610,7 +1611,7 @@ def exercise(name, out, host, win):
                 settle(.35)
         wait(origin.is_active,"GTK focus before startup")
         if handoff:
-            if name=="resident-keys":
+            if name in GRANT_SCENARIOS:
                 import wayland_resident_keys as resident_input
             else:
                 import wayland_resident_input as resident_input
