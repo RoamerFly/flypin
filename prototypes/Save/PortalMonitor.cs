@@ -24,6 +24,7 @@ internal sealed class PortalMonitor : IDisposable
     private readonly Api api;
     private readonly object gate = new();
     private nint capture;
+    private readonly bool windowStream;
     internal bool ReadsCursor { get; }
     internal PortalCursor? Cursor { get; private set; }
     internal bool CursorOnly { get; private set; }
@@ -52,11 +53,12 @@ internal sealed class PortalMonitor : IDisposable
     internal PortalMonitor(SafeFileHandle remote, uint node, ulong? serial, bool cursor = false, bool still = false, bool window = false)
     {
         api = Reader.Value!;
+        windowStream = window;
         ReadsCursor = cursor && SupportsCursor;
         var connect = window ? api.ConnectWindow! : still ? api.ConnectStill! : ReadsCursor ? api.ConnectCursor! : api.Connect;
         capture = connect(remote.DangerousGetHandle().ToInt32(), node, serial ?? 0);
         GC.KeepAlive(remote);
-        if (capture == 0) throw new IOException("无法连接共享显示器。");
+        if (capture == 0) throw new IOException(windowStream ? "无法连接共享窗口。" : "无法连接共享显示器。");
     }
 
     internal SKBitmap? Read(bool first, CancellationToken cancel)
@@ -96,7 +98,7 @@ internal sealed class PortalMonitor : IDisposable
                     }
                 }
             }
-            if (status < 0) throw new IOException("共享显示器的视频连接已中断。");
+            if (status < 0) throw new IOException(windowStream ? "共享窗口已关闭或连接中断。" : "共享显示器的视频连接已中断。");
             if (status == 0) continue;
             if (status == 2)
             {
@@ -110,12 +112,12 @@ internal sealed class PortalMonitor : IDisposable
             {
                 var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
                 if (!bitmap.InstallPixels(info, pixels, info.RowBytes, (addr, _) => api.Free(addr)))
-                    throw new IOException("无法读取共享显示器画面。");
+                    throw new IOException(windowStream ? "无法读取共享窗口画面。" : "无法读取共享显示器画面。");
                 return DesktopCapture.MakeOpaque(bitmap);
             }
             catch { bitmap.Dispose(); throw; }
         } while (first && timer.Elapsed.TotalSeconds < 3);
-        if (first) throw new IOException("未收到共享显示器的首帧。");
+        if (first) throw new IOException(windowStream ? "未收到共享窗口的首帧。" : "未收到共享显示器的首帧。");
         return null;
     }
 
