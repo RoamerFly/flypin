@@ -206,8 +206,19 @@ def capture(app, env):
 
 def run(seat, outer, uid, archive, output, commit, sha):
     assert os.geteuid()==int(uid)!=0 and namespace()!=outer
-    links = [row.split(":")[0].strip() for row in Path("/proc/net/dev").read_text().splitlines()[2:]]
-    assert links==["lo"] and len(Path("/proc/net/route").read_text().splitlines())==1
+    import errno, socket as net, fcntl, struct
+    links = [name for _,name in net.if_nameindex()]
+    routes = Path("/proc/net/route").read_text().splitlines()[1:]
+    # The hosted kernel can create dormant tunnel adapters in a fresh namespace.
+    with net.socket(net.AF_INET,net.SOCK_DGRAM) as probe:
+        flags={name:struct.unpack_from("H",fcntl.ioctl(probe,0x8913,struct.pack("256s",name.encode())),16)[0] for name in links}
+    print("isolated interfaces", flags, "routes", routes)
+    assert "lo" in links and all(not value & 1 for value in flags.values()) and not routes, (flags,routes)
+    for family,address in [(net.AF_INET,"192.0.2.1"),(net.AF_INET6,"2001:db8::1")]:
+        with net.socket(family,net.SOCK_DGRAM) as probe:
+            # UDP connect checks route selection without sending any packet.
+            code=probe.connect_ex((address,9))
+            assert code in (errno.ENETUNREACH,errno.EHOSTUNREACH), (address,code)
     base=Path.cwd()/"中文 空格便携版"
     base.mkdir()
     sp.run(["tar","--no-same-owner","-xzf",archive,"-C",base],check=True)
@@ -217,7 +228,7 @@ def run(seat, outer, uid, archive, output, commit, sha):
     del env["LD_LIBRARY_PATH"]
     env.update(PATH="",XDG_CACHE_HOME=str(Path.cwd()/"cache"),XDG_DATA_HOME=str(Path.cwd()/"data"),
                XDG_CONFIG_HOME=str(Path.cwd()/"config"))
-    report=dict(seat=seat,commit=commit,archive=sha,uid=int(uid),hostNamespace=outer,namespace=namespace(),links=links)
+    report=dict(seat=seat,commit=commit,archive=sha,uid=int(uid),hostNamespace=outer,namespace=namespace(),links=links,flags=flags,routes=routes)
     result=Path(output)/(seat+".json")
     log=Path.cwd()/"weston.log"
     if seat=="wayland":

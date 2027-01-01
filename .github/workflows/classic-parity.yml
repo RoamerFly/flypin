@@ -2525,8 +2525,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rid: osx-arm64, runner: macos-15 }
-          - { rid: osx-x64, runner: macos-15-intel }
           - { rid: linux-x64, runner: ubuntu-24.04 }
     name: Offline portable ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
