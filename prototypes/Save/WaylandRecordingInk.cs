@@ -18,7 +18,6 @@ internal sealed partial class RecordingInkBoard
     {
         ClassicCaptureFields.Apply(this);
         board.AddHandler(PointerPressedEvent, CanvasPress, RoutingStrategies.Tunnel);
-        board.KeyDown += CanvasCommand;
         board.KeyUp += (_, e) => activeCues.Remove(e.Key);
         board.LostFocus += (_, _) => activeCues.Clear();
         Deactivated += (_, _) => activeCues.Clear();
@@ -54,7 +53,7 @@ internal sealed partial class RecordingInkBoard
         AutoCue(new PixelPoint((int)p.X, (int)p.Y), kind == PointerUpdateKind.RightButtonPressed, null);
     }
 
-    private void CanvasCommand(object? sender, KeyEventArgs e)
+    private void CanvasCommand(KeyEventArgs e)
     {
         if (!boardCues || !board.IsFocused || !IsActive || !IsVisible || nextClick.HasValue) return;
         if (RecordingShortcutCues.BoardLabel(e.Key, e.KeyModifiers) is { } label && activeCues.Add(e.Key))

@@ -131,15 +131,29 @@ def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,obs
         insert_paused(out,cut,board,(left,top,right,bottom),layers,press,click,key,wait,settle,snap,observed)
     else:
         if automatic:
-            # An arrow without a drag produces no ink. The click itself must
-            # still be rendered, with the physical button and scaled position.
+            # Cancel a real stroke. Only the press should leave a ring.
             press(board,"ink-arrow")
         for i,(action,x) in enumerate((("ink-left",68),("ink-right",334))):
             if not automatic:
                 press(board,action)
             px=board[0]+round(left+(x+.5)*(right-left)/w)
             py=board[1]+round(top+76.5*(bottom-top)/h)
-            if automatic and i:
+            if automatic and not i:
+                move(px,py)
+                settle(.15)
+                xd("mousedown",1)
+                try:
+                    settle(.1)
+                    move(px+92,py+28)
+                    settle(.2)
+                    snap("draft-before-escape")
+                    key("Escape")
+                    settle(.2)
+                finally:
+                    xd("mouseup",1)
+                settle(1.3)
+                assert len(layers())==3,("cancel reached film",layers())
+            elif automatic:
                 move(px,py)
                 settle(.15)
                 xd("mousedown",3,"sleep",".12","mouseup",3)
@@ -149,9 +163,9 @@ def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,obs
             snap(action)
             settle(.67)
         if automatic:
-            for k in ("c","p","space","ctrl+p"):
+            for k in ("c","p","space","ctrl+p","ctrl+z","ctrl+shift+z","ctrl+y"):
                 key(k)
-            assert len(layers())==5,"ordinary input or unlisted shortcut reached the film"
+            assert len(layers())==5,"undo or redo reached the film"
             key("ctrl+c")
         else:
             press(board,"ink-key")

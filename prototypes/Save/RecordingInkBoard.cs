@@ -149,7 +149,12 @@ internal sealed partial class RecordingInkBoard : Window
             }
             else if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0 && e.Key is Key.Z or Key.Y)
                 History(e.Key == Key.Y || e.KeyModifiers.HasFlag(KeyModifiers.Shift));
-            else return;
+            else
+            {
+                // Only unconsumed canvas keys may reach the recorded hints.
+                if (boardCues && e.Source == board) CanvasCommand(e);
+                return;
+            }
             e.Handled = true;
         };
         Closing += (_, _) => CancelGesture();
