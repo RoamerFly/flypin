@@ -85,6 +85,24 @@ public partial class SaveWindow
             using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(38));
             // Do not inject a capture source. The external observer compares
             // the desktop and the portal response after FlyPin has finished.
+            if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_NO_FILE")=="1")
+            {
+                try { await Capture(cancel:limit.Token); }
+                catch (IOException e) when (e.Message.Contains("系统未将截图交给 FlyPin"))
+                {
+                    ShowDesktopError(e.Message);
+                    await UntilText(()=>app.Windows.Any(w=>w.Title=="截图" && w.IsActive),"missing screenshot guidance");
+                    var dialog=app.Windows.Single(w=>w.Title=="截图" && w.IsActive);
+                    Check(!IsVisible && !opened.Contains(nameof(SaveWindow)) && !opened.Contains(nameof(PinWindow)) &&
+                        dialog.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.IsVisible && t.Text==e.Message &&
+                            t.Bounds.Width>0 && t.Text.Contains("手动打开")) &&
+                        !Directory.EnumerateFiles(Portable.Data,"*.png",SearchOption.AllDirectories).Any(),
+                        "GNOME secondary display failure: guidance focused, no workbench, pin or PNG");
+                    dialog.Close();
+                    return;
+                }
+                throw new IOException("Expected missing portal response file");
+            }
             await Capture(cancel:limit.Token);
             Check(!IsVisible && app.Windows.OfType<PinWindow>().Count()==1 &&
                 !opened.Contains(nameof(SaveWindow)) && testCaptureSource==null,

@@ -104,7 +104,8 @@ export default class Selection extends Extension {
                         // Only the private CI seat. Give software rasterization
                         // time before Shell's animated close completes.
                         this.oldSpeed=St.Settings.get().slow_down_factor;
-                        St.Settings.get().slow_down_factor=5;
+                        if (GLib.getenv('FLYPIN_GNOME_NO_FILE')!=='1')
+                            St.Settings.get().slow_down_factor=5;
                         note('system picker '+bounds+' confirmed by Return, animation factor '+St.Settings.get().slow_down_factor);
                         send(Clutter.KEY_Return,true);
                         keyboard.notify_keyval(now+1,Clutter.KEY_Return,Clutter.KeyState.RELEASED);

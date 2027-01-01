@@ -1791,7 +1791,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends gnome-shell xdg-desktop-portal xdg-desktop-portal-gnome python3-pil dbus-daemon x11-utils xdotool gnome-session-bin gnome-settings-daemon dbus-x11 xvfb xauth libgl1-mesa-dri fonts-noto-cjk
           gnome-shell --version
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
-          FLYPIN_GNOME_SEAM=1 FLYPIN_GNOME_REAL_SHOT=1 FLYPIN_GNOME_PIN_CASE=select xvfb-run -a -s '-screen 0 1800x1200x24 -dpi 96 -nolisten tcp' /usr/bin/python3 -IBu tests/PickerChecks/gnome_pin_order.py
+          FLYPIN_GNOME_NO_FILE=1 FLYPIN_GNOME_REAL_SHOT=1 FLYPIN_GNOME_PIN_CASE=select xvfb-run -a -s '-screen 0 1800x1200x24 -dpi 96 -nolisten tcp' /usr/bin/python3 -IBu tests/PickerChecks/gnome_pin_order.py
       - uses: actions/upload-artifact@v6
         if: always()
         with:

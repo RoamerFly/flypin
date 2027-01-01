@@ -96,6 +96,11 @@ internal static class ScreenshotPortal
             throw;
         }
         if (reply.Status == 1) return null;
+        // A compositor can finish writing the screenshot after closing
+        // its selector. A failed request grants no file and does not
+        // establish that screen access was denied.
+        if (reply.Status == 2)
+            throw new IOException("系统未将截图交给 FlyPin。请重试或缩小选区，也可以手动打开系统已保存的截图。");
         if (reply.Status != 0 || !Uri.TryCreate(reply.Image, UriKind.Absolute, out var image)
             || !image.IsFile || !string.IsNullOrEmpty(image.Host))
             throw new IOException("桌面未返回可用的截图，请检查系统授权。");

@@ -18,6 +18,7 @@ if (env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "git
     raise SystemExit("Private Xvfb on a hosted Linux runner required")
 workspace = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
 case = env.get("FLYPIN_GNOME_PIN_CASE","order")
+no_file = real and env.get("FLYPIN_GNOME_NO_FILE")=="1"
 if real:
     assert case=="select" and "xvfb-run." in env["XAUTHORITY"] and not env.get("GNOME_FIELD")
     if not seat:
@@ -224,7 +225,7 @@ enable-animations=false
 [org.gnome.desktop.screensaver]
 lock-enabled=false
 """)
-    if real:
+    if real and not no_file:
         # Shell waits for the screenshot transition while it writes the file.
         # Keep the standard animated close on this private desktop.
         config=schema/"99_flypin.gschema.override"
@@ -247,7 +248,7 @@ per-window=false
         isolated.pop("DISPLAY")
     with (result/"compositor.log").open("wb") as log:
         mode=["--headless","--virtual-monitor=1600x1000@60","--virtual-monitor=1280x720@60"] if case in ("second","select","ime") else ["--nested"]
-        if real: mode.append("--force-animations")
+        if real and not no_file: mode.append("--force-animations")
         shell=sp.Popen(["gnome-shell",*mode,"--wayland","--no-x11","--wayland-display=flypin-check"],
                        env=isolated,stdout=log,stderr=sp.STDOUT)
     try:
@@ -278,7 +279,9 @@ per-window=false
             with sp.Popen(["dotnet",runner,root],env=client,stdout=sp.PIPE,stderr=sp.STDOUT) as child:
                 try:
                     if real: authorize(child)
-                    if case in ("second","select"):
+                    if no_file:
+                        child.wait(timeout=35)
+                    elif case in ("second","select"):
                         for _ in range(350 if real else 230):
                             if (root/"rect").exists() or child.poll() is not None: break
                             time.sleep(.1)
@@ -322,7 +325,14 @@ per-window=false
         if test.returncode or checks.splitlines()[-1:]!=["PASS"] or not passed:
             print("::notice title=GNOME case::"+test.stdout.decode(errors="replace")[:430].replace("\n"," "))
             raise RuntimeError("Incomplete native order checks")
-        if real: check_screenshot()
+        if no_file:
+            events=portal_events()
+            assert (result/"confirmed").is_file()
+            assert events.count("interface=org.freedesktop.portal.Screenshot; member=Screenshot")==1
+            assert re.findall(r"member=Response\s+uint32 (\d+)",events)==["2"]
+            assert "GNOME secondary display failure" in checks
+            print("::notice title=GNOME no file::Response 2, visible recovery guidance, no second request")
+        elif real: check_screenshot()
         print(("::notice title=GNOME F01-28::" if field=="tray" else f"::notice title=GNOME F10-26 {field}::" if field else "::notice title=GNOME F02-09::" if case=="ime" else "::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-01::" if case in ("second","select") else "::notice title=GNOME F04-07::" if nudge else "::notice title=GNOME F04-05::")+
               " / ".join(checks.splitlines()))
     finally:
