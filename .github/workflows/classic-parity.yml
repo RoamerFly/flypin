@@ -3209,7 +3209,7 @@ jobs:
         run: echo "FLYPIN_DEVICE_CASES=08-width,08-height,08-min,08-warning" >> "$GITHUB_ENV"
       - name: Check only a failed rescan after removal
         if: contains(github.event.head_commit.message, '[device-rescan]')
-        run: echo "FLYPIN_DEVICE_CHOICE=${{ contains(github.event.head_commit.message, '[audio-label]') && 'audio-label' || 'removed-scan-failed' }}" >> "$GITHUB_ENV"
+        run: echo "FLYPIN_DEVICE_CHOICE=${{ contains(github.event.head_commit.message, '[stable-label]') && 'stable-label' || contains(github.event.head_commit.message, '[audio-label]') && 'audio-label' || 'removed-scan-failed' }}" >> "$GITHUB_ENV"
       - name: Select only the Linux camera identity case
         if: contains(github.event.head_commit.message, '[camera-linux-id]')
         run: echo "FLYPIN_DEVICE_CHOICE=linux-camera-id" >> "$GITHUB_ENV"

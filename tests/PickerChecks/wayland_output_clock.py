@@ -242,13 +242,19 @@ class Monitor:
             else:
                 assert red.all(),(movie.name,np.flatnonzero(~red),pip[~red][:3])
             assert np.all((desk[:,2]>200)&(desk[:,0]<50)&(desk[:,1]<90)),movie.name
-            pcm=decode("-map","0:a:0","-f","s16le")
-            assert abs(len(pcm)//2-4000*n)<=1024
-            # The tone keeps playing while paused, so its phase may change at the cut.
-            default,chosen,_=np.median(levels(pcm),axis=0).round().astype(int).tolist()
-            assert chosen>1800 and default<300,(chosen,default)
+            audio=json.loads(sp.check_output(["ffprobe","-v","error","-select_streams","a:0",
+                "-show_entries","stream=channels,sample_rate","-of","json",movie],timeout=10))["streams"][0]
+            assert audio["channels"]==2 and int(audio["sample_rate"])==48000,audio
+            stereo=np.frombuffer(decode("-map","0:a:0","-f","s16le"),dtype="<i2").reshape(-1,2)
+            assert abs(len(stereo)-4000*n)<=1024,(len(stereo),n)
+            # Keep both channels independent across the pause cut.
+            tones=[]
+            for channel in stereo.T:
+                default,chosen,_=np.median(levels(channel.tobytes()),axis=0).round().astype(int).tolist()
+                assert chosen>1800 and default<300,(chosen,default)
+                tones.append(dict(chosen=chosen,default=default))
             report["clips"].append(dict(name=movie.name,cameraFrames=int(red.sum()),first=pip[0].tolist(),
-                last=pip[-1].tolist(),samples=len(pcm)//2,chosen=chosen,default=default))
+                last=pip[-1].tolist(),samples=len(stereo),channels=tones))
         (out/"camera.json").write_text(json.dumps(report,indent=2))
         return report
 

@@ -413,20 +413,37 @@ internal sealed class RecordingOptions : Window
         }
     }
 
-    private static void Populate(ComboBox box,string first,IEnumerable<(string Id,string Name)> devices,string? wanted)
+    // Keep duplicate labels attached to the same device for this dialog,
+    // including while an ID is absent. Never use a menu position as an ID.
+    private readonly Dictionary<ComboBox,Dictionary<(string Id,string Name),string>> deviceLabels=new();
+
+    private void Populate(ComboBox box,string first,IEnumerable<(string Id,string Name)> devices,string? wanted)
     {
+        const string unavailable="原设备不可用，请重新选择";
         var all=devices.ToArray();
         var items=new List<Device> { new(first) };
+        if (!deviceLabels.TryGetValue(box,out var labels)) deviceLabels[box]=labels=new();
+        var used=new HashSet<string>(labels.Values,StringComparer.Ordinal) { first,unavailable };
+        var duplicates=all.GroupBy(d=>d.Name).Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet();
         foreach (var device in all)
         {
-            var name=all.Count(d=>d.Name==device.Name)>1 ? $"{device.Name} ({items.Count})" : device.Name;
-            items.Add(new(name,device.Id));
+            if (!labels.TryGetValue(device,out var label))
+            {
+                label=device.Name;
+                if (duplicates.Contains(label) || !used.Add(label))
+                {
+                    int n=used.Contains(device.Name) && labels.ContainsValue(device.Name) ? 2 : 1;
+                    do { label=$"{device.Name} ({n++})"; } while (!used.Add(label));
+                }
+                labels.Add(device,label);
+            }
+            items.Add(new(label,device.Id));
         }
         int index=items.FindIndex(d=>d.Id==wanted);
         if (index<0)
         {
             index=items.Count;
-            items.Add(new Device("原设备不可用，请重新选择",wanted,true));
+            items.Add(new Device(unavailable,wanted,true));
         }
         box.ItemsSource=items;
         box.SelectedIndex=index;

@@ -26,9 +26,9 @@ public partial class SaveWindow
         string[] all=OperatingSystem.IsWindows() ? ["menu","reload","pending","missing","repaired"]
             : ["menu","reload","pending","missing"];
         var list=Environment.GetEnvironmentVariable("FLYPIN_DEVICE_CHOICE")?.Split(',') ?? all;
-        if (list.Except(all).Any(s=>s is not ("audio-label" or "removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
+        if (list.Except(all).Any(s=>s is not ("stable-label" or "audio-label" or "removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
             !(s=="linux-camera-id" && OperatingSystem.IsLinux()) &&
-            (s is not ("scan-failed" or "compact-repaired") || !OperatingSystem.IsWindows())) || list.Distinct().Count()!=list.Length)
+            (s is not ("partial-dshow" or "scan-failed" or "compact-repaired") || !OperatingSystem.IsWindows())) || list.Distinct().Count()!=list.Length)
             throw new ArgumentException("Unknown or duplicate device-choice case");
         using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(13));
         Task Wait(Func<bool> ready,string stage)=>InkUndoCase.Until(ready,stage,stop.Token);
@@ -75,6 +75,12 @@ public partial class SaveWindow
                     var ids=CameraDevices.LinuxList(Path.Combine(Root,"not-a-camera-directory"));
                     return Task.FromResult(ids.ToDictionary(id=>id,id=>id));
                 }
+                if (route=="partial-dshow" && videoFailed)
+                    return Task.FromResult(CameraDevices.ParseDevices("""
+                        [dshow @ 001] "视频设备" (video)
+                        [dshow @ 001]   Alternative name "@device_pnp_a"
+                        [dshow @ 001] "视频设备" (video)
+                        """));
                 if (route=="scan-failed" && videoFailed)
                     return CameraDevices.WindowsList(Path.Combine(Root,"missing-"+Guid.NewGuid().ToString("N"),"ffmpeg.exe"));
                 return videoFailed ? Task.FromException<Dictionary<string,string>>(new IOException(videoRetry))
@@ -323,6 +329,37 @@ public partial class SaveWindow
                             "F09-07 retry confirms the same input without falling back to the default");
                         break;
                     }
+                    case "stable-label":
+                    {
+                        ProfileTestDesktop.RequireProfileDesktop();
+                        await LoadVideo();
+                        corner.SelectedIndex=3;
+                        mic.IsChecked=true;
+                        input.SelectedIndex=2;
+                        string? cameraLabel=camera.SelectedItem?.ToString(), micLabel=input.SelectedItem?.ToString();
+                        Check(cameraLabel=="视频设备 (2)" && micLabel==longName+" (2)","initial same-name device labels");
+                        cameras=new() { ["cam-b"]="视频设备", ["cam-a"]="视频设备", ["off"]="关闭摄像头" };
+                        devices=[new("mic-b",longName,false),new("mic-a",longName,false),new("mic-0","AAA",false)];
+                        Click("refreshDevices");
+                        Check(options.Camera=="cam-b" && options.Corner==3 && camera.SelectedItem?.ToString()==cameraLabel &&
+                            input.SelectedItem?.ToString()==micLabel && camera.Items.Cast<object>().Select(x=>x.ToString()).Distinct().Count()==4,
+                            $"F09-07/08 stable after reorder, camera={camera.SelectedItem}, mic={input.SelectedItem}");
+                        cameras.Remove("cam-b");
+                        cameras["cam-c"]="视频设备";
+                        cameras["cam-literal"]="视频设备 (2)";
+                        Click("refreshDevices");
+                        Check(options.Camera==null && !start.IsEnabled && !camera.Items.Cast<object>().Any(x=>x.ToString()==cameraLabel),
+                            "F09-08 absent ID blocks Start and its label cannot be reused");
+                        cameras["cam-b"]="视频设备";
+                        Click("refreshDevices");
+                        Check(start.IsEnabled && camera.SelectedItem?.ToString()==cameraLabel && options.Camera=="cam-b" &&
+                            options.Corner==3,"F09-08 original camera label, ID and corner restored");
+                        Click("start");
+                        Check(await modal.WaitAsync(stop.Token) && options.Camera=="cam-b" && options.Audio.Mic=="mic-b",
+                            "F09-07/08 preflight preserved both IDs");
+                        break;
+                    }
+                    case "partial-dshow":
                     case "scan-failed":
                     case "linux-scan-failed":
                     {
