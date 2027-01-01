@@ -118,6 +118,12 @@ int main(int argc, char **argv) {
         __block uint64_t sent = 0;
         dispatch_source_set_event_handler(timer, ^{
             uint64_t due = 1 + (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start)/(20*NSEC_PER_MSEC);
+            // Exercise a late callback with the same buffered samples and no device loss.
+            static BOOL delayed=NO;
+            if (!delayed && sent>=65 && [NSProcessInfo.processInfo.environment[@"FLYPIN_TEST_MIC_JITTER"] isEqual:@"1"]) {
+                delayed=YES;
+                usleep(230000);
+            }
             while (sent < due) {
                 emit(data, 1920);
                 if (++sent==145 && simulateLoss) _exit(4);

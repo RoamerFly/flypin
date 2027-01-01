@@ -2117,7 +2117,7 @@ jobs:
             mv "$bin/ffmpeg" "$bin/ffmpeg-original"
             install -m755 tests/PickerChecks/mac_encoder_timer.py "$bin/ffmpeg"
             if [[ "${{ matrix.audio_mode }}" == quick ]]; then export FLYPIN_MAC_QUICK_LOSS=1; fi
-            FLYPIN_TEST_MIC=tone FLYPIN_MAC_MULTI_ROUTE=encoderchange FLYPIN_MAC_ENCODER_AUDIO=1 "$RUNNER_TEMP/narrow"
+            FLYPIN_TEST_MIC=tone FLYPIN_MAC_MULTI_ROUTE=encoderchange FLYPIN_TEST_MIC_JITTER=1 FLYPIN_MAC_ENCODER_AUDIO=1 "$RUNNER_TEMP/narrow"
           else
             python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
           fi
