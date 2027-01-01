@@ -9,7 +9,7 @@ namespace FlyPin.Desktop;
 
 // Show the changing six-bit test image on the actual desktop. No fake
 // recording pipe or injected timeline is used for these native captures.
-internal sealed class MacPauseScreen : IDisposable
+internal sealed partial class MacPauseScreen : IDisposable
 {
     private readonly Window window;
     private readonly PixelRect desktop;

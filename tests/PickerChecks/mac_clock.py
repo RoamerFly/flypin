@@ -1,0 +1,126 @@
+"""F09-25. Decode the native SCK segments and exported MP4 independently."""
+from array import array
+from pathlib import Path
+import hashlib
+import json
+import math
+import operator
+import os
+import subprocess as sp
+import sys
+import wave
+
+RATE=48000
+FPS=12
+WINDOW=960
+FREQ=(800,1800,2400)
+BASIS=[([math.cos(math.tau*f*i/RATE) for i in range(WINDOW)],
+        [math.sin(math.tau*f*i/RATE) for i in range(WINDOW)]) for f in FREQ]
+
+
+def prepare(app):
+    def block(*freq):
+        return array("h",(round(sum(9000*math.sin(math.tau*f*i/RATE) for f in freq))
+                          for i in range(RATE))).tobytes()
+    plain,mark,muted=block(800),block(800,1800),block(2400)
+    for name,data in (("active",b"".join(mark if i in (10,21,32) else plain for i in range(60))),
+                      ("paused",muted*10)):
+        with wave.open(str(app/(name+".wav")),"wb") as handle:
+            handle.setparams((1,2,RATE,0,"NONE",""))
+            handle.writeframes(data)
+
+
+def transitions(values):
+    return [i for i in range(1,len(values)) if values[i]!=values[i-1]]
+
+
+def analyze(tool,source,out,count,parts):
+    def decode(*args):
+        return sp.check_output([tool,"-nostdin","-v","error","-xerror","-copyts","-protocol_whitelist","file",
+                                "-i",source,*args,"pipe:1"],timeout=35)
+    # Sample all four quadrants separately. Every one must carry the same pulse.
+    video=decode("-map","0:v:0","-vf","scale=2:2:flags=area","-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo")
+    assert len(video)==count*12,(source,len(video),count)
+    green=[]
+    for i in range(count):
+        colors=[tuple(video[k:k+3]) for k in range(i*12,i*12+12,3)]
+        if all(b>190 and max(r,g)<80 for r,g,b in colors): green.append(False)
+        elif all(g>190 and max(r,b)<80 for r,g,b in colors): green.append(True)
+        else: raise AssertionError((source,"unexpected color or paused frame",i,colors))
+    pcm=array("h",decode("-map","0:a:0","-f","s16le"))
+    exported=source.suffix==".mp4"
+    assert abs(len(pcm)-4000*count)<=(1024 if exported else 0),(source,count,len(pcm))
+    # Confirm the on-disk clock, including the edit list. MKV timestamps are
+    # quantized to milliseconds, MP4 timestamps are checked in sample units.
+    crc=decode("-map","0:v:0","-map","0:a:0","-vf","scale=1:1,format=gray","-fps_mode","passthrough",
+               "-enc_time_base:v","1:48000","-enc_time_base:a","1:48000","-f","framecrc")
+    (out/(source.stem+".framecrc")).write_bytes(crc)
+    ticks=[0,0]
+    for row in crc.splitlines():
+        if row.startswith(b"#"): continue
+        track,_,pts,duration,size=map(int,row.split(b",")[:5])
+        step=4000 if track==0 else size//2
+        tolerance=0 if exported else 48
+        assert abs(pts-ticks[track])<=tolerance and abs(duration-step)<=tolerance and duration>0,(source,row,ticks)
+        ticks[track]+=step
+    assert ticks==[4000*count,len(pcm)],ticks
+    def level(samples,cos,sin):
+        return round(math.hypot(sum(map(operator.mul,samples,cos)),sum(map(operator.mul,samples,sin)))*2/WINDOW)
+    levels=[]
+    for start in range(0,len(pcm)-WINDOW+1,WINDOW):
+        block=pcm[start:start+WINDOW]
+        levels.append([level(block,*basis) for basis in BASIS])
+    (out/(source.stem+".csv")).write_text("sample,carrier800,marker1800,paused2400\n"+
+        "".join(f"{i*WINDOW},{a},{b},{c}\n" for i,(a,b,c) in enumerate(levels)))
+    carrier,marker,paused=zip(*levels)
+    audio=transitions([x>3500 for x in marker])
+    video=transitions(green)
+    offsets=[round(a*20-v*1000/FPS,2) for a,v in zip(audio,video)]
+    row=dict(file=source.name,frames=count,samples=len(pcm),videoFrames=video,audioWindows=audio,
+             offsetsMs=offsets,carrierMin=min(carrier[8:-8]),pausedMax=max(paused))
+    (out/(source.stem+".json")).write_text(json.dumps(row,indent=2))
+    print("::notice title=F09-25 system clock::"+json.dumps(row),flush=True)
+    assert not green[0] and not green[-1] and len(video)==len(audio)==6*parts,row
+    assert row["pausedMax"]<1500 and row["carrierMin"]>1200,row
+    for i in range(0,len(video),2):
+        assert 10<=video[i+1]-video[i]<=14 and 45<=audio[i+1]-audio[i]<=55,row
+        if i%6: assert abs(video[i]-video[i-2]-132)<=2 and abs(audio[i]-audio[i-2]-550)<=5,row
+    return row
+
+
+def verify(tool,out):
+    clips=sorted(out.glob("clip-*.mkv"))
+    assert len(clips)==2
+    counts=[int(p.stem.split("-")[-1]) for p in clips]
+    assert all(300<=n<=540 for n in counts),counts
+    raw=[analyze(tool,p,out,n,1) for p,n in zip(clips,counts)]
+    final=analyze(tool,out/"output/clock.mp4",out,sum(counts),2)
+    assert final["videoFrames"]==raw[0]["videoFrames"]+[counts[0]+v for v in raw[1]["videoFrames"]]
+    for row in [*raw,final]:
+        d=row["offsetsMs"]
+        assert max(map(abs,d))<250 and max(max(x)-min(x) for x in (d[::2],d[1::2]))<150,row
+    d=final["offsetsMs"]
+    print(f"::notice title=F09-25 {os.getenv('RID')}::SCK system only {counts}, 12 edges, "
+          f"max {max(map(abs,d))} ms, last-first rise/fall {d[-2]-d[0]:.2f}/{d[-1]-d[1]:.2f} ms")
+
+
+def main():
+    rid=os.environ["RID"]
+    assert sys.platform=="darwin" and os.geteuid()!=0 and rid in ("osx-arm64","osx-x64")
+    assert os.environ["RUNNER_ENVIRONMENT"]=="github-hosted" and os.environ["GITHUB_ACTIONS"]=="true"
+    root=Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
+    app=root/"artifacts/checks/bin/FlyPin.Save/release"
+    tools=app/"env/recorder"
+    out=root/"artifacts/parity"/rid/"capture-mac-clock"
+    assert not out.exists() and out.resolve()==out and tools.resolve(strict=True)==tools
+    files=[tools/n for n in ("FlyPin.Capture","FlyPin.Microphone")]
+    assert (tools/"mac-pause-fixtures.txt").read_text().splitlines()==[hashlib.sha256(p.read_bytes()).hexdigest() for p in files]
+    prepare(app)
+    env=dict(os.environ,FLYPIN_CHECK_INCREMENT="capture-mac-clock",FLYPIN_TEST_MIC="tone",FLYPIN_CI_MAC_PAUSE="native")
+    sp.run(["dotnet",app/"FlyPin.Save.dll",out],env=env,timeout=155,stdin=sp.DEVNULL,check=True)
+    assert (out/"checks.txt").read_text().endswith("PASS\n")
+    verify(app/"env/bin/ffmpeg",out)
+
+
+if __name__=="__main__":
+    main()

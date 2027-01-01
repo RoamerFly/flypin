@@ -181,6 +181,9 @@ internal sealed class ClassicDesktopCheck : Application
                     "mac-repair-rescan" => host.CheckMacRepairRescan(app),
                     "record-cleanup" => host.CheckRecordCleanup(app),
                     "record-stop" => host.CheckRecordStop(app),
+#if MAC_CLOCK
+                    "capture-mac-clock" => host.CheckMacClock(app),
+#endif
                     "capture-missing-pactl" or "capture-missing-pacat" => host.CheckPulseRefresh(app),
                     "capture-x11-encoder" or "capture-x11-layout" or "capture-x11-encoder-quick" or "capture-x11-layout-quick" or
                     "capture-retake" or "capture-quick" or "capture-quick-output" or "capture-pauses" or "capture-pauses-mic" or "capture-pauses-both" or "capture-pauses-silent" or "capture-pauses-switch" or "capture-pauses-monitor" => host.CheckRecordingTimeline(app),
@@ -298,7 +301,7 @@ internal sealed class ClassicDesktopCheck : Application
                     null or "base" => host.CheckClassic(app),
                     _ => throw new ArgumentException("Unknown interaction suite")
                 };
-                await suite.WaitAsync(TimeSpan.FromSeconds(operation=="ocr-seams" ? 310 : 35));
+                await suite.WaitAsync(TimeSpan.FromSeconds(operation=="ocr-seams" ? 310 : operation=="capture-mac-clock" ? 135 : 35));
                 File.AppendAllText(Path.Combine(Root,"checks.txt"), "PASS\n");
                 app.Shutdown(0);
             }
