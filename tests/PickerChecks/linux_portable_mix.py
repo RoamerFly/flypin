@@ -1,7 +1,11 @@
 """Two selected PulseAudio devices and two deliberately different defaults."""
 from array import array
+import cmath
+import json
 from pathlib import Path
+import statistics
 import subprocess as sp
+import sys
 import time
 
 from linux_portable_audio import Monitor, SINK, level
@@ -15,6 +19,36 @@ OTHER_MIC = "flypin_other_mic"
 ACTIVE = ((600,1800),(1200,3000))
 PAUSED = (2400,3600)
 DEFAULTS = (4200,4800)
+WINDOW = 960  # 20 ms, an exact number of periods for every test carrier
+
+
+def local_levels(pcm,phase,offset=0):
+    """Compare coherent and phase-insensitive levels on exactly the same audio."""
+    starts=list(range(0,len(pcm)-WINDOW+1,WINDOW))
+    if starts and starts[-1]!=len(pcm)-WINDOW:
+        starts.append(len(pcm)-WINDOW)
+    result={}
+    for hz in ACTIVE[phase]:
+        basis=[cmath.exp(1j*cmath.tau*i*hz/48000) for i in range(80)]
+        amplitudes=[]
+        phases=[]
+        low=[]
+        for start in starts:
+            part=pcm[start:start+WINDOW]
+            # Reference even the final overlapping window to segment time.
+            z=2*sum(sum(part[i::80])*b for i,b in enumerate(basis))/WINDOW
+            amplitudes.append(round(abs(z),2))
+            phases.append(round(cmath.phase(z*basis[start%80]),4))
+            if amplitudes[-1]<=1000:
+                first=offset+start
+                if low and low[-1][1]>=first:
+                    low[-1][1]=first+WINDOW
+                else:
+                    low.append([first,first+WINDOW])
+        result[hz]=dict(amplitudes=amplitudes,phaseRadians=phases,lowSampleRanges=low,
+                        minimum=min(amplitudes),median=statistics.median(amplitudes),
+                        mean=round(statistics.mean(amplitudes),2),coherent=level(pcm,hz))
+    return dict(windowSamples=WINDOW,startSamples=[offset+i for i in starts],carriers=result)
 
 
 class MixedMonitor(Monitor):
@@ -82,32 +116,56 @@ class MixedMonitor(Monitor):
                                           sourceOutputs={s["index"]:s["source"] for s in streams}))
         print("Active mix",self.report["routes"][-1],flush=True)
 
-    @staticmethod
-    def carriers(samples,phase):
+    def probe(self,label,pcm,phase,offset,start,end):
+        samples=pcm[start:end]
         levels={hz:level(samples,hz) for pair in ACTIVE for hz in pair}
-        assert min(levels[hz] for hz in ACTIVE[phase])>1000,(phase,levels)
-        assert max(levels[hz] for hz in ACTIVE[1-phase])<300,(phase,levels)
+        segment=local_levels(pcm,phase,offset)
+        probe=local_levels(samples,phase,offset+start)
+        self.details[label]=dict(segment=segment,probe=probe,levels=levels)
+        for name,data in [("segment",segment),("probe",probe)]:
+            print(label,name,{hz:{k:v for k,v in item.items() if k not in ("amplitudes","phaseRadians")}
+                              for hz,item in data["carriers"].items()},flush=True)
+        # Keep the original long-window gate for comparison, even if a phase
+        # rotation cancels the coherent sum while individual blocks are loud.
+        if min(levels[hz] for hz in ACTIVE[phase])<=1000 or max(levels[hz] for hz in ACTIVE[1-phase])>=300:
+            self.errors.append((label,"carriers",levels))
         return levels
 
-    @staticmethod
-    def reject_leaks(pcm):
+    def reject_leaks(self,label,pcm):
         # Half-overlapping 50 ms probes, including the final partial stride.
         ends=[*range(2400,len(pcm),1200),len(pcm)]
         peaks={hz:max(level(pcm[end-2400:end],hz) for end in ends) for hz in PAUSED+DEFAULTS}
-        assert max(peaks.values())<300,("paused or default playback leaked",peaks)
+        if max(peaks.values())>=300:
+            self.errors.append((label,"paused or default playback leaked",peaks))
         return peaks
 
+    def save_stats(self):
+        # linux_portable_offline.py --seat mix namespace uid archive output commit sha
+        assert sys.argv[1:3]==["--seat","mix"]
+        report=dict(commit=sys.argv[7],archive=sys.argv[8],pulse=self.report,windows=self.details,errors=self.errors)
+        (Path(sys.argv[6])/"mix-windows.json").write_text(json.dumps(report,ensure_ascii=False),encoding="utf8")
+
     def verify_clips(self,clips,counts,ff):
-        assert not self.recording_streams() and not self.list("sink-inputs")
+        self.details={}
+        self.errors=[]
+        if self.recording_streams() or self.list("sink-inputs"):
+            self.errors.append("audio streams still open")
         for i,path in enumerate(clips):
+            label=f"clip{i+1}"
             pcm=array("h",ff("-i",path,"-map","0:a:0","-c:a","pcm_s16le","-f","s16le","pipe:1"))
-            assert len(pcm)==counts[i]*4000,(path,len(pcm),counts[i])
+            if len(pcm)!=counts[i]*4000:
+                self.errors.append((label,"samples",len(pcm),counts[i]*4000))
             mid=len(pcm)//2
-            self.report["clips"].append(dict(samples=len(pcm),levels=self.carriers(pcm[mid-12000:mid+12000],i),
-                                             leakMax=self.reject_leaks(pcm)))
+            self.report["clips"].append(dict(samples=len(pcm),frames=counts[i],
+                                             levels=self.probe(label,pcm,i,0,mid-12000,mid+12000),
+                                             leakMax=self.reject_leaks(label,pcm)))
+            self.save_stats()
 
     def verify_export(self,pcm,cut):
         boundary=cut*4000
-        self.report["export"]=dict(boundary=boundary,before=self.carriers(pcm[boundary-12000:boundary-4800],0),
-                                   after=self.carriers(pcm[boundary+4800:boundary+12000],1),
-                                   leakMax=self.reject_leaks(pcm))
+        self.report["export"]=dict(boundary=boundary,samples=len(pcm),
+                                   before=self.probe("export1",pcm[:boundary],0,0,boundary-12000,boundary-4800),
+                                   after=self.probe("export2",pcm[boundary:],1,boundary,4800,12000),
+                                   leakMax=self.reject_leaks("export",pcm))
+        self.save_stats()
+        assert not self.errors,self.errors
