@@ -15,6 +15,21 @@ env:
   DOTNET_NOLOGO: '1'
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
+  mac-output-clock:
+    if: contains(github.event.head_commit.message, '[intel-output-clock]')
+    runs-on: macos-15-intel
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 -I -B tests/PickerChecks/mac_output_clock.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: intel-output-clock
+          path: artifacts/output-clock
+          retention-days: 5
   camera-native:
     if: contains(github.event.head_commit.message, '[camera-native]')
     strategy:
