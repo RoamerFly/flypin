@@ -2,10 +2,12 @@
 # Unsigned candidate on an ephemeral hosted runner. Only evidence goes in the checkout.
 param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
-    [switch]$FirstLaunch
+    [switch]$FirstLaunch,
+    [switch]$OfflineOcr
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+if ($FirstLaunch -and $OfflineOcr) { throw 'Select one portable check per run' }
 if (!$IsWindows -or $env:RUNNER_ARCH -ne 'X64' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     $env:GITHUB_ACTIONS -ne 'true' -or !$env:RUNNER_TEMP -or !$env:GITHUB_WORKSPACE) {
     throw 'Requires a hosted Windows x64 Actions runner'
@@ -56,6 +58,37 @@ try {
         sha256=$hash; files=$files.Count; diagnostics=$false; signed=$false } |
         ConvertTo-Json | Set-Content -LiteralPath "$evidence/portable.json" -Encoding utf8NoBOM
     Write-Host "::notice title=Windows portable ZIP::$commit $Version $($files.Count) files $($zip.Length) bytes SHA256 $hash"
+    if ($OfflineOcr) {
+        $node = (Get-Item -LiteralPath "$expanded/env/bin/node.exe").FullName
+        $rule = 'FlyPin-OCR-' + [guid]::NewGuid().ToString('N')
+        function Test-FlyPinOcrBlock {
+            $active = @(Get-NetFirewallRule -PolicyStore ActiveStore -Name $rule)
+            $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore | Sort-Object Name)
+            if ($active.Count -ne 1 -or $active[0].Enabled -ne 'True' -or $active[0].Direction -ne 'Outbound' -or
+                $active[0].Action -ne 'Block' -or $active[0].Profile -ne 'Any' -or
+                ($profiles.Name -join ',') -ne 'Domain,Private,Public' -or
+                ($profiles | Where-Object { $_.Enabled -ne 'True' })) {
+                throw 'Expected an active outbound block across all three enabled firewall profiles'
+            }
+            $filter = @(Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $active[0])
+            if ($filter.Count -ne 1 -or $filter[0].Program -ne $node) { throw 'Unexpected firewall program' }
+            [ordered]@{ action='Block'; direction='Outbound'; program='env/bin/node.exe'; enabledProfiles=$profiles.Name }
+        }
+        New-NetFirewallRule -Name $rule -DisplayName $rule -Program $node -Direction Outbound -Action Block -Profile Any | Out-Null
+        try {
+            $before = Test-FlyPinOcrBlock
+            python -Bu tests/PickerChecks/windows_offline_ocr.py $expanded $evidence
+            $after = Test-FlyPinOcrBlock
+        } finally {
+            Remove-NetFirewallRule -Name $rule
+        }
+        if (Get-NetFirewallRule -PolicyStore ActiveStore -Name $rule -ErrorAction SilentlyContinue) {
+            throw 'Temporary OCR firewall rule still present'
+        }
+        [ordered]@{ before=$before; after=$after; removed=$true } | ConvertTo-Json -Depth 4 |
+            Set-Content -LiteralPath "$evidence/ocr-firewall.json" -Encoding utf8NoBOM
+        Write-Host '::notice title=Windows F11-03::Bundled Node OCR and six cells passed with outbound block on Domain, Private, Public. Temporary profile directories only.'
+    }
     if ($FirstLaunch) {
         # Block only this disposable executable. Do not change host firewall profiles.
         $rule = 'FlyPin-test-' + [guid]::NewGuid().ToString('N')
