@@ -1,0 +1,262 @@
+"""Real GNOME ScreenCast chooser, only inside a disposable hosted GNOME session."""
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+import wayland_gnome_input as gnome
+
+
+def launch(binary):
+    out = Path("artifacts/parity/gnome-cast-live").resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="flypin-weston-", dir=os.environ["RUNNER_TEMP"]) as tmp:
+        home = Path(tmp)
+        app = home/"FlyPin"
+        shutil.copytree(binary, app, ignore=shutil.ignore_patterns("env"))
+        env = dict(os.environ, HOME=tmp, XDG_RUNTIME_DIR=tmp, XDG_CONFIG_HOME=tmp+"/config",
+                   XDG_DATA_HOME=tmp+"/data", XDG_CACHE_HOME=tmp+"/cache", LANG="C.UTF-8",
+                   LC_ALL="C.UTF-8", LIBGL_ALWAYS_SOFTWARE="1", XDG_SESSION_TYPE="wayland",
+                   XDG_CURRENT_DESKTOP="GNOME", XDG_SESSION_DESKTOP="gnome", DESKTOP_SESSION="gnome",
+                   GSETTINGS_BACKEND="memory", GTK_A11Y="atspi", GTK_USE_PORTAL="0", GDK_BACKEND="wayland")
+        for key in list(env):
+            if key.startswith(("DBUS_", "WAYLAND_", "PIPEWIRE_", "PULSE_")) or key in (
+                    "DISPLAY", "XAUTHORITY", "NO_AT_BRIDGE", "AT_SPI_BUS_ADDRESS", "FLYPIN_GNOME_PAUSE"):
+                del env[key]
+        env["WAYLAND_DISPLAY"] = "flypin-test"
+        conf = home/"config/xdg-desktop-portal"
+        conf.mkdir(parents=True)
+        (conf/"portals.conf").write_text("[preferred]\ndefault=gnome;gtk;\norg.freedesktop.impl.portal.ScreenCast=gnome\n")
+        with (out/"seat.log").open("wb") as log:
+            result = sp.run(["xvfb-run", "-a", "dbus-run-session", "--", sys.executable, "-Bu",
+                             Path(__file__).resolve(), "--seat", out], cwd=app, env=env,
+                            stdout=log, stderr=sp.STDOUT, timeout=110)
+        for line in (out/"seat.log").read_text(errors="replace").splitlines()[-15:]:
+            print(line[:600])
+        result.check_returncode()
+
+
+def seat(stack, out):
+    home = Path.home()
+    assert home.parent == Path(os.environ["RUNNER_TEMP"]) and Path.cwd() == home/"FlyPin"
+    assert os.environ.pop("WAYLAND_DISPLAY") == "flypin-test"
+    shell_env = gnome.profile(os.environ.copy(), out, resident=True)
+    extension = home/"data/gnome-shell/extensions/geometry@flypin"
+    extension.mkdir()
+    shutil.copyfile(Path(__file__).with_suffix(".js"), extension/"extension.js")
+    (extension/"metadata.json").write_text(json.dumps(dict(uuid=extension.name, name="Geometry",
+        description="Private chooser geometry", **{"shell-version":["46", "50"]})))
+    schema = home/"schemas"
+    (schema/"99_zcast.gschema.override").write_text(
+        "[org.gnome.shell]\nenabled-extensions=['capture-observer@flypin','geometry@flypin']\n")
+    sp.run(["glib-compile-schemas", schema], check=True)
+    os.environ.pop("DISPLAY")
+    import gi
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi, GLib, Gio
+
+    def start(name, args, env=None):
+        log = stack.enter_context((out/(name+".log")).open("wb"))
+        p = sp.Popen(args, stdout=log, stderr=sp.STDOUT, env=env)
+        def close():
+            if p.poll() is None:
+                p.terminate()
+                try:
+                    p.wait(timeout=3)
+                except sp.TimeoutExpired:
+                    p.kill()
+                    p.wait()
+        stack.callback(close)
+        return p
+
+    def pump(seconds):
+        end = time.monotonic()+seconds
+        while time.monotonic() < end:
+            for _ in range(30):
+                if not GLib.MainContext.default().iteration(False):
+                    break
+            time.sleep(.008)
+
+    def wait(check, what, seconds=8):
+        end = time.monotonic()+seconds
+        while not check():
+            if time.monotonic() > end:
+                raise TimeoutError(what)
+            pump(.03)
+
+    start("pipewire", ["pipewire"])
+    wait((home/"pipewire-0").is_socket, "PipeWire")
+    start("wireplumber", ["wireplumber"])
+    start("gnome", ["gnome-shell", "--headless", "--virtual-monitor=1600x1000@60",
+                    "--wayland", "--no-x11", "--wayland-display=flypin-test"], shell_env)
+    wait(lambda: (out/"shell-ready").exists() and (home/"flypin-test").is_socket(), "Shell ready", 30)
+    os.environ["WAYLAND_DISPLAY"] = "flypin-test"
+    sp.run(["dbus-update-activation-environment", "WAYLAND_DISPLAY", "DISPLAY=", "GDK_BACKEND",
+            "GTK_A11Y", "XDG_CURRENT_DESKTOP"], check=True)
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    Atspi.init()
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    portal = "org.freedesktop.portal.Desktop"
+    backend = "org.freedesktop.impl.portal.desktop.gnome"
+    root = "/org/freedesktop/portal/desktop"
+    def service(name, interface, exe):
+        desc = sp.check_output(["gdbus", "introspect", "--session", "--dest", name,
+                                "--object-path", root], text=True, timeout=18)
+        (out/(exe+".txt")).write_text(desc)
+        assert interface in desc, name
+        db = "org.freedesktop.DBus"
+        pid, = bus.call_sync(db, "/org/freedesktop/DBus", db, "GetConnectionUnixProcessID",
+                             GLib.Variant("(s)", (name,)), None, 0, 2500, None).unpack()
+        assert Path(f"/proc/{pid}/exe").resolve().name == exe
+        return pid
+    service(portal, "org.freedesktop.portal.ScreenCast", "xdg-desktop-portal")
+    owner = service(backend, "org.freedesktop.impl.portal.ScreenCast", "xdg-desktop-portal-gnome")
+    monitor = start("portal", ["stdbuf", "-oL", "dbus-monitor", "--session",
+        "interface='org.freedesktop.portal.ScreenCast'", "interface='org.freedesktop.portal.Request'",
+        "interface='org.freedesktop.portal.Session'", "interface='org.freedesktop.impl.portal.ScreenCast'"])
+    title = "FlyPin cast sample"
+    src = Gtk.Window(title=title)
+    src.set_decorated(False)
+    src.set_default_size(320, 200)
+    def paint(_, cr):
+        cr.set_source_rgb(0, 1, 0)
+        cr.paint()
+        return True
+    src.connect("draw", paint)
+    src.show_all()
+    pump(.85)
+    assert src.get_mapped() and monitor.poll() is None
+
+    def focus():
+        path = home/"focus.json"
+        return json.loads(path.read_text()) if path.exists() else []
+
+    def snap(label):
+        gnome.send("screen")
+        shutil.copyfile(home/"weston-frame.png", out/(label+".png"))
+
+    def widgets():
+        def children(node):
+            for i in range(node.get_child_count()):
+                child = node.get_child_at_index(i)
+                if child:
+                    yield child
+        matches = []
+        for top in children(Atspi.get_desktop(0)):
+            if top.get_process_id() != owner:
+                continue
+            nodes = [top]
+            for node in nodes:
+                assert len(nodes) < 500
+                nodes.extend(children(node))
+                component = node.get_component_iface()
+                if not component:
+                    continue
+                r = component.get_extents(Atspi.CoordType.WINDOW)
+                if r.width > 0 and r.height > 0:
+                    matches.append((node.get_role_name(), node.get_name() or "",
+                        r.x+r.width//2, r.y+r.height//2, r.width, r.height))
+        return matches
+
+    def click(item):
+        pid, x, y, width, height = focus()
+        assert pid == owner and 0 <= item[2] < width and 0 <= item[3] < height, (item, focus())
+        gnome.send("move", x+item[2], y+item[3])
+        pump(.08)
+        assert focus()[:1] == [owner]
+        gnome.send("button", True)
+        pump(.07)
+        gnome.send("button", False)
+        pump(.25)
+
+    trace = out/"portal.log"
+    def run(mode):
+        start_at = trace.stat().st_size
+        app = start(mode, ["./FlyPin.Save", "--probe-window-cast"])
+        wait(lambda: focus()[:1] == [owner] or app.poll() is not None, "chooser foreground")
+        pump(.35)
+        snap(mode)
+        assert focus()[:1] == [owner], (mode, focus(), (out/(mode+".log")).read_text())
+        items = []
+        for _ in range(8):
+            items = widgets()
+            if any("cancel" in i[1].lower() or title in i[1] for i in items):
+                break
+            pump(.12)
+        (out/(mode+".json")).write_text(json.dumps([focus(), items], indent=2))
+        print(mode, focus(), [i for i in items if i[1]][:12])
+        if mode == "cancel":
+            cancel = next((i for i in items if i[1].lower() == "cancel"), None)
+            if cancel:
+                click(cancel)
+            else:
+                assert focus()[:1] == [owner]
+                gnome.send("key", "Escape", True)
+                pump(.1)
+                gnome.send("key", "Escape", False)
+        else:
+            source = next((i for i in items if title in i[1]), None)
+            if source is None:
+                choices = [i for i in items if i[0] in ("list item", "table row", "icon")]
+                assert len(choices) == 1, ("no unique test window", items[:15])
+                source = choices[0]
+            click(source)
+            snap("selected")
+            if focus()[:1] == [owner]:
+                updated = widgets()
+                (out/"selected.json").write_text(json.dumps([focus(), updated], indent=2))
+                share = next((i for i in updated if i[1].lower() in ("share", "allow", "start")), None)
+                if share:
+                    click(share)
+                else:
+                    assert focus()[:1] == [owner]
+                    gnome.send("key", "Return", True)
+                    pump(.1)
+                    gnome.send("key", "Return", False)
+        wait(lambda: app.poll() is not None, mode+" probe exit", 10)
+        pump(.2)
+        text = (out/(mode+".log")).read_text(errors="replace")
+        events = trace.read_bytes()[start_at:].decode(errors="replace")
+        methods = re.findall(r"interface=org\.freedesktop\.portal\.ScreenCast; member=(\w+)", events)
+        responses = re.findall(r"interface=org\.freedesktop\.portal\.Request; member=Response\s+uint32 (\d+)", events)
+        print(mode, app.returncode, methods, responses, text[-380:])
+        assert app.returncode == 0 and "ScreenCast Start" in text
+        assert "interface=org.freedesktop.impl.portal.ScreenCast; member=Start" in events
+        expected = ["CreateSession", "SelectSources", "Start"]
+        if mode == "cancel":
+            assert responses == ["0", "0", "1"] and methods == expected and "declined" in text.splitlines()
+        else:
+            assert responses == ["0", "0", "0"] and methods == expected+["OpenPipeWireRemote"]
+            assert re.search(r"^window [1-9]\d*x[1-9]\d*$", text, re.M)
+        print(f"::notice title=GNOME ScreenCast {mode}::{methods} {responses} {text.splitlines()[-1]}")
+
+    failures = []
+    for mode in ("cancel", "grant"):
+        try:
+            run(mode)
+        except Exception as error:
+            import traceback
+            traceback.print_exc()
+            failures.append((mode, str(error)[:180]))
+            if focus()[:1] == [owner]:
+                snap(mode+"-failure")
+                wait(lambda: focus()[:1] != [owner], "previous request release", 11)
+        pump(.3)
+    assert not failures, failures
+
+
+if __name__ == "__main__":
+    assert sys.flags.optimize == 0 and os.getenv("GITHUB_ACTIONS") == "true"
+    assert os.getenv("RUNNER_ENVIRONMENT") == "github-hosted" and os.getenv("RUNNER_OS") == "Linux"
+    if sys.argv[1] == "--seat":
+        with ExitStack() as stack:
+            seat(stack, Path(sys.argv[2]))
+    else:
+        launch(Path(sys.argv[1]).resolve(strict=True))

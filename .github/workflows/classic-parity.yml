@@ -676,6 +676,33 @@ jobs:
           path: artifacts/parity/${{ matrix.rid }}/mac-print*
           retention-days: 7
 
+  gnome-cast-live:
+    if: contains(github.event.head_commit.message, '[gnome-cast-live]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Real GNOME ScreenCast chooser on an isolated desktop
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo timeout 100 apt-get -o Acquire::Retries=1 update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends xauth xvfb dbus-daemon dbus-x11 gnome-shell gnome-session-bin gnome-settings-daemon python3-gi-cairo python3-gi gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core python3-pil libgl1-mesa-dri gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good pipewire-bin pipewire wireplumber xdg-desktop-portal xdg-desktop-portal-gnome
+          dotnet build prototypes/Save/FlyPin.Save.csproj -p:FlyPinDiagnostics=true --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false
+          /usr/bin/python3 -Bu tests/PickerChecks/gnome_cast_live.py "$PWD/artifacts/focus/bin/FlyPin.Save/release"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: gnome-cast-live
+          path: artifacts/parity/gnome-cast-live/
+          retention-days: 7
+
   windows-print:
     if: contains(github.event.head_commit.message, '[windows-print]')
     runs-on: windows-2025
