@@ -524,6 +524,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Private desktop wayland-clock
         env:
+          CLOCK_CAMERA_DROP: ${{ contains(github.event.head_commit.message, '[camera-interrupt]') && '1' || '0' }}
           CLOCK_CAMERA: ${{ contains(github.event.head_commit.message, '[clock-camera]') && '1' || '0' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |

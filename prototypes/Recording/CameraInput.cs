@@ -8,6 +8,9 @@ using System.Net.Sockets;
 // Only the selected camera can be opened, once per recording segment.
 internal sealed class CameraInput : IAsyncDisposable
 {
+#if FLYPIN_DIAGNOSTICS
+    private static int interruptedFixture;
+#endif
     private const int Bytes = 320 * 240 * 4;
     private readonly CancellationTokenSource stop = new();
     private readonly Socket? listener;
@@ -87,6 +90,9 @@ internal sealed class CameraInput : IAsyncDisposable
                 {
                     await Task.Delay(700, token);
                     pattern = "color=red:size=320x240:rate=12";
+                    if (Environment.GetEnvironmentVariable("CLOCK_CAMERA_DROP") == "1" &&
+                        Interlocked.Exchange(ref interruptedFixture, 1) == 0)
+                        foreach (var arg in new[] { "-t", "1.25" }) info.ArgumentList.Add(arg);
                 }
                 foreach (var arg in new[] { "-re", "-f", "lavfi", "-i", pattern })
                     info.ArgumentList.Add(arg);

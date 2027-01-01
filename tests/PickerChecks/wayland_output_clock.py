@@ -99,6 +99,7 @@ class Monitor:
         import numpy as np
         # Both segments open a new diagnostic camera. Check actual FFV1
         # fragments and the exported cut, including the first frame of each.
+        dropped=os.getenv("CLOCK_CAMERA_DROP")=="1"
         counts=[]
         startup=[]
         for take in (1,2):
@@ -110,7 +111,12 @@ class Monitor:
             startup.append(round((time.monotonic()-started)*1000))
             assert startup[-1]>=700,startup
             self.probe()
-            time.sleep(2)
+            if dropped and take==1:
+                self.wait(lambda:"CAMERA_LOST" in (out/"worker.log").read_text(),"camera disconnect",6)
+                self.probe()
+                time.sleep(1.5)
+            else:
+                time.sleep(2)
             total=int(reply("pause",f"PAUSED {take} ").split()[2])
             counts.append(total-sum(counts))
             assert counts[-1]>=20 and not routes(),counts
@@ -120,9 +126,10 @@ class Monitor:
         print("quit",file=worker.stdin,flush=True)
         assert worker.wait(timeout=6)==0
         events=[e for e in (out/"worker.log").read_text().splitlines() if e.startswith("CAMERA_")]
-        assert events==["CAMERA_CONNECTED"]*2,events
+        expected=["CAMERA_CONNECTED","CAMERA_LOST","CAMERA_CONNECTED"] if dropped else ["CAMERA_CONNECTED"]*2
+        assert events==expected,events
         first,second=sorted(folder.glob("clip-*.mkv"))
-        report=dict(frames=counts,startupMs=startup,delayMs=700,clips=[])
+        report=dict(frames=counts,startupMs=startup,delayMs=700,events=events,clips=[])
         for source,n in [(first,counts[0]),(second,counts[1]),(folder/"output.mp4",total)]:
             movie=out/source.name
             shutil.copy2(source,movie)
@@ -135,7 +142,18 @@ class Monitor:
             pip=frames[:,102:120,286:312].mean(axis=(1,2))
             desk=frames[:,48:80,128:192].mean(axis=(1,2))
             red=(pip[:,0]>220)&(pip[:,1]<30)&(pip[:,2]<30)
-            assert red.all(),(movie.name,np.flatnonzero(~red),pip[~red][:3])
+            if dropped and source!=second:
+                blue=(pip[:,2]>200)&(pip[:,0]<50)&(pip[:,1]<90)
+                if source==first:
+                    # The camera may leave at a different frame on a slow runner.
+                    # Demand a continuous red prefix then a transparent overlay.
+                    cut=int(red.sum())
+                    assert 5<=cut<=n-6,(cut,n)
+                    report["lossFrame"]=cut
+                cut=report["lossFrame"]
+                assert red[:cut].all() and blue[cut:counts[0]].all() and red[counts[0]:].all(),(movie.name,pip)
+            else:
+                assert red.all(),(movie.name,np.flatnonzero(~red),pip[~red][:3])
             assert np.all((desk[:,2]>200)&(desk[:,0]<50)&(desk[:,1]<90)),movie.name
             pcm=decode("-map","0:a:0","-f","s16le")
             assert abs(len(pcm)//2-4000*n)<=1024
