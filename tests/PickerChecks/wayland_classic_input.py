@@ -1117,6 +1117,36 @@ def exercise(name, out, host, win):
                     assert shot.getpixel((375,250))==reference.getpixel((375,250)),label
                     assert (shot.getpixel((325,335))==reference.getpixel((325,335)))==outer,label
                     assert shot.getpixel((915,385))!=reference.getpixel((915,385)),label
+                if os.getenv("FLYPIN_FROZEN_SOURCE")=="1":
+                    # Deliberately stop servicing this GTK/portal main loop.
+                    # Input and screenshots are processed by the separate Shell
+                    # process. FlyPin must operate on its already granted frame.
+                    heartbeats=[]
+                    timer=GLib.timeout_add(30,lambda: heartbeats.append(time.monotonic()) or True)
+                    try:
+                        wait(lambda:len(heartbeats)>=2,"GTK timer before stall")
+                        tick=len(heartbeats)
+                        for xx,yy in ((880,352),(535,284),(378,260),(907,382),(381,260)):
+                            xd("mousemove",xx,yy)
+                        time.sleep(.22)
+                        verify_box("blocked-inner",False)
+                        xd("key","--delay",85,"F2")
+                        time.sleep(.32)
+                        verify_box("blocked-outer",True)
+                        time.sleep(.43)
+                        verify_box("blocked-late",True)
+                        xd("key","--delay",85,"Escape")
+                        deadline=time.monotonic()+1.5
+                        while "closed" not in observed() and time.monotonic()<deadline:
+                            time.sleep(.03)
+                        assert "closed" in observed() and len(heartbeats)==tick,observed()
+                        assert observed().count("down F2")==observed().count("up F2")==1,observed()
+                        wait(lambda:len(heartbeats)>tick and source_ready(),"GTK resumed")
+                        assert events==released==["F1"] and not focus_changes,(events,released,focus_changes)
+                        assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
+                        return "F01-38 GNOME frozen GTK: rapid hover, F2 stable after timeout, Esc closed before GTK resumed, no focus change or output"
+                    finally:
+                        GLib.source_remove(timer)
                 verify_box("inner",False)
                 for i in (1,2):
                     xd("keydown","F2")
