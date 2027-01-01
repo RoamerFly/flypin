@@ -644,8 +644,12 @@ jobs:
           }
           $zh = Get-WinUserLanguageList | Where-Object LanguageTag -eq 'zh-CN'
           Write-Host "::notice title=Disposable profile::Chinese tips=$($zh.InputMethodTips -join ',')"
+          trap {
+            Write-Host ("::error title=Windows TSF::" + (($_.Exception.ToString() -replace '[\r\n]+',' ') | ForEach-Object { $_.Substring(0,[Math]::Min(850,$_.Length)) }))
+            break
+          }
           Add-Type -AssemblyName System.Windows.Forms
-          Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'
+          Add-Type -ReferencedAssemblies System,System.Windows.Forms,System.Drawing -TypeDefinition @'
           using System;
           using System.Windows.Forms;
           using System.Runtime.InteropServices;
