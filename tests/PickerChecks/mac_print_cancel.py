@@ -164,8 +164,8 @@ def drive(pid,mode):
                 driver.wait(timeout=5)
             trace=path.read_text()
             orientation=" | ".join(line for line in trace.splitlines() if line.startswith("orientation "))
-            print(f"::notice title=Mac F03-23 AX::{orientation[:1200]}")
-            print("::notice::"+" ".join(trace[-1450:].split()))
+            if mode=="submit": print(f"::notice title=Mac F03-23 AX::{orientation[:1200]}")
+            print(" ".join(trace[-1450:].split()))
     assert ("CANCELLED" if mode=="cancel" else "SUBMITTED")+" FlyPinA4" in trace
 
 
@@ -224,7 +224,7 @@ try:
         admin("-p",q,"-E","-D",q,"-v",uri,"-P",str(path),"-o","printer-is-shared=false","-o","PageSize="+paper)
         created.append((q,uri))
     admin("-d",queues[0])
-    if entry!="selection" and skip_cancel!="1":
+    if skip_cancel!="1":
         exercise("cancel")
     exercise("submit")
 finally:

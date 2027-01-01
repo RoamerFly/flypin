@@ -650,7 +650,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, rid: osx-arm64, entry: board }
+          - { runner: macos-15, rid: osx-arm64, entry: selection }
+          - { runner: macos-15, rid: osx-arm64, entry: pin }
+          - { runner: macos-15-intel, rid: osx-x64, entry: selection }
+          - { runner: macos-15-intel, rid: osx-x64, entry: board }
+          - { runner: macos-15-intel, rid: osx-x64, entry: pin }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     steps:
