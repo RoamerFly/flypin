@@ -157,29 +157,10 @@ internal sealed partial class PinWindow
             return new PixelPoint(origin.X + (int)Math.Round(at.X*scale),
                 origin.Y + (int)Math.Round(at.Y*scale));
         }
-        PixelRect? macDragFrame = null;
-        Avalonia.Threading.DispatcherTimer? settleGrip = null;
-        void SettleFrame()
-        {
-            settleGrip?.Stop();
-            if (macDragFrame is not { } frame || !IsVisible || locked ||
-                this.PointToScreen(default)==frame.Position) return;
-            // A backing change can relocate the outer frame without a
-            // matching PositionChanged. The size is correct. Move only
-            // the origin, without reapplying the resize to the new screen.
-            Position = frame.Position;
-        }
-        if (OperatingSystem.IsMacOS())
-        {
-            settleGrip = new() { Interval=TimeSpan.FromMilliseconds(100) };
-            settleGrip.Tick += (_,_) => SettleFrame();
-        }
         DesktopCapture.X11GripPointer? pointer = null;
         void EndGrip()
         {
-            macDragFrame = null;
             resizing = null;
-            settleGrip?.Stop();
             pointer?.Dispose();
             pointer = null;
         }
@@ -240,7 +221,11 @@ internal sealed partial class PinWindow
                 : Math.Clamp(grip.PhysicalZoom + delta, .1, 8) / RenderScaling);
             // X11 can deliver ConfigureNotify for the move before a deferred
             // layout sends the resize, restoring the previous client size.
-            if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal) UpdateLayout();
+            // AppKit also needs the size applied on the original screen
+            // before a cross-screen move changes the backing scale. Keep
+            // both operations in Avalonia rather than also writing NSWindow.
+            if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
+                UpdateLayout();
             // 1.0.1 anchors the opposite edge and uses integer division to
             // centre the other axis. An odd pixel stays on the trailing side.
             int Offset(double diff, int sign) => (int)Math.Round(diff * MacPointer.DesktopScale(RenderScaling)) * (1 - sign) / 2;
@@ -257,24 +242,7 @@ internal sealed partial class PinWindow
             {
                 var target = new PixelPoint(grip.Origin.X + Offset(grip.Width - Width, grip.X),
                     grip.Origin.Y + Offset(grip.Height - Height, grip.Y));
-                if (OperatingSystem.IsMacOS())
-                {
-                    // AppKit can switch the owning display between a resize
-                    // and a move. Keep the borderless frame in global points
-                    // and apply both changes in a single native operation.
-                    var frame = new PixelRect(target,PixelSize.FromSize(new Size(Width,Height),1));
-                    // setFrame can itself generate a stationary mouse move.
-                    // Avoid re-entering the same backing transition.
-                    if (frame != macDragFrame && (this.PointToScreen(default)!=target ||
-                        PixelSize.FromSize(ClientSize,1)!=frame.Size))
-                    {
-                        macDragFrame = frame;
-                        MacPointer.CoverDisplay(this,frame);
-                        settleGrip!.Stop();
-                        settleGrip.Start();
-                    }
-                }
-                else Position = target;
+                if (!OperatingSystem.IsMacOS() || Position!=target) Position = target;
             }
             e.Handled = true;
         };
@@ -292,7 +260,6 @@ internal sealed partial class PinWindow
                     dx=Shift(finished.Width-Width,finished.X);
                     dy=Shift(finished.Height-Height,finished.Y);
                 }
-                if (macDragFrame != null) SettleFrame();
                 EndGrip();
                 e.Pointer.Capture(null);
                 e.Handled = true;
