@@ -14,6 +14,11 @@ internal static partial class DesktopCapture
     }
 }
 
+internal sealed partial class SnapTargets
+{
+    internal string ReviewTargets()=>string.Join(" / ",windows.Select(k=>$"{k.Key} {k.Value.Bounds} -> {boxes[k.Key].Rect}").Take(8));
+}
+
 internal static class X11Review
 {
     public static async Task<int> Main(string[] args)
@@ -34,7 +39,8 @@ internal static class X11Review
         var screens=DesktopCapture.ReviewScreens();
         var screen=screens.Single(r=>r.X==1024);
         var crop=new PixelRect(196,211,190,80);
-        var scene=await SnapTargets.Read(screen,screen.Size,token,false);
+        var scene=await SnapTargets.Read(screen,screen.Size,token,true);
+        Console.WriteLine($"::notice title=X11 client::{scene.ReviewTargets()}");
         var target=scene.LiveTarget(crop.Position,crop) ?? throw new IOException("no source");
         var anchor=new ReviewAnchor(screen,screen.Size,crop,"x11") { ActiveWindow=target };
         var saved=ReviewAnchor.Read(new XElement("ReviewInfo",anchor.Xml()),screens);
