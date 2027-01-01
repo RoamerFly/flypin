@@ -17,16 +17,16 @@ needle="    if (self.probe) {"
 assert source.count(needle)==1
 source=source.replace(needle,r"""
     static int quiet;
-    static double start, end;
+    static double quietStart, end;
     double pts=CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
     if (end && fabs(pts-end)>1.5/48000) fprintf(stderr,"jump %.9f %.9f\n",end,pts);
     end=pts+count/48000.;
     for (int i=0;i<count;i++) {
         if (abs(dest[2*i])<400 && abs(dest[2*i+1])<400) {
-            if (!quiet) start=pts+i/48000.;
+            if (!quiet) quietStart=pts+i/48000.;
             quiet++;
         } else {
-            if (quiet>=480) fprintf(stderr,"gap %.9f %d\n",start,quiet);
+            if (quiet>=480) fprintf(stderr,"gap %.9f %d\n",quietStart,quiet);
             quiet=0;
         }
     }
