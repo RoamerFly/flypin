@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_ACTIONS == true && $RUNNER_OS == Linux ]]
+out=$PWD/artifacts/parity/linux-print
+export CUPS_SERVER=/run/cups/cups.sock
+if [[ $# == 0 ]]; then
+  mkdir -p "$out"
+  trap 'echo "::error::print setup failed at line $LINENO"' ERR
+  sudo systemctl start cups
+  sudo cupsctl PreserveJobFiles=Yes
+  for q in FlyPinDefault FlyPinOther; do
+    sudo lpadmin -p "$q" -v file:/dev/null -m drv:///sample.drv/generic.ppd -E
+  done
+  sudo lpadmin -d FlyPinDefault
+  lpstat -t
+  export XDG_RUNTIME_DIR=$(mktemp -d "$RUNNER_TEMP/print.XXXXXXXX")
+  export XDG_CONFIG_HOME="$XDG_RUNTIME_DIR/config" XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE="$SEAT"
+  export GDK_BACKEND="$SEAT" LANG=C.UTF-8 NO_AT_BRIDGE=0 GTK_MODULES=gail:atk-bridge
+  mkdir -p "$XDG_CONFIG_HOME/xdg-desktop-portal"
+  printf '[preferred]\ndefault=gtk\n' > "$XDG_CONFIG_HOME/xdg-desktop-portal/portals.conf"
+  if [[ $SEAT == x11 ]]; then
+    export FLYPIN_XVFB=1
+    exec xvfb-run -a -s '-screen 0 1600x1000x24 -dpi 96 -nolisten tcp' dbus-run-session -- bash "$0" session
+  fi
+  unset DISPLAY
+  export WAYLAND_DISPLAY=print-test
+  weston --backend=headless-backend.so --socket=print-test --width=1600 --height=1000 --idle-time=0 --log="$out/weston.log" &
+  for n in {1..90}; do [[ -S "$XDG_RUNTIME_DIR/print-test" ]] && break; sleep .1; done
+  [[ -S "$XDG_RUNTIME_DIR/print-test" ]]
+  exec dbus-run-session -- bash "$0" session
+fi
+if [[ $SEAT == x11 ]]; then openbox > "$out/openbox.log" 2>&1 & fi
+gsettings set org.gnome.desktop.interface toolkit-accessibility true
+/usr/bin/python3 -IBu tests/PickerChecks/linux_print.py "$out"

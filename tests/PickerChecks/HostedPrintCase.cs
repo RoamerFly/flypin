@@ -13,10 +13,13 @@ public partial class SaveWindow
     {
         static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
         var entry=Env("FLYPIN_PRINT_ENTRY");
-        if (!OperatingSystem.IsWindows() || Env("GITHUB_ACTIONS")!="true" ||
-            Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("RUNNER_OS")!="Windows" ||
+        if (!(OperatingSystem.IsWindows() && Env("RUNNER_OS")=="Windows" ||
+              OperatingSystem.IsMacOS() && Env("RUNNER_OS")=="macOS" && Env("CUPS_SERVER")=="/private/var/run/cupsd" &&
+              Env("FLYPIN_MAC_PRINT_CANCEL")=="1" ||
+              OperatingSystem.IsLinux() && Env("RUNNER_OS")=="Linux" && Env("CUPS_SERVER")=="/run/cups/cups.sock") ||
+            Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
             Env("FLYPIN_PRINT_LOCAL")!="1" || entry is not ("selection" or "board" or "pin"))
-            throw new IOException("Hosted Windows local print entry required");
+            throw new IOException("Hosted local print entry required");
         if (app.MainWindow!=this || !workbench || app.Windows.Any(w=>w.IsVisible) ||
             canReactivate || tray!=null || registered.Count!=0 || source!=null || pins.Count!=0 ||
             printBusy || preparingPrint || TestPrintConfirmation!=null ||

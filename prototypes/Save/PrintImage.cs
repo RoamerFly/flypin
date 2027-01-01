@@ -226,11 +226,17 @@ internal static class PrintOutput
     {
         token.ThrowIfCancellationRequested();
 #if CLASSIC_NATIVE && HOSTED_LOCAL_PRINT
-        if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
             Environment.GetEnvironmentVariable("FLYPIN_PRINT_LOCAL")!="1" ||
             Environment.GetEnvironmentVariable("FLYPIN_CHECK_INCREMENT")!="hosted-print")
-            throw new IOException("Local queues on disposable Windows only");
+            throw new IOException("Local queues on disposable runner only");
+        if (OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("CUPS_SERVER")=="/run/cups/cups.sock")
+            return PrintPortal.Send(owner,image,plan,token);
+        if (OperatingSystem.IsMacOS() && Environment.GetEnvironmentVariable("CUPS_SERVER")=="/private/var/run/cupsd" &&
+            Environment.GetEnvironmentVariable("FLYPIN_MAC_PRINT_CANCEL")=="1")
+            return PrintMac.Send(image,plan,token);
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         return PrintWindows.Send(owner.TryGetPlatformHandle()?.Handle ?? 0, image, plan, token);
 #elif CLASSIC_NATIVE
         if (OperatingSystem.IsWindows() && PrintWindows.TestReceiver != null)
