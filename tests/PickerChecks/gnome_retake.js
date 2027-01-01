@@ -20,7 +20,7 @@ export default class Retake extends Extension {
         const pointer=seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
         const keyboard=seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         const exists=name=>GLib.file_test(root+'/'+name,GLib.FileTest.EXISTS);
-        let ready=false, stage=1, step=0, log='', last='';
+        let ready=false, stage=1, step=0, log='', last='',attempts=0;
         const note=text=>{
             if (text===last) return;
             last=text;
@@ -69,10 +69,15 @@ export default class Retake extends Extension {
             const now=GLib.get_monotonic_time();
             const send=(key,down)=>keyboard.notify_keyval(now,key,down?Clutter.KeyState.PRESSED:Clutter.KeyState.RELEASED);
             switch (step++) {
+                case 0: pointer.notify_absolute_motion(now,1300,380); break;
+                case 1: pointer.notify_absolute_motion(now,width-250,360); break;
                 case 2: send(Clutter.KEY_s,true); break;
                 case 3: send(Clutter.KEY_s,false); break;
                 case 4: pointer.notify_absolute_motion(now,width-1,0); break;
-                case 5: pointer.notify_button(now,1,Clutter.ButtonState.PRESSED); break;
+                case 5:
+                    note('start '+global.get_pointer().slice(0,2)+' stage='+stage);
+                    pointer.notify_button(now,1,Clutter.ButtonState.PRESSED);
+                    break;
                 case 6: pointer.notify_absolute_motion(now,Math.round(width*.78),210); break;
                 case 7: pointer.notify_absolute_motion(now,Math.round(width*.46),575); break;
                 case 8: pointer.notify_absolute_motion(now,0,999); break;
@@ -81,7 +86,8 @@ export default class Retake extends Extension {
                     const bounds=ui._areaSelector?.getGeometry?.();
                     if (!ui._selectionButton?.checked || bounds?.join(' ')!=='0 0 '+width+' 1000') {
                         note('unexpected Shell selection '+bounds+' stage='+stage);
-                        step=12;
+                        if (++attempts<3) step=0;
+                        else step=12;
                         break;
                     }
                     if (GLib.getenv('FLYPIN_GNOME_SLOW_CLOSE')==='1') {
