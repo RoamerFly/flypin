@@ -3530,7 +3530,19 @@ jobs:
             python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
           elif [[ "${{ contains(github.event.head_commit.message, '[mac-muted-reconnect]') }}" == true ]]; then
             export FLYPIN_TEST_MIC=tone FLYPIN_MAC_MULTI_ROUTE=micloss FLYPIN_MAC_MUTED_RECONNECT=1 FLYPIN_MAC_BAR_SCOPE=0 FLYPIN_MAC_BAR_NATIVE_FULLSCREEN=0
+            if [[ "${{ contains(github.event.head_commit.message, '[mic-notifications]') }}" == true ]]; then
+              xcrun clang -fobjc-arc -mmacosx-version-min=13.0 -framework Foundation -framework AVFoundation -framework CoreMedia -framework AudioToolbox prototypes/Recording/mac_microphone.m -o "$RUNNER_TEMP/native-mic"
+              export FLYPIN_MIC_NOTIFICATION_LOG="$RUNNER_TEMP/mic-notifications.txt"
+              test ! -e "$FLYPIN_MIC_NOTIFICATION_LOG"
+            fi
             python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
+            if [[ -n "${FLYPIN_MIC_NOTIFICATION_LOG:-}" ]]; then
+              cp "$FLYPIN_MIC_NOTIFICATION_LOG" "artifacts/parity/$RID/capture-mac-bar-narrow/"
+              cat "$FLYPIN_MIC_NOTIFICATION_LOG"
+              test "$(wc -l < "$FLYPIN_MIC_NOTIFICATION_LOG")" -eq 2
+              head -1 "$FLYPIN_MIC_NOTIFICATION_LOG" | grep -i disconnect
+              tail -1 "$FLYPIN_MIC_NOTIFICATION_LOG" | grep -i interrupt
+            fi
           elif [[ "${{ contains(github.event.head_commit.message, '[mac-muted-retake]') }}" == true ]]; then
             export FLYPIN_TEST_MIC=tone FLYPIN_MAC_MUTED_RETAKE=1 FLYPIN_MAC_BAR_SCOPE=0 FLYPIN_MAC_BAR_NATIVE_FULLSCREEN=0
             python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES

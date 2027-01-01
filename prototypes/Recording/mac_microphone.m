@@ -45,6 +45,28 @@ static void emit(CMBlockBufferRef data, size_t frames, UInt32 channels, BOOL ste
     }
 }
 
+// One helper owns one microphone for one segment. A reported loss must
+// reach the recorder even if AVFoundation still has buffered PCM to deliver.
+static void watchInput(id device, id session) {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    void (^lost)(NSNotification *) = ^(NSNotification *note) {
+#ifdef FLYPIN_MIC_FIXTURE
+        NSString *path = NSProcessInfo.processInfo.environment[@"FLYPIN_MIC_NOTIFICATION_LOG"];
+        if (path.length) {
+            FILE *file = fopen(path.fileSystemRepresentation, "a");
+            if (file) {
+                fprintf(file, "%s\n", note.name.UTF8String);
+                fclose(file);
+            }
+        }
+#endif
+        _exit(4);
+    };
+    [center addObserverForName:AVCaptureDeviceWasDisconnectedNotification object:device queue:nil usingBlock:lost];
+    [center addObserverForName:AVCaptureSessionRuntimeErrorNotification object:session queue:nil usingBlock:lost];
+    [center addObserverForName:AVCaptureSessionWasInterruptedNotification object:session queue:nil usingBlock:lost];
+}
+
 @interface Input : NSObject <AVCaptureAudioDataOutputSampleBufferDelegate>
 @property(nonatomic,strong) AVCaptureSession *session;
 @property(nonatomic) BOOL stereo;
@@ -70,6 +92,7 @@ static void emit(CMBlockBufferRef data, size_t frames, UInt32 channels, BOOL ste
     AVCaptureDeviceInput *input = [AVCaptureDeviceInput deviceInputWithDevice:device error:NULL];
     self.session = [AVCaptureSession new];
     if (!input || ![self.session canAddInput:input]) _exit(2);
+    watchInput(device, self.session);
     [self.session addInput:input];
     AVCaptureAudioDataOutput *output = [AVCaptureAudioDataOutput new];
     if (![self.session canAddOutput:output]) _exit(2);
@@ -128,6 +151,16 @@ int main(int argc, char **argv) {
         // The hosted interruption test selects the first of two same-name
         // virtual inputs. A silent fallback to default must fail immediately.
         if (simulateLoss && ![selection isEqualToString:[names.allKeys sortedArrayUsingSelector:@selector(compare:)].firstObject]) return 3;
+        NSString *logPath = NSProcessInfo.processInfo.environment[@"FLYPIN_MIC_NOTIFICATION_LOG"];
+        BOOL notify = simulateLoss && logPath.length > 0;
+        NSObject *device = [NSObject new], *session = [NSObject new];
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        if (notify) {
+            watchInput(device, session);
+            [center postNotificationName:AVCaptureDeviceWasDisconnectedNotification object:[NSObject new]];
+            [center postNotificationName:AVCaptureSessionRuntimeErrorNotification object:[NSObject new]];
+            [center postNotificationName:AVCaptureSessionWasInterruptedNotification object:[NSObject new]];
+        }
         BOOL independent=[NSProcessInfo.processInfo.environment[@"FLYPIN_MIC_STEREO_TEST"] isEqualToString:@"1"];
         if (independent && !stereo) return 2;
         UInt32 channels = independent ? 2 : 1;
@@ -165,7 +198,15 @@ int main(int argc, char **argv) {
             }
             while (sent < due) {
                 emit(data, 960, channels, stereo);
-                if (++sent==145 && simulateLoss) _exit(4);
+                if (++sent==145 && simulateLoss) {
+                    if (!notify) _exit(4);
+                    // Without a matching observer the tone continues and the
+                    // controller never receives the expected interruption.
+                    if ([NSFileManager.defaultManager fileExistsAtPath:logPath])
+                        [center postNotificationName:AVCaptureSessionWasInterruptedNotification object:session];
+                    else
+                        [center postNotificationName:AVCaptureDeviceWasDisconnectedNotification object:device];
+                }
             }
         });
         dispatch_resume(timer);
