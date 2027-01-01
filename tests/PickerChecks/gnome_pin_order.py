@@ -1,23 +1,49 @@
 """Observe the pin adapter inside an isolated GNOME 46 nested session."""
 from pathlib import Path
+from contextlib import nullcontext
 import os
 import re
 import shutil
 import subprocess as sp
 import tempfile
 import time
+import sys
+from urllib.parse import unquote,urlparse
 
 env = os.environ
+real = env.get("FLYPIN_GNOME_REAL_SHOT")=="1"
+seat = real and sys.argv[1:]==["--private-screenshot"]
 if (env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "github-hosted" or
-        env.get("RUNNER_OS") != "Linux" or env.get("WAYLAND_DISPLAY") or not env.get("XAUTHORITY")):
+        env.get("RUNNER_OS") != "Linux" or (env.get("WAYLAND_DISPLAY") and not seat) or not env.get("XAUTHORITY")):
     raise SystemExit("Private Xvfb on a hosted Linux runner required")
 workspace = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
 case = env.get("FLYPIN_GNOME_PIN_CASE","order")
+if real:
+    assert case=="select" and "xvfb-run." in env["XAUTHORITY"] and not env.get("GNOME_FIELD")
+    if not seat:
+        assert not sys.flags.optimize
+        with tempfile.TemporaryDirectory(prefix="flypin-real-pin-",dir=env["RUNNER_TEMP"]) as temp:
+            home=Path(temp)
+            (home/"run").mkdir(mode=0o700)
+            (home/"Pictures").mkdir()
+            private=dict(env,HOME=temp,XDG_RUNTIME_DIR=str(home/"run"),XDG_CONFIG_HOME=str(home/".config"),
+                         XDG_DATA_HOME=str(home/".local/share"),XDG_CACHE_HOME=str(home/".cache"),
+                         WAYLAND_DISPLAY="flypin-check",XDG_SESSION_TYPE="wayland",XDG_CURRENT_DESKTOP="GNOME",
+                         XDG_SESSION_DESKTOP="gnome",DESKTOP_SESSION="gnome",GSETTINGS_BACKEND="memory",
+                         LIBGL_ALWAYS_SOFTWARE="1",GDK_BACKEND="wayland",GTK_USE_PORTAL="0")
+            for key in list(private):
+                if key.startswith(("DBUS_","PIPEWIRE_","PULSE_")) or key in ("WAYLAND_SOCKET","AT_SPI_BUS_ADDRESS"):
+                    del private[key]
+            raise SystemExit(sp.run(["dbus-run-session","--",sys.executable,"-IBu",Path(__file__).resolve(),
+                                     "--private-screenshot"],env=private,timeout=110).returncode)
+    assert not sys.flags.optimize and Path.home().name.startswith("flypin-real-pin-")
+    assert Path.home().parent==Path(env["RUNNER_TEMP"]) and env["WAYLAND_DISPLAY"]=="flypin-check"
+    assert Path(env["XDG_RUNTIME_DIR"])==Path.home()/"run" and env.get("DBUS_SESSION_BUS_ADDRESS")
 assert case in ("order","batch","nudge","grip","second","select","ime")
 nudge = case in ("nudge","grip","second","select")
 batch = case=="batch"
 result = workspace / "artifacts/parity/gnome-order"
-if nudge: result=result/case
+if nudge: result=result/("select-real" if real else case)
 field=env.get("GNOME_FIELD","")
 if field:
     assert field in ("note","save","draft","result","tray") and case=="ime"
@@ -97,10 +123,80 @@ def drive_nudge(client):
     (root/"done").touch()
 
 
-with tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"]) as temp:
+def start_monitor(client):
+    for service,iface,exe in [
+            ("org.freedesktop.portal.Desktop","org.freedesktop.portal.Screenshot","xdg-desktop-portal"),
+            ("org.freedesktop.impl.portal.desktop.gnome","org.freedesktop.impl.portal.Screenshot","xdg-desktop-portal-gnome")]:
+        desc=sp.check_output(["gdbus","introspect","--session","--dest",service,
+                              "--object-path","/org/freedesktop/portal/desktop"],env=client,text=True,timeout=18)
+        assert iface in desc,service
+        assert Path(f"/proc/{bus_pid(service)}/exe").resolve().name==exe
+    with (result/"portal.log").open("wb") as log:
+        monitor=sp.Popen(["stdbuf","-oL","dbus-monitor","--session",
+            "interface='org.freedesktop.portal.Screenshot'","interface='org.freedesktop.impl.portal.Screenshot'",
+            "interface='org.freedesktop.portal.Request'","interface='org.gnome.Shell.Screenshot'"],
+            env=client,stdout=log,stderr=sp.STDOUT)
+    time.sleep(.35)
+    assert monitor.poll() is None
+    return monitor
+
+
+def bus_pid(service):
+    reply=sp.check_output(["gdbus","call","--session","--dest","org.freedesktop.DBus",
+        "--object-path","/org/freedesktop/DBus","--method","org.freedesktop.DBus.GetConnectionUnixProcessID",
+        service],text=True,timeout=3)
+    return int(re.search(r"uint32 (\d+)",reply)[1])
+
+
+def portal_events():
+    return (result/"portal.log").read_text(errors="replace")
+
+
+def authorize(child):
+    for _ in range(130):
+        events=portal_events()
+        match=re.search(r"sender=(:[\d.]+).*?interface=org\.freedesktop\.portal\.Screenshot; member=Screenshot",events)
+        if match and "interface=org.freedesktop.impl.portal.Screenshot; member=Screenshot" in events:
+            assert bus_pid(match[1])==child.pid and "boolean true" in events
+            (root/"private-request").touch()
+            return
+        if child.poll() is not None: break
+        time.sleep(.08)
+    raise RuntimeError("No real FlyPin Screenshot request")
+
+
+def check_screenshot():
+    from PIL import Image,ImageChops
+    events=portal_events()
+    assert events.count("interface=org.freedesktop.portal.Screenshot; member=Screenshot")==1
+    assert events.count("interface=org.freedesktop.impl.portal.Screenshot; member=Screenshot")==1
+    token,=set(re.findall(r"flypin_[a-f0-9]{32}",events))
+    response,=re.findall(rf"path=\S+/{token}; interface=org\.freedesktop\.portal\.Request; member=Response\s+uint32 (\d+)",events)
+    assert response=="0",response
+    response_body=events.split(f"/{token}; interface=org.freedesktop.portal.Request; member=Response",1)[1]
+    uri,=re.findall(r'string "(file://[^"]+)"',response_body)
+    path=Path(unquote(urlparse(uri).path)).resolve(strict=True)
+    assert path.is_relative_to(Path.home())
+    assert (result/"confirmed").is_file()
+    saved,=(root/"top/env/data/auto-pins").glob("*.png")
+    bounds=(2520,230,2871,410)
+    def load(file,full=True):
+        with Image.open(file) as image:
+            assert image.size==((2880,1000) if full else (351,180)),(file,image.size)
+            return (image.crop(bounds) if full else image).convert("RGB")
+    ref=load(result/"reference.png")
+    assert len({ref.getpixel(p) for p in [(2,2),(36,41),(300,99)]})==3,"missing independent desktop landmarks"
+    for name,image in [("portal",load(path)),("saved",load(saved,False)),("shown",load(root/"rendered.png"))]:
+        image.save(result/(name+"-crop.png"))
+        diff=ImageChops.difference(ref,image).getbbox()
+        assert not diff,(name,diff)
+    print("::notice title=GNOME F04-01 real screenshot::Shell selection confirmed, Screenshot Response 0, 63180 desktop, portal, persisted and shown RGB pixels exact")
+
+
+with (nullcontext(env["HOME"]) if real else tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"])) as temp:
     home = Path(temp)
     runtime = home / "run"
-    runtime.mkdir(mode=0o700)
+    runtime.mkdir(mode=0o700,exist_ok=real)
     extensions = home / ".local/share/gnome-shell/extensions"
     extensions.mkdir(parents=True)
     uuid = "pin-above@flypin"
@@ -137,6 +233,10 @@ per-window=false
                   GSETTINGS_BACKEND="memory",GSETTINGS_SCHEMA_DIR=str(schema),
                   MUTTER_DEBUG_DUMMY_MODE_SPECS="1600x1000",XDG_CURRENT_DESKTOP="GNOME",
                   XDG_SESSION_TYPE="wayland",LIBGL_ALWAYS_SOFTWARE="1",FLYPIN_ORDER_ROOT=str(root))
+    monitor=None
+    if real:
+        isolated.pop("WAYLAND_DISPLAY")
+        isolated.pop("DISPLAY")
     with (result/"compositor.log").open("wb") as log:
         mode=["--headless","--virtual-monitor=1600x1000@60","--virtual-monitor=1280x720@60"] if case in ("second","select","ime") else ["--nested"]
         shell=sp.Popen(["gnome-shell",*mode,"--wayland","--no-x11","--wayland-display=flypin-check"],
@@ -162,12 +262,15 @@ per-window=false
         if field:
             client.pop("FLYPIN_INK_CONTROLS")
             client.update(FLYPIN_CHECK_INCREMENT="mac-fields",FLYPIN_MAC_FIELDS=field)
-        client.pop("DISPLAY")
+        client.pop("DISPLAY",None)
+        if real:
+            monitor=start_monitor(client)
         if nudge:
             with sp.Popen(["dotnet",runner,root],env=client,stdout=sp.PIPE,stderr=sp.STDOUT) as child:
                 try:
+                    if real: authorize(child)
                     if case in ("second","select"):
-                        for _ in range(230):
+                        for _ in range(350 if real else 230):
                             if (root/"rect").exists() or child.poll() is not None: break
                             time.sleep(.1)
                         assert (root/"rect").exists(),"No focused pin on the two-monitor desktop"
@@ -207,9 +310,20 @@ per-window=false
         if test.returncode or checks.splitlines()[-1:]!=["PASS"] or not passed:
             print("::notice title=GNOME case::"+test.stdout.decode(errors="replace")[:430].replace("\n"," "))
             raise RuntimeError("Incomplete native order checks")
+        if real: check_screenshot()
         print(("::notice title=GNOME F01-28::" if field=="tray" else f"::notice title=GNOME F10-26 {field}::" if field else "::notice title=GNOME F02-09::" if case=="ime" else "::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-01::" if case in ("second","select") else "::notice title=GNOME F04-07::" if nudge else "::notice title=GNOME F04-05::")+
               " / ".join(checks.splitlines()))
     finally:
+        if monitor:
+            monitor.terminate()
+            monitor.wait(timeout=4)
+            events=portal_events()
+            methods=re.findall(r"interface=([\w.]+); member=(\w+)",events)
+            codes=re.findall(r"member=Response\s+uint32 (\d+)",events)
+            print(f"::notice title=GNOME portal::{methods[-8:]} codes={codes}")
+        if real:
+            for path in [result/"authorization.txt",root/"error.txt"]:
+                if path.is_file(): print("::notice title=GNOME screenshot::"+path.read_text()[:800].replace("\n"," / "))
         if shell.poll() is None:
             shell.terminate()
             try:

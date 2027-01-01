@@ -73,6 +73,27 @@ public partial class SaveWindow
         using var watch=Window.WindowOpenedEvent.AddClassHandler<Window>((w,_)=>opened.Add(w.GetType().Name),
             Avalonia.Interactivity.RoutingStrategies.Direct,true);
         var bounds=new PixelRect(2520,230,351,180);
+        if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_REAL_SHOT")=="1")
+        {
+            if (previous!=null || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
+                Environment.GetEnvironmentVariable("RUNNER_OS")!="Linux" ||
+                Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")!="flypin-check" ||
+                Environment.GetEnvironmentVariable("DISPLAY")!=null)
+                throw new IOException("Expected a private native Screenshot portal");
+            File.WriteAllText(Path.Combine(Root,"expect.tmp"),JsonSerializer.Serialize(new {pid=Environment.ProcessId}));
+            File.Move(Path.Combine(Root,"expect.tmp"),Path.Combine(Root,"expect"));
+            using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(38));
+            // Do not inject a capture source. The external observer compares
+            // the desktop and the portal response after FlyPin has finished.
+            await Capture(cancel:limit.Token);
+            Check(!IsVisible && app.Windows.OfType<PinWindow>().Count()==1 &&
+                !opened.Contains(nameof(SaveWindow)) && testCaptureSource==null,
+                "GNOME secondary display native screenshot Ctrl+T opens only one pin "+string.Join(",",opened)+" "+Message.Text);
+            while (!File.Exists(Path.Combine(Root,"done"))) await Task.Delay(60,limit.Token);
+            Check(Directory.GetFiles(Path.Combine(Portable.Data,"auto-pins"),"*.png").Length==1,
+                "GNOME secondary display one persisted pin");
+            return;
+        }
         using var source=new SKBitmap(2880,1000);
         using var canvas=new SKCanvas(source);
         canvas.Clear(SKColors.CadetBlue);

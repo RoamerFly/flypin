@@ -1,8 +1,10 @@
-// Private two-display GNOME seat. Only the acquisition image is supplied by the test.
+// Private two-display GNOME seat. Native Screenshot requests use the
+// system picker and an independent desktop capture for later comparison.
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -13,11 +15,22 @@ export default class Selection extends Extension {
             GLib.getenv('GITHUB_ACTIONS')!=='true' || GLib.getenv('FLYPIN_GNOME_PIN_CASE')!=='select' ||
             GLib.getenv('WAYLAND_DISPLAY')==='wayland-0') return;
         const parent=GLib.path_get_dirname(root);
+        const real=GLib.getenv('FLYPIN_GNOME_REAL_SHOT')==='1';
+        if (real && (!GLib.path_get_basename(GLib.get_home_dir()).startsWith('flypin-real-pin-') ||
+            GLib.path_get_dirname(GLib.get_home_dir())!==GLib.getenv('RUNNER_TEMP') ||
+            GLib.getenv('DISPLAY') || GLib.getenv('WAYLAND_DISPLAY'))) return;
         const seat=global.backend?.get_default_seat?.() ?? global.backend?.get_clutter_backend?.()?.get_default_seat?.()
             ?? Clutter.get_default_backend().get_default_seat();
         const pointer=seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
         const keyboard=seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         let ready=false, step=0, settled=0, previous='', log='', stable=0;
+        let auth=0, ticks=0, stage='', history='', recording=false;
+        const note=text=>{
+            if (text===stage) return;
+            stage=text;
+            history+=text+'\n';
+            GLib.file_set_contents(parent+'/authorization.txt',history);
+        };
         this.timer=GLib.timeout_add(GLib.PRIORITY_DEFAULT,140,()=>{
             if (Main.layoutManager._startingUp) return GLib.SOURCE_CONTINUE;
             if (Main.overview.visible) { Main.overview.hide(); return GLib.SOURCE_CONTINUE; }
@@ -25,11 +38,71 @@ export default class Selection extends Extension {
                 if (global.display.get_n_monitors()!==2 || global.display.get_primary_monitor()!==0)
                     return GLib.SOURCE_CONTINUE;
                 pointer.notify_absolute_motion(GLib.get_monotonic_time(),300,450);
+                if (real) {
+                    if (!this.landmarks) {
+                        this.landmarks=new St.Widget({x:2510,y:220,width:371,height:200,
+                            style:'background-color: #316879;',reactive:false});
+                        for (const [x,y,width,height,color] of [[23,37,162,45,'#ff4500'],[295,84,37,86,'#adff2f']])
+                            this.landmarks.add_child(new St.Widget({x,y,width,height,reactive:false,
+                                style:'background-color: '+color+';'}));
+                        Main.layoutManager.addChrome(this.landmarks,{affectsInputRegion:false});
+                    }
+                    if (++ticks<8) return GLib.SOURCE_CONTINUE;
+                    if (!recording) {
+                        recording=true;
+                        this.shot(parent,'reference.png').catch(e=>note('reference error '+e));
+                    }
+                    if (!GLib.file_test(parent+'/reference.png',GLib.FileTest.EXISTS)) return GLib.SOURCE_CONTINUE;
+                    note('desktop reference captured');
+                }
                 GLib.file_set_contents(parent+'/ready','ok');
                 ready=true;
             }
             if (!GLib.file_test(root+'/expect',GLib.FileTest.EXISTS)) return GLib.SOURCE_CONTINUE;
             const request=JSON.parse(new TextDecoder().decode(GLib.file_get_contents(root+'/expect')[1]));
+            if (real && auth<13) {
+                if (!GLib.file_test(root+'/private-request',GLib.FileTest.EXISTS))
+                    return GLib.SOURCE_CONTINUE;
+                const ui=Main.screenshotUI;
+                if (!ui?.visible || !ui.mapped || Main.modalCount<1) {
+                    note('waiting for system Screenshot UI '+[ui?.visible,ui?.mapped,Main.modalCount,auth].join(' '));
+                    return GLib.SOURCE_CONTINUE;
+                }
+                const now=GLib.get_monotonic_time();
+                const send=(v,d)=>keyboard.notify_keyval(now,v,d?Clutter.KeyState.PRESSED:Clutter.KeyState.RELEASED);
+                // Both drag endpoints must be on an output. The bottom
+                // right corner of the 2880x1000 desktop is an unlit gap.
+                switch (auth++) {
+                    case 2: send(Clutter.KEY_s,true); break;
+                    case 3: send(Clutter.KEY_s,false); break;
+                    case 4: pointer.notify_absolute_motion(now,2879,0); break;
+                    case 5: pointer.notify_button(now,1,Clutter.ButtonState.PRESSED); break;
+                    case 6: pointer.notify_absolute_motion(now,2250,210); break;
+                    case 7: pointer.notify_absolute_motion(now,1320,575); break;
+                    case 8: pointer.notify_absolute_motion(now,0,999); break;
+                    case 9: pointer.notify_button(now,1,Clutter.ButtonState.RELEASED); break;
+                    case 12: {
+                        const bounds=ui._areaSelector?.getGeometry?.();
+                        if (!ui._selectionButton?.checked || bounds?.join(' ')!=='0 0 2880 1000') {
+                            note('unexpected Shell selection '+bounds+' selected='+ui._selectionButton?.checked);
+                            auth=12;
+                            return GLib.SOURCE_CONTINUE;
+                        }
+                        note('system picker '+bounds+' confirmed by Return');
+                        send(Clutter.KEY_Return,true);
+                        keyboard.notify_keyval(now+1,Clutter.KEY_Return,Clutter.KeyState.RELEASED);
+                        GLib.file_set_contents(parent+'/confirmed',bounds.join(' '));
+                        break;
+                    }
+                }
+                return GLib.SOURCE_CONTINUE;
+            }
+            if (real && this.landmarks) {
+                if (Main.screenshotUI?.visible) return GLib.SOURCE_CONTINUE;
+                this.landmarks.destroy();
+                this.landmarks=null;
+                note('reference landmarks removed before FlyPin selection');
+            }
             const w=global.display.focus_window;
             if (!w || w.get_pid()!==request.pid) return GLib.SOURCE_CONTINUE;
             const r=w.get_frame_rect();
@@ -66,12 +139,15 @@ export default class Selection extends Extension {
             return GLib.SOURCE_CONTINUE;
         });
     }
-    async shot(root) {
+    async shot(root,name='rendered.png') {
         const file=Gio.File.new_for_path(root+'/screen.tmp');
         const stream=file.replace(null,false,Gio.FileCreateFlags.PRIVATE,null);
         try { await new Shell.Screenshot().screenshot(false,stream); }
         finally { stream.close(null); }
-        file.move(Gio.File.new_for_path(root+'/rendered.png'),Gio.FileCopyFlags.NONE,null,null);
+        file.move(Gio.File.new_for_path(root+'/'+name),Gio.FileCopyFlags.NONE,null,null);
     }
-    disable() { if (this.timer) GLib.Source.remove(this.timer); }
+    disable() {
+        if (this.timer) GLib.Source.remove(this.timer);
+        this.landmarks?.destroy();
+    }
 }
