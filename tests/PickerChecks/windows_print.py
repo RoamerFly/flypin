@@ -11,6 +11,7 @@ if (not __debug__ or sys.platform!="win32" or os.getenv("RUNNER_ENVIRONMENT")!="
 import pymupdf
 from pywinauto import Desktop
 import win32print
+import win32gui
 
 workspace=Path(os.environ["GITHUB_WORKSPACE"])
 folder=Path(os.environ["RUNNER_TEMP"])/"flypin-print"
@@ -52,20 +53,30 @@ def verify(path,entry):
 
 
 def preferences(dialog,entry):
+    def owned(win):
+        handle=win.handle
+        for _ in range(6):
+            if handle==dialog.handle: return True
+            if not handle: return False
+            handle=win32gui.GetWindow(handle,4)
+        return False
     def button(win,name):
         match,=[c for c in win.descendants(control_type="Button")
                 if c.window_text().replace("&","").rstrip(".")==name and c.is_enabled()]
-        assert win.process_id()==dialog.process_id()
-        match.click_input()
+        assert owned(win)
+        win.set_focus()
+        match.invoke()
     def wait(parent):
         for _ in range(35):
-            others=[w for w in desktop.windows(process=dialog.process_id(),visible_only=True)
-                    if w.class_name()=="#32770" and w.handle not in {parent.handle,dialog.handle}]
+            others=[w for w in desktop.windows(visible_only=True)
+                    if w.handle not in {parent.handle,dialog.handle} and w.class_name()=="#32770" and owned(w)]
             if others:
                 time.sleep(.55)
                 return others[0]
             time.sleep(.15)
-        raise RuntimeError("Missing preferences "+str([w.window_text() for w in desktop.windows(process=dialog.process_id())]))
+        names=[(w.window_text(),w.class_name(),w.handle,win32gui.GetWindow(w.handle,4)) for w in desktop.windows(visible_only=True)
+               if w.handle and (w.class_name()=="#32770" or "FlyPin" in w.window_text())]
+        raise RuntimeError("Missing preferences "+str(names))
     def trace(win):
         fields=win.descendants()
         report=" / ".join(f"{c.element_info.control_type}={c.window_text()}" for c in fields)
