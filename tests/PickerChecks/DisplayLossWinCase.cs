@@ -99,7 +99,7 @@ public partial class SaveWindow
                     var original=Clips().Single();
                     var old=File.ReadAllBytes(original);
                     var stamp=File.GetLastWriteTimeUtc(original);
-                    Press(Prompt()!.GetVisualDescendants().OfType<Button>().Single(b=>Equals(b.Content,"重录")));
+                    Press(Prompt()!.GetVisualDescendants().OfType<Button>().Single(b=>Equals(b.Content,"是") && b.IsDefault));
                     if (route=="retake-start")
                     {
                         await Wait(()=>fired && Find("停止并剪辑")!=null && !VisibleButton("继续")!.IsEffectivelyEnabled,

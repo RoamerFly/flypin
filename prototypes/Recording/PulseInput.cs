@@ -189,14 +189,17 @@ internal sealed class PulseInput : IAsyncDisposable
             }
             catch (Exception e) when (e is EndOfStreamException or TimeoutException)
             {
+                if (token.IsCancellationRequested) return;
                 if (initial && route != null)
                 {
                     ready.TrySetException(new IOException("无法打开系统声音。"));
                     return;
                 }
-                watch.Cancel();
-                if (watcher != null) await watcher;
-                if (initial || connected) ReportDisconnect();
+                // A cold default mic may need another try before its first PCM
+                // block. Only loss of a live stream interrupts an active take.
+                // Latch the failure before waiting for the route watcher.
+                if (connected) ReportDisconnect();
+                else if (initial) Console.Error.WriteLine("MIC_RETRY");
                 initial = false;
                 connected = false;
                 lock (samples) { samples.Reset(); playing = false; }

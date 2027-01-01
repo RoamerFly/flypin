@@ -230,6 +230,8 @@ public partial class SaveWindow
                     await Task.Delay(25,token);
                 prompt.UpdateLayout();
                 Check(prompt.Title=="剪辑录屏" && !Discarded && IsVisible &&
+                    prompt.GetVisualDescendants().OfType<Button>().Any(b=>b.Content as string=="是" && b.IsDefault && !b.IsCancel) &&
+                    prompt.GetVisualDescendants().OfType<Button>().Any(b=>b.Content as string=="否" && b.IsCancel && !b.IsDefault) &&
                     prompt.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Text=="放弃此次录制？"),
                     "F09-19 confirmation before "+action);
                 PressClip(prompt.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string==action));
@@ -238,11 +240,11 @@ public partial class SaveWindow
             // V already checked cancelling the button. Here close via the
             // window first, then actually accept the separate discard action.
             Close();
-            await Reply("取消");
+            await Reply("否");
             Check(IsVisible && preview.Source!=null && !Discarded && dismiss.IsEffectivelyEnabled,
                 "F09-19 title close cancelled, same session preview available");
             PressClip(dismiss);
-            await Reply("放弃录制");
+            await Reply("是");
         }
 
         private void ClipState(int frame,int first,int last,string step)

@@ -156,7 +156,7 @@ public partial class SaveWindow
                         tag+" no replacement before confirmation");
                     if (camera) Environment.SetEnvironmentVariable("FLYPIN_CAMERA_DROP","missing");
                     if (lost) Environment.SetEnvironmentVariable("FLYPIN_TEST_LOST_ON_RETAKE","1");
-                    Press(question.GetVisualDescendants().OfType<Button>().Single(b=>Equals(b.Content,"重录")));
+                    Press(question.GetVisualDescendants().OfType<Button>().Single(b=>Equals(b.Content,"是") && b.IsDefault));
                     await Wait(()=>!question.IsVisible,"retake prompt closed");
                     if (replaceTake)
                     {

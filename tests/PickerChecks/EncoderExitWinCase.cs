@@ -129,7 +129,7 @@ public partial class SaveWindow
                     fragment=await File.ReadAllBytesAsync(part,token);
                     await File.WriteAllBytesAsync(unrelated,fragment,token);
                 }
-                Press(Confirmation()!.GetVisualDescendants().OfType<Button>().Single(b=>Equals(b.Content,"取消")));
+                Press(Confirmation()!.GetVisualDescendants().OfType<Button>().Single(b=>Equals(b.Content,"否") && b.IsCancel));
             }
             int first=0,total=0;
             if (quick)

@@ -125,7 +125,7 @@ public partial class SaveWindow
                         Window? Prompt()=>editor.OwnedWindows.SingleOrDefault(w=>w.IsVisible);
                         await InkUndoCase.Until(()=>Prompt()!=null,"missing discard confirmation",token);
                         Check(releases==0 && Preserved(),"F09-18 no cleanup before the user confirms discard");
-                        Press(Prompt()!,"放弃录制");
+                        Press(Prompt()!,"是");
                     }
                     else Press(editor,"导出文件…");
                     string? result=null;

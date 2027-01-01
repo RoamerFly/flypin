@@ -180,7 +180,7 @@ public partial class SaveWindow
                     Window? Question()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="重新录制");
                     await Wait(()=>Question()?.ClientSize.Width>0,"camera retake confirmation");
                     Environment.SetEnvironmentVariable("FLYPIN_TEST_CAMERA_OPEN",mode);
-                    Press(Question()!.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="重录"));
+                    Press(Question()!.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="是" && b.IsDefault));
                     await Wait(()=>!Directory.Exists(previous) && Active(),"live replacement "+(mode??"restore"));
                 }
                 await Observe("正在连接摄像头","waiting");
@@ -358,8 +358,9 @@ public partial class SaveWindow
                     await Wait(()=>Question()?.ClientSize.Width>0,"retake confirmation");
                     var contents=Question()!.GetVisualDescendants().ToArray();
                     Check(contents.OfType<TextBlock>().Any(t=>t.Text=="从头录制并放弃前面的片段？") &&
-                        contents.OfType<Button>().Any(b=>b.Content as string=="取消" && b.IsDefault && b.IsCancel),
-                        "F09-11 original question and safe default");
+                        contents.OfType<Button>().Any(b=>b.Content as string=="否" && !b.IsDefault && b.IsCancel) &&
+                        contents.OfType<Button>().Any(b=>b.Content as string=="是" && b.IsDefault && !b.IsCancel),
+                        "F09-11 original question and default Yes");
                     var files=Directory.GetFiles(old,"clip-*.mkv").Order().ToArray();
                     Check(files.Length==(yes?2:1),"F09-11 sealed segments "+files.Length);
                     if (yes)
@@ -367,7 +368,7 @@ public partial class SaveWindow
                         foreach (var file in files) await Decode(file,42);
                         await Source(37);
                     }
-                    Press(contents.OfType<Button>().Single(b=>b.Content as string==(yes?"重录":"取消")));
+                    Press(contents.OfType<Button>().Single(b=>b.Content as string==(yes?"是":"否")));
                     await Wait(()=>Question()==null && (yes?!Directory.Exists(old):Sessions().Single()==old),"retake choice");
                     await Live(yes?"confirmed":"cancelled");
                     Check(yes ? Sessions().Single()!=old && !Directory.Exists(old) :

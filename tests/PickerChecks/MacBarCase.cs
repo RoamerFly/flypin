@@ -567,8 +567,9 @@ public partial class SaveWindow
                 await Until(()=>Modal()!=null,"open "+title);
                 var modal=Modal()!;
                 Button Action(string name)=>modal.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string==name);
-                await Until(()=>Accessible(modal,Action("取消")) && Accessible(modal,Action(title=="退出录屏"?"放弃录制":"重录")),"buttons "+title);
-                Check(Action("取消").IsDefault && Action("取消").IsCancel,"F09-09 safe default "+title);
+                await Until(()=>Accessible(modal,Action("否")) && Accessible(modal,Action("是")),"buttons "+title);
+                Check(Action("是").IsDefault && !Action("是").IsCancel && Action("否").IsCancel && !Action("否").IsDefault &&
+                    Action("否").PointToScreen(default).X < Action("是").PointToScreen(default).X,"F09-09 classic No / Yes, default Yes "+title);
                 await ClickNative(modal,Action(choice),choice,false);
             }
             string? firstClip=null;
@@ -580,7 +581,7 @@ public partial class SaveWindow
                     Snapshot();
                     layerTimer.Start();
                 }
-                if (confirms && pass==1) await Confirm("重录","重新录制","重录");
+                if (confirms && pass==1) await Confirm("重录","重新录制","是");
                 else if ((narrow || confirms) && pass==0) await ClickNative(dialog,Field<Button>("start"),"开始录制",false);
                 else if (pass!=0 && (narrow || drag)) await ClickNative(bar!,ButtonFor("继续")!,"继续",false);
                 else if (pass==0) Field<Button>("start").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -736,7 +737,7 @@ public partial class SaveWindow
                         firstClip=clip;
                         byte[] before=SHA256.HashData(File.ReadAllBytes(clip));
                         var stamp=File.GetLastWriteTimeUtc(clip);
-                        await Confirm("重录","重新录制","取消");
+                        await Confirm("重录","重新录制","否");
                         await Until(()=>bar!.IsActive && ButtonFor("继续")!=null && ButtonFor("重录")!=null,"cancel returns");
                         Check(State().StartsWith("已暂停") && recordingPause==null && stamp==File.GetLastWriteTimeUtc(clip) &&
                             before.SequenceEqual(SHA256.HashData(File.ReadAllBytes(clip))),"F09-09 native start, F8, cancel retake preserved original clip and pause");
@@ -745,7 +746,7 @@ public partial class SaveWindow
                         continue;
                     }
                     Check(firstClip!=null && firstClip!=clip && !File.Exists(firstClip),"F09-09 native retake, F8 reached new clip only");
-                    await Confirm("×","退出录屏","放弃录制");
+                    await Confirm("×","退出录屏","是");
                     Check(await run.WaitAsync(token)==null && !File.Exists(clip) && recordingPause==null &&
                         Visible<VideoExportDialog>()==null,"F09-09 native discard cleans replacement, no editor or pause shortcut");
                     return;

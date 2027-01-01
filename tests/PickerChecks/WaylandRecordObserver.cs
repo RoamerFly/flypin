@@ -262,15 +262,16 @@ internal sealed partial class RegionPicker
                 }
                 else if (part=="retake")
                 {
-                    if (!HasText("从头录制并放弃前面的片段？") || !Caption("取消").IsDefault)
-                        throw new IOException("Missing safe retake confirmation");
-                    ButtonState("replace",Caption("重录"));
+                    if (!HasText("从头录制并放弃前面的片段？") || !Caption("否").IsCancel || !Caption("是").IsDefault)
+                        throw new IOException("Missing classic retake confirmation");
+                    ButtonState("replace",Caption("是"));
                 }
                 else if (part=="confirm")
                 {
-                    if (!HasText("放弃本次录制及所有片段？") || !Caption("放弃录制").IsEffectivelyEnabled)
+                    if (!HasText("放弃本次录制及所有片段？") || !Caption("是").IsEffectivelyEnabled ||
+                        !Caption("是").IsDefault || !Caption("否").IsCancel)
                         throw new IOException("Missing explicit discard confirmation");
-                    ButtonState("cancel",Caption("取消"));
+                    ButtonState("cancel",Caption("否"));
                 }
                 else
                 {

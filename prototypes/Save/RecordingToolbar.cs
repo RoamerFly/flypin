@@ -882,12 +882,11 @@ internal static class RecordingToolbar
                                 }
                                 else micLost = e.Data is "MIC_DISCONNECTED" or "MIC_RETRY";
                                 UpdateAudio();
-                                // Pulse can re-route a default stream by itself. An
-                                // explicit device may never silently switch routes.
-                                if (segment != null && (e.Data == "MIC_DISCONNECTED" && (source & 2) != 0 &&
-                                        (!OperatingSystem.IsLinux() || selectedAudio.Mic != null) ||
-                                    e.Data == "MONITOR_DISCONNECTED" && (source & 1) != 0 &&
-                                        (!OperatingSystem.IsLinux() || selectedAudio.Output != null)))
+                                // A live default stream can change routes without
+                                // interruption. Losing PCM is different, even if
+                                // the same default endpoint is already back.
+                                if (segment != null && (e.Data == "MIC_DISCONNECTED" && (source & 2) != 0 ||
+                                    e.Data == "MONITOR_DISCONNECTED" && (source & 1) != 0))
                                 {
                                     lossPending = true;
                                     if (recording && !busy) Handle(false);
@@ -1186,7 +1185,7 @@ internal static class RecordingToolbar
             string question = discard
                 ? fastPath != null ? "放弃本次快速录制？" : "放弃本次录制及所有片段？"
                 : "从头录制并放弃前面的片段？";
-            bool accepted = await RecordingRetake.Confirm(bar,discard ? "退出录屏" : "重新录制",question,discard ? "放弃录制" : "重录");
+            bool accepted = await RecordingRetake.Confirm(bar,discard ? "退出录屏" : "重新录制",question);
             if (completed.Task.IsCompleted || ShareEnded() && !discard || resized && !(discard && CanWaitForSize())) return;
             if (!accepted)
             {

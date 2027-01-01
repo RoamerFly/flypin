@@ -86,7 +86,7 @@ public partial class SaveWindow
                 Window? question;
                 while ((question = edit.OwnedWindows.SingleOrDefault(w => w.IsVisible)) == null)
                     await Task.Delay(40,token);
-                Click(question.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "取消"));
+                Click(question.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "否" && b.IsCancel));
                 while (!edit.IsEnabled) await Task.Delay(25,token);
                 if (!edit.IsVisible) throw new IOException("Cancel discard lost the draft");
                 var cursor = edit.GetVisualDescendants().OfType<Control>().Single(c => c.Name == "playhead");

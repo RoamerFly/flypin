@@ -181,7 +181,7 @@ public partial class SaveWindow
                 Press(Find("×") ?? throw new IOException("No controller close action"));
                 Window? Dialog() => app.Windows.SingleOrDefault(w => w.IsVisible && w.Title == "退出录屏");
                 await Wait(() => Dialog() != null,"discard question");
-                Press(Dialog()!.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "放弃录制"));
+                Press(Dialog()!.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "是" && b.IsDefault));
                 await running.WaitAsync(token);
                 Check(!control.IsVisible && !RecordingFixtureWindow.IsWindowVisible(hwnd) && registered.Count == 0 &&
                     recordingPause == null && RecordingToolbar.DropPatternInput == null && lastRecording == null &&

@@ -537,7 +537,7 @@ try
                 microphone.SetMuted(muted);
                 // A cold Pulse source can take longer than one mixer buffer to
                 // produce its first samples. Do not start with a silent selected mic.
-                if (selection.Mic != null || store.Frames > 0 && !muted)
+                if (selection.Mic != null || replacingAudio || store.Frames > 0 && !muted)
                 {
                     try { await microphone.Ready.WaitAsync(TimeSpan.FromSeconds(4)); }
                     catch (Exception e) when (e is IOException or TimeoutException)
@@ -681,8 +681,7 @@ try
                 // different pipes. Reject the uncommitted take at the source
                 // even if the UI hasn't yet received a disconnect notification.
                 bool interrupted = macMic?.Disconnected == true ||
-                    selection.Mic != null && microphone?.Interrupted == true ||
-                    selection.Output != null && systemSound?.Interrupted == true;
+                    microphone?.Interrupted == true || systemSound?.Interrupted == true;
 #if WINDOWS_AUDIO
                 interrupted |= windowsAudio?.Interrupted == true;
 #endif

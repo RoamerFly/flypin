@@ -177,6 +177,7 @@ internal sealed class ClassicDesktopCheck : Application
                     "camera-rescan" => host.CheckCameraRescanMac(app),
                     "pin-edges" => host.CheckPinEdges(app),
                     "look-help" => host.CheckLookHelp(app),
+                    "record-question" => host.CheckRecordQuestion(app),
                     "device-choice" => host.CheckDeviceChoice(app),
                     "repair-return" => host.CheckRepairReturn(app),
                     "record-pens" => host.CheckRecordPens(app),
@@ -477,6 +478,62 @@ internal sealed partial class RegionPicker
 
 public partial class SaveWindow
 {
+    [System.Runtime.InteropServices.DllImport("user32",EntryPoint="PostMessageW")]
+    private static extern bool QuestionMessage(nint hwnd,uint message,nint key,nint param);
+
+    internal async Task CheckRecordQuestion(IClassicDesktopStyleApplicationLifetime app)
+    {
+        if (app.MainWindow!=this || IsVisible || tray!=null || registered.Count!=0 ||
+            Portable.Data!=Path.Combine(ClassicDesktopCheck.Root,"env","data")) throw new IOException("Isolated desktop required");
+        var host=new Window {Width=446,Height=192,Title="FlyPin · 录屏",Topmost=true};
+        host.Show();
+        try
+        {
+            await Task.Delay(200);
+            int i=0;
+            foreach (var (title,question) in new[]{("重新录制","从头录制并放弃前面的片段？"),
+                ("退出录屏","放弃本次录制及所有片段？"),("剪辑录屏","放弃此次录制？")})
+            foreach (bool accept in new[]{false,true})
+            {
+                var answer=RecordingRetake.Confirm(host,title,question);
+                await Task.Delay(320);
+                var modal=app.Windows.Single(w=>w.Owner==host && w.IsVisible && w.Title==title);
+                var controls=modal.GetVisualDescendants().OfType<Button>().Where(b=>b.IsEffectivelyVisible).ToArray();
+                var yes=controls.Single(b=>b.Content as string=="是");
+                var no=controls.Single(b=>b.Content as string=="否");
+                var text=modal.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Text==question);
+                var left=no.TranslatePoint(default,modal)!.Value;
+                var right=yes.TranslatePoint(default,modal)!.Value;
+                bool Rounded(Size actual,int w,int h)=>Math.Abs(actual.Width-w)*modal.RenderScaling<=1 &&
+                    Math.Abs(actual.Height-h)*modal.RenderScaling<=1;
+                ClassicDesktopCheck.Check(yes.IsDefault && !yes.IsCancel && no.IsCancel && !no.IsDefault &&
+                    Rounded(modal.ClientSize,410,149) && Rounded(no.Bounds.Size,76,33) && Rounded(yes.Bounds.Size,85,33) &&
+                    left.X+76<=right.X && right.X+85<=410 && right.Y+33<=149 && text.Bounds.Height>0 &&
+                    text.TextLayout.TextLines.Count==1 && !text.TextLayout.TextLines.Any(l=>l.HasCollapsed),
+                    $"F09-09 {title} {modal.ClientSize} no={left} yes={right} prompt={question}");
+                if (!accept) await ClassicDesktopCheck.Snap(modal,"question-"+(++i));
+                var key=accept?Key.Enter:Key.Escape;
+                if (OperatingSystem.IsWindows())
+                {
+                    var id=modal.TryGetPlatformHandle()!.Handle;
+                    if (!QuestionMessage(id,256,accept?13:27,1) || !QuestionMessage(id,257,accept?13:27,unchecked((int)0xc0000001)))
+                        throw new IOException("Private modal key failed");
+                }
+                else
+                {
+                    // Route through Avalonia's real focused element without sending global input.
+                    var target=modal.FocusManager?.GetFocusedElement() as Control ?? throw new IOException("Missing focus");
+                    if (target!=yes) throw new IOException("Default answer not focused: "+target);
+                    target.RaiseEvent(new KeyEventArgs { RoutedEvent=KeyDownEvent,Key=key });
+                    if (!answer.IsCompleted) target.RaiseEvent(new KeyEventArgs { RoutedEvent=KeyUpEvent,Key=key });
+                }
+                ClassicDesktopCheck.Check(await answer.WaitAsync(TimeSpan.FromSeconds(3))==accept && !modal.IsVisible,
+                    $"F09-09 {title} {key} result={accept}");
+            }
+        }
+        finally { host.Close(); }
+    }
+
     internal async Task CheckTraySets(IClassicDesktopStyleApplicationLifetime app)
     {
         void Check(bool ok, string step) => ClassicDesktopCheck.Check(ok,step);

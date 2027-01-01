@@ -138,7 +138,7 @@ public partial class SaveWindow
                 Window? question;
                 while ((question = desktop.Windows.SingleOrDefault(w => w.IsVisible && w.Title == "重新录制")) == null)
                     await Task.Delay(50,limit.Token);
-                Click(question.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == (accept ? "重录" : "取消")));
+                Click(question.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == (accept ? "是" : "否") && (accept ? b.IsDefault : b.IsCancel)));
                 await Find("暂停");
             }
             var first = Directory.GetDirectories(Portable.Workspace("temp"),".FlyPin-*").Single();

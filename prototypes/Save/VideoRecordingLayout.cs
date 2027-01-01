@@ -121,7 +121,7 @@ public partial class SaveWindow
                 // A Close initiated by Esc or Alt+F4 must unwind before the
                 // confirmation is opened or its result is applied.
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                if (IsVisible && await RecordingRetake.Confirm(this, "剪辑录屏", "放弃此次录制？", "放弃录制"))
+                if (IsVisible && await RecordingRetake.Confirm(this, "剪辑录屏", "放弃此次录制？"))
                 {
                     Discarded = true;
                     Close(false);
