@@ -61,6 +61,7 @@ int main(int argc,const char **argv) {
         NSRect box=NSMakeRect(floor(NSMidX(bounds))-210,floor(NSMidY(bounds))-150,420,300);
         ScrollPeerWindow *page=[[ScrollPeerWindow alloc] initWithContentRect:box styleMask:NSWindowStyleMaskBorderless
             backing:NSBackingStoreBuffered defer:NO];
+        page.level=NSNormalWindowLevel;
         page.hasShadow=NO;
         page.contentView=[[WheelPage alloc] initWithFrame:NSMakeRect(0,0,420,300)];
         [page makeKeyAndOrderFront:nil];

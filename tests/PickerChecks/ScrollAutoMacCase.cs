@@ -1,5 +1,6 @@
 #if CLASSIC_NATIVE
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -53,14 +54,40 @@ public partial class SaveWindow
             bool Receiver(PixelPoint p)=>!peer.HasExited && MacPointer.ScrollWindowAt(p)==number;
             await InkUndoCase.Until(()=>Receiver(center) && Receiver(manual),"native document visibility",token);
             var guard=new ScrollVisibility(box,MacPointer.ScrollWindowAt);
+            void Layers(string stage,PixelPoint point)
+            {
+                var summary=MacPointer.AutoScrollLayers(point,peer.Id,number);
+                Console.WriteLine($"::notice title=Mac F06-07 target::{mode} {stage} {summary}");
+                File.AppendAllText(Mark("layers.txt"),stage+" "+summary+"\n");
+            }
+            (int Pid,uint Window,PixelRect Frame) Target(string stage,PixelPoint point)
+            {
+                Layers(stage,point);
+                try { return MacPointer.ScrollTarget(point); }
+                catch (IOException error)
+                {
+                    throw new IOException($"{stage} {MacPointer.AutoScrollLayers(point,peer.Id,number)} {error.Message}",error);
+                }
+            }
             async Task<SKBitmap?> Read(CancellationToken ct)
             {
                 if (!Receiver(center) || !guard.Visible()) throw new IOException("Lost private document");
                 return await DesktopCapture.Grab(box,true,ct);
             }
             await Task.Delay(390,token);
+            Layers("before-capture",center);
             using var seed=await Read(token) ?? throw new IOException("Missing document seed");
+            Layers("after-capture",center);
             var session=new ScrollSession(seed,horizontal);
+            // Exercise the manual wheel on the original source before the controller
+            // begins its capture loop. The driver still resolves the live target on every step.
+            await Task.Delay(420,token);
+            var target=Target("before-manual",center);
+            if (target.Pid!=peer.Id || target.Window!=number || Target("manual-point",manual)!=target || peer.HasExited)
+                throw new IOException("Wrong receiver for manual wheel");
+            MacPointer.PostScroll(peer.Id,manual,horizontal,-sign);
+            await InkUndoCase.Until(()=>File.Exists(Mark("wheel-1")),"manual native wheel",token);
+            await Task.Delay(200,token);
             var capture=ScrollToolbar.RunSession(session,area,box,area.Size,screen.Scaling,horizontal,null,null,token,Read,guard:guard);
             var bar=app.Windows.Single(w=>w.Title=="FlyPin 滚动截图");
             var field=new Button { Content="焦点" };
@@ -82,25 +109,21 @@ public partial class SaveWindow
                     }
                 }
                 await Wait(()=>bar.IsVisible && auto.IsEffectivelyEnabled && guard.Visible(),"native toolbar");
-                await Task.Delay(420,token);
-                var target=MacPointer.ScrollTarget(center);
-                if (target.Pid!=peer.Id || target.Window!=number || MacPointer.ScrollTarget(manual)!=target)
-                    throw new IOException("Wrong receiver for manual wheel");
-                // Send a separate native wheel away from the center before enabling auto.
-                MacPointer.PostScroll(peer.Id,manual,horizontal,-sign);
+                Layers("toolbar",center);
                 await Wait(()=>File.Exists(Mark("wheel-1")) && session.Length==session.Span+20,"manual movement");
                 bar.Activate();
                 auto.Focus();
                 await Wait(()=>bar.IsActive && auto.IsFocused && guard.Visible(),"foreground toolbar");
-                if (peer.HasExited || MacPointer.ScrollTarget(center)!=target) throw new IOException("Changed center");
+                if (peer.HasExited || Target("after-activation",center)!=target) throw new IOException("Changed center");
                 InkUndoCase.KeyPress(auto,Key.A);
                 await Wait(()=>File.Exists(Mark("wheel-2")) || auto.IsChecked!=true,"first automatic event");
+                if (auto.IsChecked!=true) Layers("auto-refused",center);
                 Check(auto.IsChecked==true && File.Exists(Mark("wheel-2")),"F06-07 "+mode+" first automatic event "+Message());
                 focus.Show();
                 focus.Activate();
                 field.Focus();
                 await Wait(()=>focus.IsActive && field.IsFocused,"switch focus");
-                Check(auto.IsChecked==true && guard.Visible() && MacPointer.ScrollTarget(center)==target,
+                Check(auto.IsChecked==true && guard.Visible() && Target("after-focus",center)==target,
                     "F06-07 "+mode+" switched keyboard focus while retaining the same document");
                 await Wait(()=>auto.IsChecked!=true,"stop at endpoint");
                 await Task.Delay(420,token);
@@ -136,6 +159,50 @@ public partial class SaveWindow
             Check(peer.ExitCode==0 && Directory.GetFiles(Root,"wheel-*").Length==limit+1,"F06-07 no late wheel");
         }
         finally { if (!peer.HasExited) { peer.Kill(); await peer.WaitForExitAsync(); } }
+    }
+}
+internal static partial class MacPointer
+{
+    [DllImport(Obj, EntryPoint="objc_msgSend")]
+    private static extern double AutoAlpha(nint obj,nint method);
+
+    // Log only categories and coordinates, never titles, unrelated app names or window contents.
+    internal static string AutoScrollLayers(PixelPoint point,int peer,uint number)
+    {
+        var hit=ScrollWindowAt(point);
+        var list=CGWindowListCopyWindowInfo(1|16,0);
+        if (list==0) return "no native windows";
+        var rows=new List<string>();
+        try
+        {
+            var alpha=Marshal.ReadIntPtr(NativeLibrary.GetExport(NativeLibrary.Load(CG),"kCGWindowAlpha"));
+            var integer=sel_registerName("intValue");
+            for (nint i=0;i<CFArrayGetCount(list) && rows.Count<6;i++)
+            {
+                var w=CFArrayGetValueAtIndex(list,i);
+                var frame=CFDictionaryGetValue(w,WindowKeys.Frame);
+                if (frame==0 || CGRectMakeWithDictionaryRepresentation(frame,out var r)==0 ||
+                    point.X<r.Origin.X || point.X>=r.Origin.X+r.Size.X ||
+                    point.Y<r.Origin.Y || point.Y>=r.Origin.Y+r.Size.Y) continue;
+                int Value(nint key)=>GetInteger(CFDictionaryGetValue(w,key),integer);
+                int pid=Value(WindowKeys.Owner),id=Value(WindowKeys.Number);
+                var owner=CFDictionaryGetValue(w,BarWindowKeys.OwnerName);
+                var name=Marshal.PtrToStringUTF8(Send(owner,sel_registerName("UTF8String")));
+                string kind=pid==peer?"peer":pid==Environment.ProcessId?"self":name switch
+                {
+                    "WindowServer" or "Window Server"=>"server",
+                    "Dock" or "SystemUIServer" or "screencapture" or "screencaptureui" or "ControlCenter"=>name,
+                    _=>pid>0?"other":"no-pid"
+                };
+                var a=CFDictionaryGetValue(w,alpha);
+                double opacity=a==0?-1:AutoAlpha(a,sel_registerName("doubleValue"));
+                rows.Add($"{kind}#{id} level={Value(WindowKeys.Layer)} alpha={opacity:F3} " +
+                    $"rect={r.Origin.X},{r.Origin.Y},{r.Size.X},{r.Size.Y}");
+                if (pid==peer && id==number) break;
+            }
+        }
+        finally { CFRelease(list); }
+        return $"point={point} want={number} hit={hit} "+string.Join(" / ",rows);
     }
 }
 #endif

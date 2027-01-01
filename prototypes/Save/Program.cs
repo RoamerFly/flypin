@@ -170,7 +170,7 @@ internal class Program : Application
             Environment.GetEnvironmentVariable("DISPLAY")!=null))
             throw new IOException("Expected isolated hosted test compositor");
         await using var session = await WindowCast.Open(cancel, () => Console.Error.WriteLine("ScreenCast Start"),
-            requestWheel:wheel,scroll:wheel,windowCrop:wheel);
+            requestWheel:wheel,scroll:wheel);
         if (session == null) { Console.WriteLine("declined"); return 0; }
         using var frame = await session.Read(true,cancel) ?? throw new IOException("No window frame");
         Console.WriteLine($"window {frame.Width}x{frame.Height}");
@@ -178,9 +178,22 @@ internal class Program : Application
         {
             Console.WriteLine($"pointer={session.CanScroll}");
             if (!session.CanScroll) return 0;
-            if (frame.Width!=320 || frame.Height!=200) throw new IOException("Unexpected test window");
-            var size=new PixelSize(320,200);
-            var rect=new PixelRect(size);
+            var size=new PixelSize(frame.Width,frame.Height);
+            // Choose the exact test document in the delivered frame, as the
+            // user does. Some compositors pad a window to the monitor extent.
+            int x0=size.Width,y0=size.Height,x1=-1,y1=-1,count=0;
+            for (int y=0;y<size.Height;y++) for (int x=0;x<size.Width;x++)
+            {
+                var color=frame.GetPixel(x,y);
+                if (color.Green<248 || color.Red>6 || color.Blue>6) continue;
+                x0=Math.Min(x,x0); y0=Math.Min(y,y0); x1=Math.Max(x,x1); y1=Math.Max(y,y1);
+                count++;
+            }
+            var rect=new PixelRect(x0,y0,x1-x0+1,y1-y0+1);
+            Console.WriteLine($"selection={rect} green={count}");
+            if (rect.Width!=320 || rect.Height!=200 || count!=64000)
+                throw new IOException("Unexpected test window");
+            await Task.Delay(600,cancel);
             foreach (var horizontal in new[] { false,true })
             foreach (var direction in new[] { 1,-1 })
             {
@@ -190,7 +203,7 @@ internal class Program : Application
                     await driver.Step();
                     await Task.Delay(110,cancel);
                     using var current=await session.Read(false,cancel);
-                    if (current!=null && (current.Width!=320 || current.Height!=200))
+                    if (current!=null && (current.Width!=size.Width || current.Height!=size.Height))
                         throw new IOException("Test window changed");
                     if ((driver.Observe(0)!=null)!=(i==2)) throw new IOException("Unexpected endpoint");
                 }

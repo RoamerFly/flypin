@@ -175,9 +175,14 @@ def seat(stack, out):
     if out.name in WHEEL_CASES:
         from gi.repository import Gdk
         def scroll(_,e):
-            received.append((e.direction.value_nick,round(e.x),round(e.y)))
+            d=e.direction.value_nick
+            if e.direction==Gdk.ScrollDirection.SMOOTH:
+                ok,dx,dy=e.get_scroll_deltas()
+                if not ok or not (dx or dy):return True
+                d=("down" if dy>0 else "up") if dy else ("right" if dx>0 else "left")
+            received.append((d,round(e.x),round(e.y)))
             return True
-        src.add_events(Gdk.EventMask.SCROLL_MASK)
+        src.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
         src.connect("scroll-event",scroll)
     src.show_all()
     pump(.85)
@@ -447,7 +452,7 @@ def seat(stack, out):
         assert start_msg in events
         if mode in WHEEL_CASES:
             remote = re.findall(r"interface=org\.freedesktop\.portal\.RemoteDesktop; member=(\w+)", events)
-            print(f"::notice title=GNOME F06-07 {mode}::{remote} {received}",flush=True)
+            print(f"::notice title=GNOME F06-07 {mode}::{remote[:3]} events={received} window={text.splitlines()[1:5]}",flush=True)
             assert remote[:3]==["CreateSession","SelectDevices","Start"]
             if mode=="wheel-cancel":
                 assert responses==["0","0","0","1"] and "declined" in text and len(remote)==3 and not received
