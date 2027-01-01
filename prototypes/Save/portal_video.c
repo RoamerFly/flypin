@@ -13,7 +13,9 @@ struct capture {
     struct pw_context *context;
     struct pw_core *core;
     struct pw_stream *stream;
-    struct spa_hook listener;
+    struct spa_hook listener, registry_listener;
+    struct pw_registry *registry;
+    uint32_t window_node;
     struct spa_video_info_raw format;
     uint8_t *latest;
     int width, height;
@@ -29,6 +31,17 @@ static void fail(struct capture *c) {
     c->failed = true;
     pw_thread_loop_signal(c->loop, false);
 }
+
+// A window producer can disappear without revoking the portal session.
+// Do not treat a paused stream or an idle frame clock as a destroyed window.
+static void removed(void *data, uint32_t id) {
+    struct capture *c = data;
+    if (id == c->window_node) fail(c);
+}
+
+static const struct pw_registry_events registry_events = {
+    .version = PW_VERSION_REGISTRY_EVENTS, .global_remove = removed
+};
 
 static void state(void *data, enum pw_stream_state old,
                   enum pw_stream_state current, const char *error) {
@@ -163,6 +176,10 @@ static const struct pw_stream_events events = {
 void flypin_pw_close(struct capture *c) {
     if (!c) return;
     if (c->started) pw_thread_loop_stop(c->loop);
+    if (c->registry) {
+        spa_hook_remove(&c->registry_listener);
+        pw_proxy_destroy((struct pw_proxy *)c->registry);
+    }
     if (c->stream) {
         spa_hook_remove(&c->listener);
         pw_stream_destroy(c->stream);
@@ -188,6 +205,12 @@ static struct capture *connect_stream(int fd, uint32_t node, uint64_t serial, bo
     int copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
     if (copy < 0) goto error;
     if (!(c->core = pw_context_connect_fd(c->context, copy, NULL, 0))) goto error;
+    if (window_crop) {
+        c->window_node = node;
+        c->registry = pw_core_get_registry(c->core, PW_VERSION_REGISTRY, 0);
+        if (!c->registry) goto error;
+        pw_registry_add_listener(c->registry, &c->registry_listener, &registry_events, c);
+    }
     struct pw_properties *props = pw_properties_new(PW_KEY_MEDIA_TYPE, "Video",
         PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Screen", NULL);
     if (!props) goto error;
