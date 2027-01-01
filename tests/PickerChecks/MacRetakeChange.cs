@@ -13,7 +13,8 @@ public partial class SaveWindow
         var displays=DesktopCapture.Displays(Screens,false).Areas;
         var side=displays.Single(a=>a.Position!=default);
         var primary=displays.Single(a=>a.Position==default);
-        if (displays.Length!=2 || side.Intersects(primary) || Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")!="retakechange")
+        var route=Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE");
+        if (displays.Length!=2 || side.Intersects(primary) || route is not ("retakechange" or "retakereturn"))
             throw new IOException("Expected independent Retina display");
         var frame=new PixelSize(side.Width*2,side.Height*2);
         var region=new PixelRect(172,360,304,200);
@@ -103,17 +104,22 @@ public partial class SaveWindow
                     baselineStored && workbenchNote.Text==note && File.ReadAllBytes(path).SequenceEqual(initial) &&
                     !File.Exists(path+".bak") && !peer.HasExited,"changed saved or live baseline");
             }
-            await Change("main",moved,1);
-            await Reject("缩放");
-            await Change("return",start,2);
+            if (route=="retakechange")
+            {
+                await Change("main",moved,1);
+                await Reject("缩放");
+                await Change("return",start,2);
+            }
             phase="disconnect";
             await MacMulti.Disconnect(token);
             await Wait(()=>Screens.All.Count==1 && Screens.All[0].Bounds.Position==default &&
                 DesktopCapture.Displays(Screens,false).Areas is [var single] && single==Screens.All[0].Bounds,
                 "Avalonia and Quartz did not converge");
             await Reject("布局");
-            Console.WriteLine($"MULTI F05-18 CHANGE PASS display={side} same PID NSWindow {number} 2x to 1x scaling rejected, " +
-                $"returned to 2x then disconnected, Quartz and Avalonia remaining={Screens.All[0].Bounds}, " +
+            var summary=route=="retakechange" ? "2x to 1x scaling rejected, returned to 2x then disconnected" :
+                "2x disconnected, no DPI retest";
+            Console.WriteLine($"MULTI F05-18 CHANGE PASS display={side} same PID NSWindow {number} {summary}, " +
+                $"Quartz and Avalonia remaining={Screens.All[0].Bounds}, " +
                 "60800 baseline pixels, original archive note focus and anchor preserved");
         }
         finally

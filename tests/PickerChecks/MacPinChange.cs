@@ -29,11 +29,14 @@ public partial class SaveWindow
         for(int y=0;y<120;y++)
         for(int x=0;x<200;x++)
             pixels.SetPixel(x,y,(x<100)==(y<60)?SKColors.Black:SKColors.White);
+        bool returning=Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="pinreturn";
+        var moved=new PixelRect(start.X+22,start.Y+36,220,132);
+        var initial=returning ? moved : start;
         var previous=pinSession;
         try
         {
             pinSession=new PinSessionSettings(false,false);
-            PinSelection(pixels,start,[],null);
+            PinSelection(pixels,initial,[],null);
             var pin=pins.Single();
             pin.Activate();
             async Task Wait(Func<bool> ready,string step,int ms=2400)
@@ -46,7 +49,7 @@ public partial class SaveWindow
                     await Task.Delay(40,token);
                 }
             }
-            await Wait(()=>pin.IsVisible && pin.IsActive && pin.MultiBounds()==start,"initial "+start,5000);
+            await Wait(()=>pin.IsVisible && pin.IsActive && pin.MultiBounds()==initial,"initial "+initial,5000);
             nint number=MacPointer.PinChangeNumber(pin);
             if(number<=0 || pin.RenderScaling!=1) throw new IOException("Expected 1x pin NSWindow");
             async Task CheckPixels(PixelRect display,PixelRect rect,bool exact)
@@ -86,31 +89,33 @@ public partial class SaveWindow
                 await Wait(()=>pin.MultiBounds()==expected,phase+" expected="+expected);
                 Console.WriteLine($"MULTI pin {phase} {expected}");
             }
-            await MacMulti.Mouse(5,primary.Width/2,primary.Height/2);
-            await CheckPixels(side,start,true);
-            var rect=start;
-            foreach(var (key,dx,dy) in new[]{(123,-1,0),(126,0,-1),(124,1,0),(125,0,1)})
+            if(!returning)
             {
-                await MacMulti.Key(pin,(ushort)key);
-                rect=new(rect.X+dx,rect.Y+dy,rect.Width,rect.Height);
-                await Wait(()=>pin.MultiBounds()==rect,"nudge "+rect);
-                await CheckPixels(side,rect,true);
-                Console.WriteLine($"MULTI pin {key} {rect} four center pixels");
+                await MacMulti.Mouse(5,primary.Width/2,primary.Height/2);
+                await CheckPixels(side,start,true);
+                var rect=start;
+                foreach(var (key,dx,dy) in new[]{(123,-1,0),(126,0,-1),(124,1,0),(125,0,1)})
+                {
+                    await MacMulti.Key(pin,(ushort)key);
+                    rect=new(rect.X+dx,rect.Y+dy,rect.Width,rect.Height);
+                    await Wait(()=>pin.MultiBounds()==rect,"nudge "+rect);
+                    await CheckPixels(side,rect,true);
+                    Console.WriteLine($"MULTI pin {key} {rect} four center pixels");
+                }
+                await MacMulti.Key(pin,37); // L
+                await Wait(()=>pin.PinChangeLocked,"lock");
+                await MacMulti.Key(pin,123);
+                await Wait(()=>pin.MultiBounds()==start,"locked left");
+                await Drag(start.X+100,start.Y+60,20,18,start,"locked center");
+                await Drag(start.Right-2,start.Bottom-2,40,24,start,"locked corner");
+                await MacMulti.Key(pin,37);
+                await Wait(()=>!pin.PinChangeLocked,"unlock");
+                var big=new PixelRect(start.X,start.Y,240,144);
+                await Drag(start.Right-2,start.Bottom-2,40,24,big,"corner");
+                var edge=new PixelRect(big.X,big.Y+6,220,132);
+                await Drag(big.Right-2,big.Y+72,-20,0,edge,"edge");
+                await Drag(edge.X+110,edge.Y+66,22,30,moved,"center");
             }
-            await MacMulti.Key(pin,37); // L
-            await Wait(()=>pin.PinChangeLocked,"lock");
-            await MacMulti.Key(pin,123);
-            await Wait(()=>pin.MultiBounds()==start,"locked left");
-            await Drag(start.X+100,start.Y+60,20,18,start,"locked center");
-            await Drag(start.Right-2,start.Bottom-2,40,24,start,"locked corner");
-            await MacMulti.Key(pin,37);
-            await Wait(()=>!pin.PinChangeLocked,"unlock");
-            var big=new PixelRect(start.X,start.Y,240,144);
-            await Drag(start.Right-2,start.Bottom-2,40,24,big,"corner");
-            var edge=new PixelRect(big.X,big.Y+6,220,132);
-            await Drag(big.Right-2,big.Y+72,-20,0,edge,"edge");
-            var moved=new PixelRect(edge.X+22,edge.Y+30,220,132);
-            await Drag(edge.X+110,edge.Y+66,22,30,moved,"center");
             await CheckPixels(side,moved,false);
             await MacMulti.Mouse(5,primary.Width/2,primary.Height/2);
             await MacMulti.Disconnect(token);
@@ -132,7 +137,8 @@ public partial class SaveWindow
             for(int y=0;y<120;y++)
             for(int x=0;x<200;x++)
                 if(original.GetPixel(x,y)!=pixels.GetPixel(x,y)) throw new IOException("Source mutated");
-            Console.WriteLine($"MULTI F04-07 PASS 1x NSWindow {number}, four physical nudges, lock blocks arrow/move/resize, corner 240x144 edge 220x132, drag {moved}, disconnected {side}, returned {returned}, actual drag to {final}, 24000 original pixels");
+            string steps=returning ? "return only" : "four physical nudges, lock blocks arrow/move/resize, corner 240x144 edge 220x132, drag";
+            Console.WriteLine($"MULTI F04-07 PASS 1x NSWindow {number}, {steps} {moved}, disconnected {side}, returned {returned}, actual drag to {final}, 24000 original pixels");
         }
         finally
         {

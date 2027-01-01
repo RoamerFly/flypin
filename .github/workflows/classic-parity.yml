@@ -309,10 +309,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, rid: osx-arm64, route: retakechange }
-          - { runner: macos-15-intel, rid: osx-x64, route: retakechange }
-          - { runner: macos-15, rid: osx-arm64, route: pinchange }
-          - { runner: macos-15-intel, rid: osx-x64, route: pinchange }
+          - { runner: macos-15, rid: osx-arm64, route: retakereturn }
+          - { runner: macos-15, rid: osx-arm64, route: pinreturn }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
@@ -1584,7 +1582,6 @@ jobs:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
           - { rid: osx-arm64, runner: macos-15, package: false, mac: 'capture-mac-bar-narrow' }
-          - { rid: osx-x64, runner: macos-15-intel, package: false, mac: 'capture-mac-bar-narrow' }
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

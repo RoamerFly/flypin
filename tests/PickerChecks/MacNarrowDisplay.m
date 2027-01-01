@@ -93,7 +93,7 @@ int main(void) {
     @autoreleasepool {
         NSDictionary *env=NSProcessInfo.processInfo.environment;
         BOOL multi=[env[@"MAC_CASES"] isEqual:@"native-multi"];
-        BOOL retina=multi && [@[@"nudge2x",@"retakechange"] containsObject:env[@"FLYPIN_MAC_MULTI_ROUTE"] ?: @""];
+        BOOL retina=multi && [@[@"nudge2x",@"retakechange",@"retakereturn"] containsObject:env[@"FLYPIN_MAC_MULTI_ROUTE"] ?: @""];
         unsigned width=390, height=840;
 #if defined(__arm64__)
         if (retina) { width=800; height=600; }
@@ -104,6 +104,62 @@ int main(void) {
             ![env[@"GITHUB_WORKSPACE"] isEqual:NSFileManager.defaultManager.currentDirectoryPath] ||
             getuid()==0) return 2;
         [NSApplication sharedApplication];
+#if defined(__arm64__)
+        if ([@[@"pinreturn",@"retakereturn",@"recordchange"] containsObject:env[@"FLYPIN_MAC_MULTI_ROUTE"] ?: @""] &&
+            !env[@"FLYPIN_OWNED_SCREEN"]) {
+            NSString *request=[env[@"RUNNER_TEMP"] stringByAppendingPathComponent:
+                [@"flypin-display-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+            NSString *ready=[request stringByAppendingString:@".ready"];
+            NSFileManager *files=NSFileManager.defaultManager;
+            NSTask *owner=[NSTask new];
+            owner.executableURL=[NSURL fileURLWithPath:NSProcessInfo.processInfo.arguments.firstObject];
+            NSMutableDictionary *ownerEnv=env.mutableCopy;
+            ownerEnv[@"FLYPIN_OWNED_SCREEN"]=request;
+            owner.environment=ownerEnv;
+            NSError *error=nil;
+            if (![owner launchAndReturnError:&error]) return fail(error.localizedDescription);
+            @try {
+                for (int i=0;i<400 && owner.running && ![files fileExistsAtPath:ready];i++)
+                    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+                if (![files fileExistsAtPath:ready]) return fail(@"Display owner not ready");
+                CGDirectDisplayID sid=(CGDirectDisplayID)[NSString stringWithContentsOfFile:ready
+                    encoding:NSUTF8StringEncoding error:&error].longLongValue;
+                if (!sid || !CGDisplayIsActive(sid) || sid==CGMainDisplayID()) return fail(@"Unexpected display ID");
+            NSTask *child=[NSTask new];
+            child.executableURL=[NSURL fileURLWithPath:@"/usr/bin/env"];
+            child.arguments=multi ? @[@"python3",@"-B",@"-u",@"tests/PickerChecks/mac_multi.py",env[@"RID"],
+                env[@"FLYPIN_MAC_MULTI_ROUTE"] ?: @"pin"] :
+                @[@"python3",@"tests/PickerChecks/classic_native.py",env[@"RID"],env[@"MAC_CASES"]];
+            NSMutableDictionary *childEnv=env.mutableCopy;
+            childEnv[@"FLYPIN_NATIVE_PORTRAIT"]=@"1";
+            childEnv[@"FLYPIN_TEST_REMOVE_DISPLAY"]=request;
+                child.environment=childEnv;
+                if (![child launchAndReturnError:&error]) return fail(error.localizedDescription);
+                BOOL confirmed=NO;
+                int tries=0;
+                while (child.running) {
+                    @autoreleasepool {
+                        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+                        if (confirmed || owner.running || ![files fileExistsAtPath:request]) continue;
+                        CGDirectDisplayID ids[8]={0};
+                        uint32_t count=0;
+                        if (CGGetActiveDisplayList(8,ids,&count)!=kCGErrorSuccess) continue;
+                        if (tries++%40==0) {
+                            printf("::notice title=Retirement::sid=%u active=%d remaining=%u first=%u main=%u screens=%lu\n",
+                                sid,CGDisplayIsActive(sid),count,ids[0],CGMainDisplayID(),(unsigned long)NSScreen.screens.count);
+                            fflush(stdout);
+                        }
+                        if (count==1 && ids[0]!=sid && ids[0]==CGMainDisplayID() && NSScreen.screens.count==1)
+                            confirmed=[files createFileAtPath:[request stringByAppendingString:@".removed"] contents:nil attributes:nil];
+                    }
+                }
+                return child.terminationStatus;
+            } @finally {
+                if (owner.running) [files createFileAtPath:request contents:nil attributes:nil];
+                [owner waitUntilExit];
+            }
+        }
+#endif
         uint32_t initial=0;
         CGDirectDisplayID main=CGMainDisplayID();
         CGRect old=CGDisplayBounds(main);
@@ -188,6 +244,16 @@ int main(void) {
                 fflush(stdout);
                 if (w!=2*width || h!=2*height || pw!=primary.size.width || ph!=primary.size.height)
                     return fail(@"Expected 1x primary and 2x portrait backing pixels");
+            }
+            if (env[@"FLYPIN_OWNED_SCREEN"]) {
+                NSString *signal=env[@"FLYPIN_OWNED_SCREEN"];
+                if (![[signal stringByDeletingLastPathComponent] isEqual:[env[@"RUNNER_TEMP"] stringByStandardizingPath]] ||
+                    ![signal.lastPathComponent hasPrefix:@"flypin-display-"]) return fail(@"Invalid host directory");
+                if (![[NSString stringWithFormat:@"%u",sid] writeToFile:[signal stringByAppendingString:@".ready"]
+                    atomically:YES encoding:NSUTF8StringEncoding error:NULL]) return fail(@"No display handshake");
+                while (getppid()!=1 && ![NSFileManager.defaultManager fileExistsAtPath:signal])
+                    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+                return 0;
             }
             NSTask *child=[NSTask new];
             child.executableURL=[NSURL fileURLWithPath:@"/usr/bin/env"];

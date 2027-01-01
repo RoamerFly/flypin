@@ -78,7 +78,8 @@ static void change(NSString *command) {
 int main(void) {
     @autoreleasepool {
         NSDictionary *env = NSProcessInfo.processInfo.environment;
-        retakeChange=[env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"retakechange"];
+        retakeChange=[env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"retakechange"] ||
+                     [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"retakereturn"];
         if (geteuid()==0 || ![env[@"GITHUB_ACTIONS"] isEqual:@"true"] ||
             ![env[@"RUNNER_ENVIRONMENT"] isEqual:@"github-hosted"] ||
             ![env[@"FLYPIN_NATIVE_PORTRAIT"] isEqual:@"1"] ||
