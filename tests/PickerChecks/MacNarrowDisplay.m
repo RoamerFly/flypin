@@ -214,7 +214,9 @@ int main(void) {
             }
             uint32_t count=0;
             if (CGGetActiveDisplayList(0,NULL,&count)!=kCGErrorSuccess) return fail(@"Cannot enumerate active monitors");
-            if (multi && [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"edgekey"]) {
+            BOOL negativeSeam=!retina && [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"seam"] &&
+                [env[@"FLYPIN_SEAM_REVERSE"] isEqual:@"1"];
+            if (multi && ([env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"edgekey"] || negativeSeam)) {
                 if (sid==main || count!=2 || CGMainDisplayID()!=main || CGDisplayIsInMirrorSet(sid))
                     return fail(@"No isolated side screen");
                 if (CGDisplayBounds(sid).origin.x>=0) {
