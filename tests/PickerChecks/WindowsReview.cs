@@ -266,13 +266,14 @@ public partial class SaveWindow
         async Task<ReviewAnchor> Drag(PixelRect rect)
         {
             var capture=Capture(cancel:token);
-            Window? selector;
-            while ((selector=app.Windows.SingleOrDefault(w=>w.IsVisible && w.Content is RegionPicker { Bounds.Width:>0 }))==null)
+            RegionPicker? picker;
+            while ((picker=app.Windows.Where(w=>w.IsVisible).SelectMany(w=>w.GetVisualDescendants())
+                .OfType<RegionPicker>().SingleOrDefault(p=>p.Bounds.Width>0 && p.Bounds.Height>0))==null)
             {
                 if (capture.IsCompleted) { await capture; throw new IOException("No region picker"); }
                 await Task.Delay(25,token);
             }
-            ((RegionPicker)selector.Content!).DragToWorkbench(selector,rect);
+            picker.DragToWorkbench((Window)TopLevel.GetTopLevel(picker)!,rect);
             await capture.WaitAsync(token);
             var anchor=CurrentReviewAnchor();
             if (anchor?.Selection!=rect) throw new IOException($"No workbench selection for {rect}");
