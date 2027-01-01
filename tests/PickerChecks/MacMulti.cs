@@ -208,7 +208,8 @@ public partial class SaveWindow
                 async Task Check(int dx,int density)
                 {
                     long until=Environment.TickCount64+3000;
-                    while (!pin.IsVisible || !pin.IsActive || pin.RenderScaling!=density || pin.MultiBounds()!=Expected(dx))
+                    bool ScaleReady()=>density==0 ? pin.RenderScaling is 1 or 2 : pin.RenderScaling==density;
+                    while (!pin.IsVisible || !pin.IsActive || !ScaleReady() || pin.MultiBounds()!=Expected(dx))
                     {
                         if (Environment.TickCount64>until)
                             throw new IOException($"Grip {start}x->{end}x dx={dx} expected={Expected(dx)}@{density} actual={pin.MultiBounds()}@{pin.RenderScaling} active={pin.IsActive} grip={pin.GripState}");
@@ -237,7 +238,10 @@ public partial class SaveWindow
                     {
                         moved=dx;
                         await MacMulti.Mouse(6,down.X+sign*dx,down.Y+dx/2);
-                        await Check(dx,dx<280 ? start : end);
+                        // AppKit chooses the switch point, sometimes before
+                        // the majority crosses the seam. Require the new
+                        // backing before the final 40-point drag increment.
+                        await Check(dx,dx>=280 ? end : 0);
                     }
                 }
                 finally { await MacMulti.Mouse(2,down.X+sign*moved,down.Y+moved/2); }
