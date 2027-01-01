@@ -12,6 +12,7 @@ import time
 
 import wayland_gnome_input as gnome
 
+WHEEL_CASES = ("wheel-cancel","wheel-grant")
 PIN_CASES = ("minimize", "minimize-freeze")
 
 
@@ -36,6 +37,10 @@ def launch(binary, mode):
             from wayland_record_input import prepare
             prepare(binary, app, env)
             env["FLYPIN_GNOME_CAST_STOP"] = "1"
+        elif mode in WHEEL_CASES:
+            (app/"env/bin").mkdir(parents=True)
+            shutil.copy2(binary/"libflypin-portal.so", app/"env/bin")
+            env["FLYPIN_TEST_WHEEL"]="1"
         elif mode in PIN_CASES:
             (app/"env/bin").mkdir(parents=True)
             shutil.copy2(binary/"libflypin-portal.so", app/"env/bin")
@@ -149,6 +154,7 @@ def seat(stack, out):
     service(portal, "org.freedesktop.portal.ScreenCast", "xdg-desktop-portal")
     owner = service(backend, "org.freedesktop.impl.portal.ScreenCast", "xdg-desktop-portal-gnome")
     monitor = start("portal", ["stdbuf", "-oL", "dbus-monitor", "--session",
+        "interface='org.freedesktop.portal.RemoteDesktop'", "interface='org.freedesktop.impl.portal.RemoteDesktop'",
         "interface='org.freedesktop.portal.ScreenCast'", "interface='org.freedesktop.portal.Request'",
         "interface='org.freedesktop.portal.Session'", "interface='org.freedesktop.impl.portal.ScreenCast'",
         "interface='org.gnome.Shell.Introspect'", "interface='org.gnome.Mutter.ScreenCast'",
@@ -165,6 +171,14 @@ def seat(stack, out):
         painted[:] = color
         return True
     src.connect("draw", paint)
+    received=[]
+    if out.name in WHEEL_CASES:
+        from gi.repository import Gdk
+        def scroll(_,e):
+            received.append((e.direction.value_nick,round(e.x),round(e.y)))
+            return True
+        src.add_events(Gdk.EventMask.SCROLL_MASK)
+        src.connect("scroll-event",scroll)
     src.show_all()
     pump(.85)
     assert src.get_mapped() and monitor.poll() is None
@@ -186,7 +200,7 @@ def seat(stack, out):
         # Limit the exception to our private Shell and this exact dialog.
         candidates = [row[:5] for row in view.get("windows", [])
                       if row[0] in (owner, shell.pid) and row[3] > 150 and row[4] > 100
-                      and row[5] == "Share Screen"]
+                      and row[5] in (("Share Screen","Remote Desktop","Allow Remote Interaction") if out.name in WHEEL_CASES else ("Share Screen",))]
         return candidates[0] if len(candidates) == 1 else []
 
     def active():
@@ -361,6 +375,7 @@ def seat(stack, out):
 
     def run(mode):
         start_at = trace.stat().st_size
+        start_msg="interface=org.freedesktop.impl.portal."+("RemoteDesktop" if mode in WHEEL_CASES else "ScreenCast")+"; member=Start"
         folder = out/"work"
         if mode in ("revoke", *PIN_CASES):
             from PIL import Image
@@ -374,7 +389,7 @@ def seat(stack, out):
         wait(lambda: focus() or app.poll() is not None, "chooser foreground", 17 if mode in ("revoke", *PIN_CASES) else 5.8)
         pump(.35)
         snap(mode)
-        assert focus() and "interface=org.freedesktop.impl.portal.ScreenCast; member=Start" in trace.read_text(errors="replace"), (mode, state())
+        assert focus() and start_msg in trace.read_text(errors="replace"), (mode, state())
         items = []
         for _ in range(8):
             items = widgets()
@@ -383,7 +398,7 @@ def seat(stack, out):
             pump(.12)
         (out/(mode+".json")).write_text(json.dumps([focus(), items], indent=2))
         print(f"::notice title={mode} controls::{focus()} {[i for i in items if i[1]][:12]}")
-        if mode == "cancel":
+        if mode in ("cancel","wheel-cancel"):
             cancel = next((i for i in items if i[1].lower() == "cancel"), None)
             if cancel:
                 click(cancel)
@@ -415,7 +430,7 @@ def seat(stack, out):
             stop_sharing(app, folder, start_at)
         if mode in PIN_CASES:
             minimize_source(app, folder, start_at)
-        wait(lambda: app.poll() is not None, mode+" probe exit", 25 if mode == "revoke" else 10)
+        wait(lambda: app.poll() is not None, mode+" probe exit", 25 if mode == "revoke" or mode in WHEEL_CASES else 10)
         pump(.2)
         text = (out/(mode+".log")).read_text(errors="replace")
         events = trace.read_bytes()[start_at:].decode(errors="replace")
@@ -423,9 +438,20 @@ def seat(stack, out):
         responses = re.findall(r"interface=org\.freedesktop\.portal\.Request; member=Response\s+uint32 (\d+)", events)
         print(f"::notice title={mode} probe result::{app.returncode} {methods} {responses} {text.splitlines()[:3]}", flush=True)
         assert app.returncode == 0 and (mode in ("revoke", *PIN_CASES) or "ScreenCast Start" in text)
-        assert "interface=org.freedesktop.impl.portal.ScreenCast; member=Start" in events
+        assert start_msg in events
+        if mode in WHEEL_CASES:
+            remote = re.findall(r"interface=org\.freedesktop\.portal\.RemoteDesktop; member=(\w+)", events)
+            print(f"::notice title=GNOME F06-07 {mode}::{remote} {received}",flush=True)
+            assert remote[:3]==["CreateSession","SelectDevices","Start"]
+            if mode=="wheel-cancel":
+                assert responses==["0","0","0","1"] and "declined" in text and len(remote)==3 and not received
+            else:
+                assert responses==["0"]*4 and "pointer=True" in text
+                assert remote[3:]==["NotifyPointerMotionAbsolute","NotifyPointerAxisDiscrete"]*12
+                assert received==[(d,160,100) for d in ("down","up","right","left") for _ in range(3)]
+            return
         expected = ["CreateSession", "SelectSources", "Start"]
-        if mode == "cancel":
+        if mode in ("cancel","wheel-cancel"):
             assert responses == ["0", "0", "1"] and methods == expected and "declined" in text.splitlines()
         else:
             assert responses == ["0", "0", "0"] and methods == expected+["OpenPipeWireRemote"]
@@ -439,7 +465,7 @@ def seat(stack, out):
         print(f"::notice title=GNOME ScreenCast {mode}::{methods} {responses} {text.splitlines()[-1:]}")
 
     mode = out.name
-    assert mode in ("cancel", "grant", "revoke", *PIN_CASES)
+    assert mode in ("cancel", "grant", "revoke", *PIN_CASES, *WHEEL_CASES)
     try:
         run(mode)
     except Exception:
@@ -459,6 +485,6 @@ if __name__ == "__main__":
     else:
         # Keep a hung chooser or a dead portal backend out of the other case.
         modes = sys.argv[2:] or ["cancel", "grant"]
-        assert set(modes) <= {"cancel", "grant", "revoke", *PIN_CASES}
+        assert set(modes) <= {"cancel", "grant", "revoke", *PIN_CASES, *WHEEL_CASES}
         failed = [mode for mode in modes if launch(Path(sys.argv[1]).resolve(strict=True), mode)]
         assert not failed, failed

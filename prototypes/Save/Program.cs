@@ -62,7 +62,7 @@ internal class Program : Application
 #if FLYPIN_DIAGNOSTICS
         if (OperatingSystem.IsLinux() && args is ["--probe-window-cast"])
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(Environment.GetEnvironmentVariable("FLYPIN_TEST_WHEEL")=="1" ? 32 : 8));
             try { return ProbeCast(timeout.Token).GetAwaiter().GetResult(); }
             catch (OperationCanceledException) { Console.WriteLine("cancelled"); return 0; }
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
@@ -163,10 +163,39 @@ internal class Program : Application
 #if FLYPIN_DIAGNOSTICS
     private static async Task<int> ProbeCast(CancellationToken cancel)
     {
-        await using var session = await WindowCast.Open(cancel, () => Console.Error.WriteLine("ScreenCast Start"));
+        bool wheel = Environment.GetEnvironmentVariable("FLYPIN_TEST_WHEEL")=="1";
+        if (wheel && (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+            Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
+            Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")!="flypin-test" ||
+            Environment.GetEnvironmentVariable("DISPLAY")!=null))
+            throw new IOException("Expected isolated hosted test compositor");
+        await using var session = await WindowCast.Open(cancel, () => Console.Error.WriteLine("ScreenCast Start"),
+            requestWheel:wheel,scroll:wheel,windowCrop:wheel);
         if (session == null) { Console.WriteLine("declined"); return 0; }
         using var frame = await session.Read(true,cancel) ?? throw new IOException("No window frame");
         Console.WriteLine($"window {frame.Width}x{frame.Height}");
+        if (wheel)
+        {
+            Console.WriteLine($"pointer={session.CanScroll}");
+            if (!session.CanScroll) return 0;
+            if (frame.Width!=320 || frame.Height!=200) throw new IOException("Unexpected test window");
+            var size=new PixelSize(320,200);
+            var rect=new PixelRect(size);
+            foreach (var horizontal in new[] { false,true })
+            foreach (var direction in new[] { 1,-1 })
+            {
+                using var driver=new ScrollDriver(rect,size,rect,session,horizontal,direction,cancel);
+                for (int i=0;i<3;i++)
+                {
+                    await driver.Step();
+                    await Task.Delay(110,cancel);
+                    using var current=await session.Read(false,cancel);
+                    if (current!=null && (current.Width!=320 || current.Height!=200))
+                        throw new IOException("Test window changed");
+                    if ((driver.Observe(0)!=null)!=(i==2)) throw new IOException("Unexpected endpoint");
+                }
+            }
+        }
         return 0;
     }
 #endif
