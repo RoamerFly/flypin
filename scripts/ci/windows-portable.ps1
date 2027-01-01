@@ -4,11 +4,12 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
     [switch]$FirstLaunch,
     [switch]$OfflineOcr,
-    [switch]$OfflineRecording
+    [switch]$OfflineRecording,
+    [switch]$MissingEncoderCapture
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-if ([int]$FirstLaunch.IsPresent + [int]$OfflineOcr.IsPresent + [int]$OfflineRecording.IsPresent -gt 1) {
+if ([int]$FirstLaunch.IsPresent + [int]$OfflineOcr.IsPresent + [int]$OfflineRecording.IsPresent + [int]$MissingEncoderCapture.IsPresent -gt 1) {
     throw 'Select one portable check per run'
 }
 if (!$IsWindows -or $env:RUNNER_ARCH -ne 'X64' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
@@ -61,7 +62,7 @@ try {
         sha256=$hash; files=$files.Count; diagnostics=$false; signed=$false } |
         ConvertTo-Json | Set-Content -LiteralPath "$evidence/portable.json" -Encoding utf8NoBOM
     Write-Host "::notice title=Windows portable ZIP::$commit $Version $($files.Count) files $($zip.Length) bytes SHA256 $hash"
-    if ($OfflineRecording) {
+    if ($OfflineRecording -or $MissingEncoderCapture) {
         $probe = Join-Path $work 'probe'
         dotnet publish tests/PickerChecks/WindowsPortableRecording -c Release -r win-x64 --self-contained true -p:NuGetAudit=false --artifacts-path "$work/probe-build" -o $probe
         $driver = (Get-Item -LiteralPath "$probe/WindowsPortableRecording.exe").FullName
@@ -100,11 +101,36 @@ try {
             }
             $start.ArgumentList.Add($expanded)
             $start.ArgumentList.Add($evidence)
-            $child = [Diagnostics.Process]::Start($start)
+            $moved = $false
+            if ($MissingEncoderCapture) {
+                $start.ArgumentList.Add('--missing-encoder')
+                $videoTool = (Get-Item -LiteralPath "$expanded/env/bin/ffmpeg.exe").FullName
+                $savedTool = Join-Path $work 'ffmpeg-held.bin'
+                if (Test-Path -LiteralPath "$expanded/env/data") { throw 'Expected a fresh portable profile' }
+                $original = (Get-FileHash -LiteralPath $videoTool).Hash
+            }
             try {
-                if (!$child.WaitForExit(135000)) { $child.Kill($true); throw 'Recording probe timed out' }
-                if ($child.ExitCode) { throw "Recording probe failed: $($child.ExitCode)" }
-            } finally { $child.Dispose() }
+                if ($MissingEncoderCapture) {
+                    [IO.File]::Move($videoTool,$savedTool)
+                    $moved = $true
+                    if ((Test-Path -LiteralPath $videoTool) -or (Get-FileHash -LiteralPath $savedTool).Hash -ne $original) {
+                        throw 'Could not isolate the extracted encoder'
+                    }
+                }
+                $child = [Diagnostics.Process]::Start($start)
+                try {
+                    if (!$child.WaitForExit(135000)) { $child.Kill($true); throw 'Recording probe timed out' }
+                    if ($child.ExitCode) { throw "Recording probe failed: $($child.ExitCode)" }
+                } finally { $child.Dispose() }
+            } finally {
+                if ($moved) {
+                    [IO.File]::Move($savedTool,$videoTool)
+                    $restored = (Get-FileHash -LiteralPath $videoTool).Hash
+                    if ($restored -ne $original) { throw 'FFmpeg digest changed after restore' }
+                    [ordered]@{ before=$original; restored=$restored } | ConvertTo-Json |
+                        Set-Content -LiteralPath "$evidence/encoder-restore.json" -Encoding utf8NoBOM
+                }
+            }
             Test-FlyPinRecordingBlock
         } finally {
             foreach ($id in $rules.Keys) { Remove-NetFirewallRule -Name $id }
@@ -115,7 +141,11 @@ try {
         [ordered]@{ beforeAndAfter=$true; removed=$true; profiles='Domain,Private,Public'; direction='Outbound'
             blocked=@($programs | ForEach-Object { [IO.Path]::GetRelativePath($work,$_) }) } |
             ConvertTo-Json | Set-Content -LiteralPath "$evidence/recording-firewall.json" -Encoding utf8NoBOM
-        Write-Host '::notice title=Windows F11-04::Portable desktop capture and trimmed export with outbound traffic blocked'
+        if ($MissingEncoderCapture) {
+            Write-Host '::notice title=Windows F11-04::Direct capture-copy passed without FFmpeg. Encoder restored with matching SHA256.'
+        } else {
+            Write-Host '::notice title=Windows F11-04::Portable desktop capture and trimmed export with outbound traffic blocked'
+        }
     }
     if ($OfflineOcr) {
         $node = (Get-Item -LiteralPath "$expanded/env/bin/node.exe").FullName

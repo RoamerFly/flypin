@@ -13,7 +13,8 @@ static void Require(bool ok, string message)
 static string Env(string name) => Environment.GetEnvironmentVariable(name) ?? "";
 static string Digest(string file) => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(file)));
 var work = Directory.GetCurrentDirectory();
-Require(args.Length == 2 && Env("GITHUB_ACTIONS") == "true" && Env("RUNNER_ENVIRONMENT") == "github-hosted" &&
+bool missing = args is [_,_, "--missing-encoder"];
+Require((args.Length == 2 || missing) && Env("GITHUB_ACTIONS") == "true" && Env("RUNNER_ENVIRONMENT") == "github-hosted" &&
     Path.GetDirectoryName(args[0]) == Path.GetDirectoryName(work) && Path.GetFileName(args[0]) == "中文 空格便携版" &&
     Path.GetFullPath(Path.Combine(work,"../..")) == Path.GetFullPath(Env("RUNNER_TEMP")) &&
     Path.GetFileName(Path.GetDirectoryName(work))!.StartsWith("portable-") &&
@@ -23,7 +24,7 @@ var recorder = Path.Combine(app,"env/recorder/FlyPin.Recording.exe");
 var encoder = Path.Combine(app,"env/bin/ffmpeg.exe");
 var desktop = Path.Combine(app,"FlyPin.Save.dll");
 var core = Path.Combine(app,"FlyPin.Core.dll");
-var files = new[] { recorder,encoder,desktop,core }.ToDictionary(p=>p,Digest);
+var files = new[] { recorder,encoder,desktop,core }.Where(p=>!missing || p!=encoder).ToDictionary(p=>p,Digest);
 const int width=320, height=160;
 const int trimHead=3, trimTail=4;
 var session = Path.Combine(work,".FlyPin-测试 片段");
@@ -90,6 +91,11 @@ int renderers=0, first=0, total=0;
 SoundPlayer? player=null;
 try
 {
+    if (missing)
+    {
+        await MissingEncoderCapture.Run(app,args[1],form,point);
+        return;
+    }
     using var endpoints = JsonDocument.Parse(await Run(recorder,"--audio-devices"));
     renderers=endpoints.RootElement.EnumerateArray().Count(d=>d.GetProperty("System").GetBoolean());
     Console.WriteLine($"Active render endpoints: {renderers}");
