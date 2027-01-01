@@ -2,8 +2,11 @@
 import os
 from pathlib import Path
 import re
+import select
 import shutil
+import signal
 import subprocess as sp
+import time
 
 import numpy as np
 
@@ -13,8 +16,8 @@ from wayland_record_revoked import timestamps
 
 
 def interrupt_private_encoder(app,env):
-    # Only the fixture's live staging commands get a process-local timer.
-    # exec preserves ITIMER_REAL. No PID lookup or external process signalling.
+    # exec preserves both the PID for the stall test and ITIMER_REAL
+    # for the original exit test. Only tag live staging commands.
     assert env["RUNNER_ENVIRONMENT"]=="github-hosted" and env["GITHUB_ACTIONS"]=="true"
     assert app.parent==Path(env["HOME"]) and app.parent.parent==Path(env["RUNNER_TEMP"])
     assert app.parent.name.startswith("flypin-weston-") and app.name=="FlyPin"
@@ -33,7 +36,13 @@ if target.name.startswith("pending-") and target.name.endswith(".part.mkv"):
     assert base==Path.home()/"FlyPin/env/bin"
     assert target.parent.parent==(Path.home() if os.getenv("FLYPIN_INTERRUPT_QUICK")=="1" else base.parent/"temp")
     assert target.parent.name.startswith(".FlyPin-") and "ffv1" in sys.argv
-    (target.parent.parent/("armed-"+target.name)).touch(exist_ok=False)
+    marker=target.parent.parent/("armed-"+target.name)
+    with marker.open("x") as f:
+        if os.getenv("FLYPIN_INTERRUPT_STALL")=="1":
+            assert not both and os.getenv("FLYPIN_INTERRUPT_QUICK")!="1"
+            f.write(str(os.getpid()))
+    if os.getenv("FLYPIN_INTERRUPT_STALL")=="1":
+        os.execv(binary,[str(binary),*sys.argv[1:]])
     if both:
         # End only our own staging child when the resize requests a seal.
         import subprocess
@@ -53,7 +62,7 @@ os.execv(binary,[str(binary),*sys.argv[1:]])
     env["FLYPIN_WAYLAND_ENCODER_LIVE"]="1"
 
 
-def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observed,source):
+def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observed,source,request_pause=None):
     both=os.getenv("FLYPIN_INTERRUPT_BOTH")=="1"
     encoder=source is not None
     assert not both or not encoder
@@ -62,6 +71,8 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
     assert Path("env/bin/libflypin-portal.so").is_file() and cast.count("OpenPipeWireRemote")==1
     movie=Path.home()/("中断续录.mp4" if encoder else "改尺寸续录.mp4")
     quick=os.getenv("FLYPIN_INTERRUPT_QUICK")=="1"
+    stall=os.getenv("FLYPIN_INTERRUPT_STALL")=="1"
+    assert not stall or (encoder and not quick and not both and request_pause is not None)
     chooser=save_portal(bus,root,movie,quick=quick)
     log=out/"flypin-resize-source.log"
 
@@ -111,6 +122,45 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
         timestamps(path,count)
         return path,count
 
+    def stalled_pause(index):
+        # Keep the same pixels flowing for longer than the watchdog.
+        if index==1:
+            for _ in range(3):
+                settle(4.6)
+                assert not lines("encoder paused") and active_links(node)==1
+        target,=session.glob(f"pending-{index-1:06d}-*.part.mkv")
+        assert target.stat().st_size and not target.is_symlink()
+        pid=int((session.parent/("armed-"+target.name)).read_text())
+        proc=Path(f"/proc/{pid}")
+        fd=os.pidfd_open(pid)
+        try:
+            # Pin first, then verify the executable, live output, worker
+            # and progress channel. Never signal a process by a bare PID.
+            assert (proc/"exe").samefile("env/bin/ffmpeg-original")
+            parent=int(re.search(r"^PPid:\s*(\d+)",(proc/"status").read_text(),re.M)[1])
+            assert Path(f"/proc/{parent}/exe").samefile("env/recorder/FlyPin.Recording")
+            args=(proc/"cmdline").read_bytes().split(b"\0")
+            assert args[-2]==os.fsencode(target.resolve()) and b"-progress" in args and b"ffv1" in args
+            signal.pidfd_send_signal(fd,signal.SIGSTOP)
+            start=time.monotonic()
+            wait(lambda:"State:\tT" in (proc/"status").read_text(),"private FFmpeg stopped",1)
+            if index==2:
+                request_pause()
+            wait(lambda:bool(select.select([fd],[],[],0)[0]),"worker reaped suspended FFmpeg",18)
+            elapsed=time.monotonic()-start
+            print(f"::notice title=F09-15 Weston stall::segment={index} manual={index==2} exit after {elapsed:.3f}s")
+            # The second segment must be interrupted by the user pause,
+            # well before the idle watchdog could have fired.
+            assert (11<=elapsed<=18 if index==1 else 7<=elapsed<12),elapsed
+        finally:
+            if not select.select([fd],[],[],0)[0]:
+                try:
+                    signal.pidfd_send_signal(fd,signal.SIGCONT)
+                except ProcessLookupError:
+                    pass
+            os.close(fd)
+        return pause(index)
+
     if quick: click(cx,cy-52)
     click(cx+143,cy)
     move(1380,830)
@@ -151,8 +201,9 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
         print(f"::notice title=F09-15 encoder::{index} interrupted originals and {index} sealed MKV intact, native link retained")
     if not encoder:
         mode(1)
-    bar=pause(1)
+    bar=stalled_pause(1) if stall else pause(1)
     first,n=sealed(0)
+    if stall: assert n>=12*14,n
     if both: check_fragments(1)
     original=first.read_bytes()
     stamp=first.stat().st_mtime_ns
@@ -181,7 +232,7 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
     settle(1.7)
     if not encoder:
         mode(3)
-    bar=pause(2)
+    bar=stalled_pause(2) if stall else pause(2)
     _,m=sealed(1)
     assert first.read_bytes()==original and first.stat().st_mtime_ns==stamp
     if encoder or both:
@@ -203,5 +254,6 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
     story=("two live FFmpeg exits, intact fragments, manual resume then stop to editor" if encoder else
            "800x500 -> 704x500 retry refused -> 800x500 manually resumed -> 800x416 stop to editor")
     if both: story+=" with two concurrent FFmpeg exits"
+    if stall: story="static green over 15s, two suspended FFmpeg writers, automatic then F1 pause, manual resume and editor"
     return (f"F09-15 native PipeWire serial {identity}, Weston {story}. Original MKV bytes+mtime "
             f"unchanged. {n}+{m} green/blue frames 12fps, RGB peak {peak}, zero magenta, links 1/0.")

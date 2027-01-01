@@ -575,7 +575,7 @@ jobs:
           trap 'echo "::error title=build or seat::line $LINENO $BASH_COMMAND"' ERR
           cc -std=gnu11 -O2 -pthread -fPIC -shared -Wl,-z,defs,-z,relro,-z,now -o "$dir/libflypin-portal.so" prototypes/Save/portal_video.c $(pkg-config --cflags --libs libpipewire-0.3)
           export FLYPIN_FOCUS_COMPOSITOR=weston
-          FLYPIN_INTERRUPT_QUICK=1 /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" record-encoder-live
+          FLYPIN_INTERRUPT_STALL=1 /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" record-encoder-live
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -1991,7 +1991,7 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo timeout 80 apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=15 update -qq >update.log 2>&1 || { echo "::error title=Package index::$(tail -n 5 update.log | tr '\n' ' ')"; exit 1; }
-          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a timeout 385 apt-get -o Acquire::Retries=3 -o Acquire::https::Timeout=20 install -y --no-install-recommends xdotool xauth x11-utils xvfb weston dbus-daemon scrot python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk dbus-x11 libgl1-mesa-dri libxtst6 python3-opencv wl-clipboard ffmpeg util-linux gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good pipewire-bin pipewire wireplumber gnome-shell gnome-session-bin gnome-settings-daemon >build.err 2>&1 || { echo "::error title=GNOME packages::$(tail -n 6 build.err | tr '\n' ' ')"; exit 1; }
+          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a timeout 385 apt-get -o Acquire::Retries=3 -o Acquire::https::Timeout=20 install -y xdg-desktop-portal xdg-desktop-portal-gnome gir1.2-atspi-2.0 at-spi2-core --no-install-recommends xdotool xauth x11-utils xvfb weston dbus-daemon scrot python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk dbus-x11 libgl1-mesa-dri libxtst6 python3-opencv wl-clipboard ffmpeg util-linux gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good pipewire-bin pipewire wireplumber gnome-shell gnome-session-bin gnome-settings-daemon >build.err 2>&1 || { echo "::error title=GNOME packages::$(tail -n 6 build.err | tr '\n' ' ')"; exit 1; }
           echo "::notice title=GNOME version::$(gnome-shell --version)"
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/scroll-mask" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandScrollMask.targets" >compile.log 2>&1 || { echo "::error title=GNOME compile::$(tail -n 7 compile.log | tr '\n' ' ')"; exit 1; }
           echo "::notice title=Scroll build::compiled"
@@ -2001,7 +2001,7 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           failed=0
-          for scenario in top; do
+          for scenario in secondary; do
             /usr/bin/python3 -Bu tests/PickerChecks/wayland_scroll_mask.py "$PWD/artifacts/scroll-mask/bin/FlyPin.Save/release" "$scenario" || failed=1
           done
           exit "$failed"

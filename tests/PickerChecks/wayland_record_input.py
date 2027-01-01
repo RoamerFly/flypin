@@ -342,18 +342,20 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                 cx,cy,score = options(out,observed,snap,wait,settle)
                 assert cast==expected and observed().count("closed")==2
                 check()
+                def pause():
+                    wait(lambda:origin.is_active(),"GTK receiver ready for physical pause shortcut")
+                    key("F1")
+                    wait(lambda:actions.count("F1")==2,"GTK sent F1 to the pause binding")
                 if name in ("record-resize-live","record-encoder-live"):
                     from wayland_resize_live import check_interruption
-                    detail=check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observed,source)
-                    assert cast==expected+["Close"] and actions==["CreateSession","BindShortcuts","F1"],(cast,actions)
+                    stall=os.getenv("FLYPIN_INTERRUPT_STALL")=="1"
+                    detail=check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observed,source,
+                                              pause if stall else None)
+                    assert cast==expected+["Close"] and actions==["CreateSession","BindShortcuts","F1"]+(["F1"] if stall else []),(cast,actions)
                     return detail
                 if name in ("record-revoked","record-revoked-quick","record-revoked-paused"):
                     from wayland_record_revoked import check_revoked
                     paused=name=="record-revoked-paused"
-                    def pause():
-                        wait(lambda:origin.is_active(),"GTK receiver ready for physical pause shortcut")
-                        key("F1")
-                        wait(lambda:actions.count("F1")==2,"GTK sent F1 to the pause binding")
                     detail=check_revoked(name.endswith("-quick"),source,node,out,bus,root,cast,revoke,
                                          cx,cy,move,click,wait,settle,snap,observed,pause if paused else None)
                     assert cast==expected+["Closed","Close"] and requested==[True],(cast,requested)
