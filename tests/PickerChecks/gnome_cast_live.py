@@ -408,6 +408,12 @@ def seat(stack, out):
                 pump(.1)
                 gnome.send("key", "Escape", False)
         else:
+            if mode=="wheel-grant":
+                # The system dialog keeps screen sharing and pointer consent
+                # separate. Only exercise the checkbox on this private test seat.
+                (permission,)=[i for i in items if i[:2]==("check box","Allow Remote Interaction")]
+                assert focus()[0] in (owner,shell.pid) and active()
+                click(permission)
             source = next((i for i in items if title in i[1]), None)
             if source is None:
                 choices = [i for i in items if i[0] in ("list item", "table row", "icon")]
