@@ -17,7 +17,7 @@ assert binary.is_file() and not binary.is_symlink()
 if "ffv1" in sys.argv and target.match("pending-*.part.mkv"):
     assert os.environ.get("FLYPIN_MAC_MULTI_ROUTE") == "encoderchange"
     root = workspace / "artifacts/parity" / rid / "capture-mac-bar-narrow"
-    assert target.parent.parent.resolve() == root / "env/temp"
+    assert target.parent.parent.resolve() == (root if os.getenv("FLYPIN_MAC_QUICK_LOSS") == "1" else root / "env/temp")
     assert target.parent.name.startswith(".FlyPin-") and not target.parent.is_symlink()
     (root / ("armed-" + target.name)).touch(exist_ok=False)
     signal.signal(signal.SIGALRM, signal.SIG_DFL)
