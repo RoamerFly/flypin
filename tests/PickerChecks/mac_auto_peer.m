@@ -67,12 +67,27 @@ int main(int argc,const char **argv) {
         [page makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
         save(@"ready",[NSString stringWithFormat:@"%ld",(long)page.windowNumber]);
+        int deliveries=0;
         pid_t parent=getppid();
         NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:32];
         while (getppid()==parent && deadline.timeIntervalSinceNow>0) @autoreleasepool {
             if ([NSFileManager.defaultManager fileExistsAtPath:[root stringByAppendingPathComponent:@"stop"]]) return 0;
             NSEvent *event=[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:.025]
                 inMode:NSDefaultRunLoopMode dequeue:YES];
+            // Observe NSApplication delivery before the unmodified AppKit dispatch.
+            // A wheel with windowNumber 0 can reach the process but never hit the view.
+            if (event && event.type==NSEventTypeScrollWheel && deliveries<16) {
+                CGEventRef cg=event.CGEvent;
+                CGPoint point=cg?CGEventGetLocation(cg):CGPointMake(-1,-1);
+                NSPoint local=event.locationInWindow;
+                long long dx=cg?CGEventGetIntegerValueField(cg,kCGScrollWheelEventDeltaAxis2):0;
+                long long dy=cg?CGEventGetIntegerValueField(cg,kCGScrollWheelEventDeltaAxis1):0;
+                deliveries++;
+                save([NSString stringWithFormat:@"app-event-%02d",deliveries],
+                    [NSString stringWithFormat:@"#%d window=%ld/%ld want=%ld global=%.1f,%.1f local=%.1f,%.1f dxdy=%lld,%lld NSEvent=%.2f,%.2f active=%d",
+                        deliveries,(long)event.windowNumber,(long)event.window.windowNumber,(long)page.windowNumber,
+                        point.x,point.y,local.x,local.y,dx,dy,event.scrollingDeltaX,event.scrollingDeltaY,NSApp.isActive?1:0]);
+            }
             if (event) [NSApp sendEvent:event];
         }
         return 6;
