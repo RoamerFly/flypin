@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <StartupObject>FlyPin.Desktop.MacLogin</StartupObject>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <Compile Include="$(MSBuildThisFileDirectory)MacLogin.cs" />
+  </ItemGroup>
+</Project>

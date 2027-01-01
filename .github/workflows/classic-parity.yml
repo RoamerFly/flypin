@@ -65,6 +65,26 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           python3 -B -u tests/PickerChecks/mac_pin_service.py --external
+  mac-login:
+    if: contains(github.event.head_commit.message, '[mac-login]')
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify private LaunchAgent and application launch
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          python3 -B -u tests/PickerChecks/mac_login.py
   file-action:
     if: contains(github.event.head_commit.message, '[file-action]')
     strategy:
