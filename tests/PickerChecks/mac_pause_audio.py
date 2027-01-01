@@ -49,17 +49,6 @@ def stage():
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as folder:
         source_ci = Path(folder) / "mac_capture.m"
         source = source.replace(gate, "!CGPreflightScreenCaptureAccess()")
-        # X271 measured a global offset on the hosted Intel display. Isolate
-        # ScreenCaptureKit output color space before changing any shipping
-        # helper. The full-frame comparisons and the pixels are untouched.
-        if os.getenv("FLYPIN_CORNER_SRGB") == "1":
-            setting = "config.pixelFormat=kCVPixelFormatType_32BGRA;"
-            if (rid != "osx-x64" or os.getenv("MAC_CASES") or source.count(setting) != 1
-                    or "config.colorSpaceName" in source):
-                raise RuntimeError("Expected the Intel default-space corner reference")
-            source = source.replace(setting, setting + "\n        config.colorSpaceName=kCGColorSpaceSRGB;")
-            print(f"::notice title={rid} F09-09 probe::Temporary helper requests sRGB output. "
-                  "Unmodified display and comparison thresholds. Not a shipping capture build.")
         probe = []
         if "capture-pauses" in os.getenv("MAC_CASES", ""):
             output = "sendBytes((const uint8_t *)block, sizeof(block));"

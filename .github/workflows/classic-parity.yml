@@ -421,39 +421,6 @@ jobs:
           name: classic-mac-corner-${{ matrix.rid }}
           path: artifacts/parity/${{ matrix.rid }}/
           retention-days: 7
-  intel-srgb:
-    if: contains(github.event.head_commit.message, '[intel-srgb]')
-    strategy:
-      fail-fast: false
-      matrix:
-        include: [{rid: osx-x64, runner: macos-26-intel}]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - name: Compare raw screen frames against both solid backdrops without a recording bar
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          RID: ${{ matrix.rid }}
-        run: |
-          here="$PWD/artifacts/checks/bin/FlyPin.Save/release"
-          dotnet publish prototypes/Recording/FlyPin.Recording.csproj -c Release -r "$RID" --self-contained false -p:NuGetAudit=false -o "$here/env/recorder"
-          FLYPIN_CORNER_SRGB=1 python3 -I -B -u tests/PickerChecks/mac_pause_audio.py --stage "$RID" "$here"
-          python3 -I -B -u tests/PickerChecks/mac_corner_reference.py
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: classic-mac-corner-${{ matrix.rid }}
-          path: artifacts/parity/${{ matrix.rid }}/
-          retention-days: 7
   dual-screen:
     if: contains(github.event.head_commit.message, '[dual-screen]')
     runs-on: ubuntu-24.04
@@ -1051,10 +1018,8 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - rid: osx-arm64
-            runner: macos-15
-            package: false
-            mac: 'capture-mac-bar-narrow'
+          - { rid: osx-x64, runner: macos-26-intel, package: false, mac: 'capture-mac-bar-full' }
+          - { rid: osx-arm64, runner: macos-26, package: false, mac: 'capture-mac-bar-full' }
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
