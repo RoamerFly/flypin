@@ -18,7 +18,8 @@ public partial class SaveWindow
         static MenuItem Item(ContextMenu menu,string label) =>
             menu.Items.OfType<MenuItem>().Single(x=>x.Header as string==label);
 
-        bool focusOnly=Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="livefocus";
+        bool multi=Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="livemulti";
+        bool focusOnly=multi || Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="livefocus";
         foreach (string route in focusOnly ? new[]{"focus"} : new[]{"freeze","menu","minimize","replace"})
         {
             using var peer=Process.Start(new ProcessStartInfo(Path.Combine(Directory.GetCurrentDirectory(),"mac-peer")) {
@@ -61,6 +62,12 @@ public partial class SaveWindow
                 Require(id>0 && (request=="replace" ? id!=original && !visible.Any(w=>w.Handle==original) : id==original),
                     "unexpected source identity");
                 Require(visible.Single(w=>w.Handle==id).Bounds==(request=="ready" ? first : moved),"unexpected window frame");
+                if (request=="sibling")
+                {
+                    var sibling=visible.Single(w=>w.Handle==int.Parse(cover));
+                    Require(visible.Length==2 && visible[0]==sibling && sibling.Handle!=id &&
+                        sibling.Bounds==new PixelRect(moved.X,moved.Y-28,moved.Width,moved.Height),"wrong overlapping sibling");
+                }
                 if (request=="cover")
                 {
                     var overlay=visible.Single(w=>w.Handle==int.Parse(cover)).Bounds;
@@ -147,6 +154,28 @@ public partial class SaveWindow
                     var before=await State();
                     Require(before.StartsWith("focus 0 ") && before.EndsWith($" {Environment.ProcessId}"),"wrong focus "+before);
                     await Change("move");
+                    if (multi)
+                    {
+                        await Change("sibling");
+                        bool trusted=MacPointer.CanReadControls();
+                        Console.WriteLine($"MULTI F04-34 multi preflight AX={trusted} peer={peer.Id} source={original}");
+                        Report("测试切回同名窗口");
+                        await InvokeFocus();
+                        await Task.Delay(750,token);
+                        var current=await State();
+                        Require(!reader.HasExited && pin.IsLive,"reader stopped");
+                        if (!trusted)
+                        {
+                            Require(current.StartsWith("focus 0 ") && current.EndsWith($" {Environment.ProcessId}") &&
+                                Message.Text=="无法切回源窗口，请手动切换到原窗口。","unexpected activation "+current);
+                            Console.WriteLine($"MULTI F04-34 MULTI DENIED AX unavailable, exact-overlap and distinct sibling both refused, {current}");
+                            continue;
+                        }
+                        Require(current==$"focus 1 {original} {peer.Id}" &&
+                            Message.Text!="无法切回源窗口，请手动切换到原窗口。","trusted focus failed "+current);
+                        Console.WriteLine($"MULTI F04-34 MULTI PASS exact overlap rejected, moved behind same-name sibling, {current}");
+                        continue;
+                    }
                     await Change("single");
                     await InvokeFocus();
                     await Task.Delay(650,token);

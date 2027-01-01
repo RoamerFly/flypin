@@ -17,7 +17,7 @@
 static NSWindow *target, *cover, *backdrop;
 static NSRect initial, moved;
 static NSInteger number;
-static BOOL retakeChange, liveFocus;
+static BOOL retakeChange, liveFocus, liveMulti;
 
 static NSWindow *make(NSRect frame, BOOL decorated) {
     NSWindowStyleMask style = decorated ? NSWindowStyleMaskTitled | NSWindowStyleMaskMiniaturizable :
@@ -41,10 +41,17 @@ static NSWindow *make(NSRect frame, BOOL decorated) {
 
 static void change(NSString *command) {
     if ([command isEqual:@"ready"]) {
-        backdrop = make(initial,NO);
+        backdrop = make(initial,liveMulti);
         target = make(initial,YES);
         number = target.windowNumber;
         if (liveFocus) [target makeKeyAndOrderFront:nil];
+    } else if (liveMulti && [command isEqual:@"sibling"]) {
+        NSRect overlap=moved;
+        overlap.origin.y+=28;
+        [backdrop setFrame:overlap display:YES animate:NO];
+        [backdrop makeKeyAndOrderFront:nil];
+        [backdrop orderFrontRegardless];
+        cover=backdrop;
     } else if (liveFocus && [command isEqual:@"single"]) {
         [backdrop close];
         backdrop=nil;
@@ -96,7 +103,8 @@ static void change(NSString *command) {
 int main(void) {
     @autoreleasepool {
         NSDictionary *env = NSProcessInfo.processInfo.environment;
-        liveFocus=[env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"livefocus"];
+        liveMulti=[env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"livemulti"];
+        liveFocus=liveMulti || [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"livefocus"];
         retakeChange=[env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"retakechange"] ||
                      [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"retakereturn"];
         if (geteuid()==0 || ![env[@"GITHUB_ACTIONS"] isEqual:@"true"] ||

@@ -17,7 +17,7 @@ def main(rid, route="pin"):
     if (sys.platform != "darwin" or os.geteuid() == 0 or os.getenv("GITHUB_ACTIONS") != "true"
             or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("FLYPIN_NATIVE_PORTRAIT") != "1"
             or rid != {"arm64": "osx-arm64", "x86_64": "osx-x64"}.get(platform.machine())
-            or route not in ("pin","livefocus","live","retake","nudge2x","scroll","edgekey","retakechange","pinchange","retakereturn","pinreturn") or root != Path(os.environ["GITHUB_WORKSPACE"]).resolve()):
+            or route not in ("pin","livemulti","livefocus","live","retake","nudge2x","scroll","edgekey","retakechange","pinchange","retakereturn","pinreturn") or root != Path(os.environ["GITHUB_WORKSPACE"]).resolve()):
         raise SystemExit("Requires a native hosted Mac with an isolated portrait display")
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="flypin-multi-", dir=temp) as tmp:
@@ -30,7 +30,7 @@ def main(rid, route="pin"):
         if build.returncode:
             raise RuntimeError(f"build {build.returncode} {build.stdout[-1600:]}")
         app = home / "bin/FlyPin.Save/release/FlyPin.Save"
-        if route in ("livefocus","live","retake","retakechange","retakereturn"):
+        if route in ("livemulti","livefocus","live","retake","retakechange","retakereturn"):
             peer = sp.run(["xcrun", "clang", "-fobjc-arc", "-framework", "AppKit", "-framework", "CoreGraphics",
                            target.with_name("MacMultiPeer.m"), "-o", home / "mac-peer"],
                           cwd=home, timeout=60, stdout=sp.PIPE, stderr=sp.STDOUT, text=True)
@@ -40,7 +40,7 @@ def main(rid, route="pin"):
                         env=dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp, RUNNER_TEMP=str(temp),
                                  FLYPIN_MAC_MULTI_ROUTE=route))
         print(result.stdout)
-        marker = {"livefocus":"MULTI F04-34 FOCUS PASS","live":"MULTI F04-34 PASS","retakereturn":"MULTI F05-18 CHANGE PASS","pinreturn":"MULTI F04-07 PASS","retakechange":"MULTI F05-18 CHANGE PASS","pinchange":"MULTI F04-07 PASS","edgekey":"MULTI F06-04 KEY PASS","scroll":"MULTI F06-04 PASS","pin":"MULTI F04-01 PASS","retake":"MULTI F05-18 PASS","nudge2x":"MULTI F01-14 PASS"}[route]
+        marker = {"livemulti":"MULTI F04-34 MULTI","livefocus":"MULTI F04-34 FOCUS PASS","live":"MULTI F04-34 PASS","retakereturn":"MULTI F05-18 CHANGE PASS","pinreturn":"MULTI F04-07 PASS","retakechange":"MULTI F05-18 CHANGE PASS","pinchange":"MULTI F04-07 PASS","edgekey":"MULTI F06-04 KEY PASS","scroll":"MULTI F06-04 PASS","pin":"MULTI F04-01 PASS","retake":"MULTI F05-18 PASS","nudge2x":"MULTI F01-14 PASS"}[route]
         if result.returncode or marker not in result.stdout:
             raise RuntimeError(f"exit={result.returncode} {result.stdout[-1600:]}")
         emit("notice", " / ".join(line for line in result.stdout.splitlines() if line.startswith("MULTI F")))

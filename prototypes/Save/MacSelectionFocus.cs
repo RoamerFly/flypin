@@ -51,17 +51,90 @@ internal static partial class MacPointer
         [DllImport(Obj, EntryPoint = "objc_msgSend")]
         private static extern nint RunningApp(nint cls,nint selector,int pid);
 
+        [DllImport(Services)] private static extern int AXUIElementPerformAction(nint item,nint action);
+        [DllImport(Services)] private static extern int AXUIElementSetAttributeValue(nint item,nint name,nint value);
+        [DllImport(Foundation)] private static extern byte CFEqual(nint first,nint second);
+        [DllImport(Foundation)] private static extern nuint CFArrayGetTypeID();
+
+        // AX windows have no public Quartz ID. Require the original ID and a
+        // single exact frame in both lists. Never choose by title or z-order.
+        private static PixelRect? UniqueFrame(LiveSource target)
+        {
+            if (target.Pid<=0 || target.Pid==Environment.ProcessId || CGPreflightScreenCaptureAccess()==0 ||
+                !VisibleWindows().TryGetValue(target.Id,out var current) ||
+                current!=(target.Pid,target.Width,target.Height)) return null;
+            var windows=new Dictionary<int,SnapWindow>();
+            if (WindowBoxes(windows).Count>=SnapBox.Limit) return null;
+            var owned=windows.Values.Where(w=>w.ProcessId==target.Pid).ToArray();
+            foreach (var w in owned)
+                if (w.Handle==(nint)target.Id && owned.Count(other=>other.Bounds==w.Bounds)==1)
+                    return w.Bounds;
+            return null;
+        }
+
+        private static bool SelectWindow(LiveSource target,PixelRect frame,bool raise)
+        {
+            if (!CanReadControls()) return false;
+            var app=AXUIElementCreateApplication(target.Pid);
+            if (app==0) return false;
+            try
+            {
+                using var tree=new AxTree();
+                if (AXUIElementSetMessagingTimeout(app,.15f)!=0 ||
+                    AXUIElementCopyAttributeValue(app,tree.Key("AXWindows"),out var windows)!=0 || windows==0) return false;
+                try
+                {
+                    if (CFGetTypeID(windows)!=CFArrayGetTypeID()) return false;
+                    nint count=CFArrayGetCount(windows),match=0;
+                    var elapsed=System.Diagnostics.Stopwatch.StartNew();
+                    for (int i=0;i<count;i++)
+                    {
+                        var w=CFArrayGetValueAtIndex(windows,i);
+                        if (w==0 || CFGetTypeID(w)!=AXUIElementGetTypeID() || elapsed.ElapsedMilliseconds>250 ||
+                            tree.BoundsFor(w) is not PixelRect bounds) return false;
+                        if (bounds!=frame) continue;
+                        if (match!=0) return false;
+                        match=w;
+                    }
+                    if (match==0 || UniqueFrame(target)!=frame) return false;
+                    if (raise)
+                    {
+                        if (AXUIElementPerformAction(match,tree.Key("AXRaise"))!=0) return false;
+                        // Some apps expose a read-only focused window. Raise
+                        // alone is sufficient only if the app confirms focus.
+                        AXUIElementSetAttributeValue(app,tree.Key("AXFocusedWindow"),match);
+                    }
+                    if (AXUIElementCopyAttributeValue(app,tree.Key("AXFocusedWindow"),out var focused)!=0 ||
+                        focused==0) return false;
+                    try { return CFEqual(focused,match)!=0 && UniqueFrame(target)==frame; }
+                    finally { CFRelease(focused); }
+                }
+                finally { CFRelease(windows); }
+            }
+            catch (IOException) { return false; }
+            finally { CFRelease(app); }
+        }
+
         internal static async Task<bool> ReturnToLive(LiveSource target)
         {
-            if (!target.IsOnlyVisibleWindow()) return false;
+            var single=target.IsOnlyVisibleWindow();
+            PixelRect? frame=single ? null : UniqueFrame(target);
+            if (!single && frame==null) return false;
             var app=RunningApp(objc_getClass("NSRunningApplication"),
                 sel_registerName("runningApplicationWithProcessIdentifier:"),target.Pid);
             if (app==0 || Pid(app)!=target.Pid || Flag(app,sel_registerName("isTerminated"))!=0 ||
-                Flag(app,sel_registerName("isHidden"))!=0 || Activate(app,sel_registerName("activateWithOptions:"),0)==0)
+                Flag(app,sel_registerName("isHidden"))!=0) return false;
+            if (frame is PixelRect bounds)
+            {
+                if (!SelectWindow(target,bounds,true) || FrontWindow(target.Pid)!=target.Id) return false;
+            }
+            else if (!target.IsOnlyVisibleWindow()) return false;
+            if (Pid(Front())!=target.Pid && Activate(app,sel_registerName("activateWithOptions:"),0)==0)
                 return false;
             // Only observe the result. Never steal focus back on a later timer.
             for (int i=0;i<10 && Pid(Front())!=target.Pid;i++) await Task.Delay(40);
-            return Pid(Front())==target.Pid && target.IsOnlyVisibleWindow();
+            return Pid(Front())==target.Pid && (frame is PixelRect exact ?
+                FrontWindow(target.Pid)==target.Id && SelectWindow(target,exact,false) : target.IsOnlyVisibleWindow());
         }
 
         internal static SelectionFocus? Remember(QuestionWindow? question = null)

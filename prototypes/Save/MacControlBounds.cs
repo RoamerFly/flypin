@@ -48,7 +48,7 @@ internal static partial class MacPointer
     {
         private const uint Utf8 = 0x08000100;
         private readonly Dictionary<string,nint> keys = [];
-        private nint Key(string name)
+        internal nint Key(string name)
         {
             if (keys.TryGetValue(name,out var key)) return key;
             key = CFStringCreateWithCString(0,name,Utf8);

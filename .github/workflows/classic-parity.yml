@@ -309,8 +309,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, rid: osx-arm64, route: livefocus }
-          - { runner: macos-15-intel, rid: osx-x64, route: livefocus }
+          - { runner: macos-15, rid: osx-arm64, route: livemulti }
+          - { runner: macos-15-intel, rid: osx-x64, route: livemulti }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
