@@ -59,11 +59,34 @@ def stage():
                 raise RuntimeError("Unexpected SCK clock trace location or permission check")
             source = source.replace(mark,'if (!freopen(CLOCK_LOG, "a", stderr)) return 7;\n        '+mark)
             probe = [f'-DCLOCK_LOG="{trace}"']
+            if os.getenv("FLYPIN_MAC_CLOCK_STALL")=="1":
+                # Identical temporary instrumentation on old and new helpers.
+                # Delay the stdout write of picture 151 in the first take only.
+                # No manipulation of clocks, audio bytes or screen callbacks.
+                begin="static void sendBytes(const uint8_t *bytes, size_t remaining) {"
+                end="        bytes+=n;\n    }"
+                if source.count(begin)!=1 or source.count(end)!=1:
+                    raise RuntimeError("Unexpected native pipe writer")
+                source=source.replace(begin,"#include <time.h>\nstatic int firstTake;\n"+begin+r"""
+    static int completed;
+    int pcm = remaining == 8000;
+    int inject = firstTake && !pcm && completed == 150;
+    uint64_t before = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (inject) usleep(550000);
+""")
+                source=source.replace(end,end+r"""
+    uint64_t delay = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW)-before)/1000;
+    if (inject || delay>=20000)
+        fprintf(stderr,"SCK write completed=%d inject=%d waitUs=%llu\n",
+                completed,inject,(unsigned long long)delay);
+    if (pcm) completed++;
+""")
+                source=source.replace("if (!freopen(CLOCK_LOG", "firstTake = access(CLOCK_LOG,F_OK)!=0;\n        if (!freopen(CLOCK_LOG")
         if "capture-pauses" in os.getenv("MAC_CASES", ""):
-            output = "sendBytes((const uint8_t *)block, sizeof(block));"
+            output = "dispatch_async(self.writer, ^{"
             if source.count(output) != 1:
                 raise RuntimeError("Unexpected ScreenCaptureKit audio boundary")
-            source = source.replace(output, "probeCut(block, bytes/2, self.stopping);\n    " + output)
+            source = source.replace(output, "probeCut((const int16_t *)pcm.bytes, bytes/2, self.stopping);\n    " + output)
             probe = ["-include", str(Path(__file__).with_name("mac_pause_probe.h"))]
         if os.getenv("MAC_CASES") == "capture-mac-bar-full":
             log = root / "artifacts/checks/bar-native.txt"

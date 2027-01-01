@@ -781,6 +781,7 @@ jobs:
     env:
       RID: ${{ matrix.rid }}
       FLYPIN_MAC_CLOCK_MIX: '1'
+      FLYPIN_MAC_CLOCK_STALL: '1'
 
     steps:
       - uses: actions/checkout@v6

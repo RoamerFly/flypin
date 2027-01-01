@@ -6,6 +6,7 @@ import json
 import math
 import operator
 import os
+import re
 import statistics
 import subprocess as sp
 import sys
@@ -16,6 +17,7 @@ RATE=48000
 FPS=12
 WINDOW=960
 MIX=os.getenv("FLYPIN_MAC_CLOCK_MIX")=="1"
+STALL=os.getenv("FLYPIN_MAC_CLOCK_STALL")=="1"
 FREQ=(800,1800,2400,1200) if MIX else (800,1800,2400)
 BASIS=[([math.cos(math.tau*f*i/RATE) for i in range(WINDOW)],
         [math.sin(math.tau*f*i/RATE) for i in range(WINDOW)]) for f in FREQ]
@@ -155,6 +157,7 @@ def main():
     rid=os.environ["RID"]
     assert sys.platform=="darwin" and os.geteuid()!=0 and rid in ("osx-arm64","osx-x64")
     assert os.environ["RUNNER_ENVIRONMENT"]=="github-hosted" and os.environ["GITHUB_ACTIONS"]=="true"
+    assert not STALL or MIX,"Use pipe pressure only on the isolated mixed route"
     root=Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
     app=root/"artifacts/checks/bin/FlyPin.Save/release"
     tools=app/"env/recorder"
@@ -174,6 +177,20 @@ def main():
     print("::notice title=F09-25 capture clock::"+(" / ".join(traces[:8]) or "no alignment trace"),flush=True)
     quiet=[line for line in stderr.splitlines() if "ScreenCaptureKit input quiet" in line]
     print(f"::notice title={rid} SCK inputs::quiet periods >=20ms {len(quiet)} {quiet[:5]}",flush=True)
+    if STALL:
+        segments=stderr.split("SCK clock arm ")[1:]
+        pressure=[]
+        for part in segments:
+            writes=re.findall(r"SCK write completed=(\d+) inject=(\d) waitUs=(\d+)",part)
+            trims=[int(n) for n in re.findall(r"SCK clock timed=.+? trim=(-?\d+)",part)]
+            queued=[int(n) for n in re.findall(r"SCK paired waitSamples=(\d+)",part)]
+            pressure.append(dict(injected=[[int(n),int(us)] for n,flag,us in writes if flag=="1"],
+                slowWrites=len(writes),maxWriteUs=max([0]+[int(us) for _,_,us in writes]),
+                queuedOverFrame=len(queued),maxQueueMs=round(max([0]+queued)/48,2),
+                initialTrim=trims[:1],laterTrims=trims[1:],underruns=part.count("ScreenCaptureKit underrun"),
+                sourceQuiet=part.count("ScreenCaptureKit input quiet"),catchups=part.count("SCK catchup")))
+        print("::notice title=F09-25 writer pressure::"+json.dumps(pressure),flush=True)
+        if out.is_dir(): (out/"pressure.json").write_text(json.dumps(pressure,indent=2))
     if run.returncode:
         error = (out/"error.txt").read_text() if (out/"error.txt").exists() else stderr[-850:]
         raise RuntimeError(f"app exit {run.returncode} {error[:850]}")
@@ -181,6 +198,12 @@ def main():
         assert stderr.count("SCK clock arm ")==2,("missing SCK segment traces",traces)
     assert (out/"checks.txt").read_text().endswith("PASS\n")
     verify(app/"env/bin/ffmpeg",out)
+    if STALL:
+        first,second=pressure
+        (at,delay),=first["injected"]
+        assert at==150 and delay>=550000 and not second["injected"],("stall witness",pressure)
+        assert first["queuedOverFrame"]>0,("no independently buffered pair",pressure)
+        assert all(not p["laterTrims"] and not p["underruns"] for p in pressure),("lost PCM",pressure)
 
 
 if __name__=="__main__":
