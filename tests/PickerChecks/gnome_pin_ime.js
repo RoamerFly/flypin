@@ -118,6 +118,13 @@ export default class ImeObserver extends Extension {
             const action = current.keys[index];
             if (action.endsWith('-click')) {
                 const r = focus.get_frame_rect();
+                const position = [r.x,r.y,r.width,r.height].join(',');
+                if (current.position!==position) {
+                    current.position=position;
+                    current.since=now;
+                    current.moved=false;
+                }
+                if (now-current.since<410000) return;
                 if (!current.moved) {
                     const x = r.x + current.x, y = r.y + r.height - current.height + current.y;
                     record('frame=' + [r.x,r.y,r.width,r.height] + ' client=' +
@@ -128,6 +135,8 @@ export default class ImeObserver extends Extension {
                     current.moved = true;
                     return;
                 }
+                const actor = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE,...global.get_pointer().slice(0,2));
+                record('pointer=' + global.get_pointer().slice(0,2) + ' actor=' + actor?.constructor?.name);
                 button = action==='right-click'?3:1;
                 pointer.notify_button(now,button,Clutter.ButtonState.PRESSED);
                 return;

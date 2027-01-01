@@ -200,6 +200,8 @@ per-window=false
             passed=("GNOME secondary display" if case in ("second","select") else "GNOME physical grip and opposite edge" if case=="grip" else "GNOME physical arrow releases and lock state") in checks
         if case=="ime":
             passed=("F10-26" if field else "Wayland multiline edit applied once") in checks
+            if field and not passed or test.returncode:
+                print("::notice title=GNOME partial::"+checks[-530:].replace("\n"," / "))
             if (root/"error.txt").exists():
                 print("::error title=GNOME IME::"+(root/"error.txt").read_text()[:860].replace("\n"," / "))
         if test.returncode or checks.splitlines()[-1:]!=["PASS"] or not passed:

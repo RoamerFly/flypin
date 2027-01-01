@@ -213,6 +213,14 @@ public partial class SaveWindow
                     folders.Any(f=>Directory.EnumerateFiles(f).Any()))
                     throw new IOException("Unexpected save during composition");
             }
+            if (OperatingSystem.IsLinux() && DesktopCapture.UsesPortal)
+            {
+                await Task.Delay(950,token);
+                editor.UpdateLayout();
+                editor.AddHandler(InputElement.PointerPressedEvent,(_,e)=>
+                    Check(true,$"Wayland save click {e.GetPosition(editor)} target={e.Source?.GetType().Name} folder={e.GetPosition(editor.Folder)}"),
+                    RoutingStrategies.Tunnel,true);
+            }
             await MacFieldProbe.Menu(editor,editor.Folder,"path",token);
             await MacFieldProbe.WithPinyin(async ()=>
             {
