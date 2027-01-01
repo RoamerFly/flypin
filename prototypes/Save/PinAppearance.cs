@@ -130,6 +130,11 @@ internal sealed partial class PinWindow
             Title = customTitle != null ? "FlyPin 贴图 · " + customTitle : paths != null ? "文件贴图" :
                 Translation is { Length: > 0 } ? "译文贴图" : original == null ? "FlyPin 贴图" :
                 PinColor.TryParse(original, out _) ? "颜色贴图 · " + original.Trim() : "文字贴图";
+        // Openbox enforces the fixed-size hints published by CanResize=false
+        // even for client-requested grip changes. Keep locked pins fixed.
+        if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal && !editingForSave &&
+            bitmap != null && paths == null && original == null && animation == null && !IsLive)
+            CanResize = !locked;
         lockItem.IsChecked = locked;
         toggleView.IsEnabled = !locked && paths == null;
         topItem.IsChecked = Topmost;

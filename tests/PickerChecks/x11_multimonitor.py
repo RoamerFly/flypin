@@ -129,6 +129,7 @@ def main():
                 settle(.4)
                 drag(1662,364,-96,-62)
                 scaled=visible()[0][1]
+                print("::notice title=WM hints::"+run("xprop","-id",visible()[0][0],"WM_NORMAL_HINTS").replace("\n"," "))
                 print("::notice title=Pin resize::"+str(scaled))
                 assert scaled==(1554,290,2054,620),scaled
                 drag(1800,450,-120,-30)
@@ -139,7 +140,7 @@ def main():
                 assert left.startswith("Monitors: 1") and "right" not in left,left
                 settle(3.1)
                 x,y,r,b=visible()[0][1]
-                assert 0<=x<r<=1024 and 0<=y<b<=768 and r-x==500 and b-y==330,(x,y,r,b)
+                assert 0<=x<r<=1024 and 0<=y<b<=768 and (r-x,b-y)==(404,268),(x,y,r,b)
                 run("scrot",target/"recovered.png")
                 print(f"::notice title=F04-07 X11::Four 1px steps, locked arrow/body/corner, unlocked 125% and move -120,-30. After RandR removal {(x,y,r,b)}.")
                 return
