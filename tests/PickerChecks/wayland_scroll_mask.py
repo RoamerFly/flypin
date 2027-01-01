@@ -204,6 +204,8 @@ def run(stack,out,mode):
     source=Source(first)
     node=stream(stack,out,wait,settle,source)
     os.environ.update(FLYPIN_WAYLAND_MONITOR="1",FLYPIN_WAYLAND_SCROLL_MASK="1")
+    if mode in ("wrong-origin","wrong-size"):
+        os.environ["FLYPIN_WAYLAND_BAD_MASK"]=mode
     if mode!="unknown":
         os.environ["FLYPIN_WAYLAND_MONITOR_INK"]="1"
     bind_cast(bus,"/org/freedesktop/portal/desktop",calls,node)
@@ -218,6 +220,13 @@ def run(stack,out,mode):
               "selection, mask or export. Single private session closed, no retry.")
         return
     expected.append("OpenPipeWireRemote")
+    if mode in ("wrong-origin","wrong-size"):
+        wait(lambda:app.poll() is not None,"reject inexact monitor",15)
+        assert app.returncode==0 and calls==expected+["Close"] and active_links(node)==0,(app.returncode,calls)
+        assert not Path("ready").exists() and not Path("result.png").exists()
+        print(f"::notice title=Wayland mask {mode}::1px disagreement refused after first frame. "
+              "No selection, toolbar or export. Private portal closed once, link released.")
+        return
     def check_image(image,offset):
         if edge:
             assert image.crop(rect).tobytes()==page.crop((cx,cy+offset,cx+320,cy+200+offset)).tobytes(),"bar or shade in crop"
@@ -330,13 +339,13 @@ if __name__=="__main__":
         sys.exit("Requires a disposable GitHub-hosted Linux desktop")
     try:
         if sys.argv[1]=="--seat":
-            assert len(sys.argv)==4 and sys.argv[3] in ("mask","unknown","detach","settings","secondary",*EDGES)
+            assert len(sys.argv)==4 and sys.argv[3] in ("mask","unknown","detach","settings","secondary","wrong-origin","wrong-size",*EDGES)
             out=Path(sys.argv[2])
             with ExitStack() as stack:
                 run(stack,out,sys.argv[3])
         else:
             mode=sys.argv[2] if len(sys.argv)==3 else "mask"
-            assert len(sys.argv) in (2,3) and mode in ("mask","unknown","detach","settings","secondary",*EDGES)
+            assert len(sys.argv) in (2,3) and mode in ("mask","unknown","detach","settings","secondary","wrong-origin","wrong-size",*EDGES)
             supervise(Path(sys.argv[1]).resolve(strict=True),mode)
     except Exception as error:
         detail=""

@@ -19,7 +19,7 @@ internal sealed class WaylandScrollMask : Application
     public static int Main(string[] args)
     {
         static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
-        if (!OperatingSystem.IsLinux() || args is not ["mask" or "unknown" or "detach" or "settings" or "top" or "bottom" or "left" or "right" or "secondary"] || Env("GITHUB_ACTIONS")!="true" ||
+        if (!OperatingSystem.IsLinux() || args is not ["mask" or "unknown" or "detach" or "settings" or "top" or "bottom" or "left" or "right" or "secondary" or "wrong-origin" or "wrong-size"] || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-weston-") ||
             home!=Env("XDG_RUNTIME_DIR") || Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=Path.Combine(home,"FlyPin") ||
@@ -121,6 +121,13 @@ public partial class SaveWindow
             return new PixelRect(p[0],p[1],320,200);
         },cancel:token);
         Window? Bar()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="FlyPin 滚动截图");
+        if (app.Args![0] is "wrong-origin" or "wrong-size")
+        {
+            try { await capture; }
+            catch (IOException e) when (e.Message.Contains("无法核实所共享显示器") && selections==0 &&
+                Bar()==null && source==null && scrollController==null) { return; }
+            throw new IOException("Inexact monitor geometry accepted");
+        }
         if (app.Args![0]=="unknown")
         {
             try { await capture; }

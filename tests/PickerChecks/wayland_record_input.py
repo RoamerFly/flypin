@@ -210,7 +210,10 @@ def bind_cast(bus,root,calls,node):
                         metadata["pipewire-serial"]=V("t",serial)
                     if os.getenv("FLYPIN_WAYLAND_MONITOR_INK")=="1":
                         assert kind==1
-                        metadata.update(position=V("(ii)",(0,0)),size=V("(ii)",(1600,1000)))
+                        mismatch=os.getenv("FLYPIN_WAYLAND_BAD_MASK") if os.getenv("FLYPIN_WAYLAND_SCROLL_MASK")=="1" else None
+                        origin=-1 if mismatch=="wrong-origin" else 0
+                        width=1599 if mismatch=="wrong-size" else 1600
+                        metadata.update(position=V("(ii)",(origin,0)),size=V("(ii)",(width,1000)))
                     result["streams"] = V("a(ua{sv})",[(node,metadata)])
             calls.append(method)
             reply.return_value(V("(o)",(request,)))
