@@ -104,9 +104,16 @@ def stage():
                 raise RuntimeError("Unexpected ScreenCaptureKit audio boundary")
             source = source.replace(output, "probeCut((const int16_t *)pcm.bytes, bytes/2, self.stopping);\n    " + output)
             probe = ["-include", str(Path(__file__).with_name("mac_pause_probe.h"))]
-        if os.getenv("MAC_CASES") == "capture-mac-bar-full":
+        # MacNarrowDisplay sets FLYPIN_NATIVE_PORTRAIT only after this build.
+        # CheckMacBar verifies a real 390x840 1x secondary before any capture.
+        side_stages = (os.getenv("MAC_CASES") == "capture-mac-bar-narrow"
+                       and os.getenv("FLYPIN_PORTRAIT_FULL") == "1"
+                       and os.getenv("FLYPIN_MAC_BAR_STAGES") == "1"
+                       and os.getenv("FLYPIN_MAC_BAR_SCOPE") != "1"
+                       and os.getenv("FLYPIN_MAC_BAR_NATIVE_FULLSCREEN") != "1")
+        if os.getenv("MAC_CASES") == "capture-mac-bar-full" or side_stages:
             log = root / "artifacts/checks/bar-native.txt"
-            if log.exists() or log.is_symlink():
+            if any(p.exists() or p.is_symlink() for p in (log, log.with_suffix(".txt.mask"))):
                 raise RuntimeError("Stale bar trace")
             mark = "self.latest = frame;"
             tick = "if (!audio) {\n                    sendBytes(image.bytes, image.length);"

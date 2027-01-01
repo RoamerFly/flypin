@@ -2914,7 +2914,7 @@ jobs:
       X11_CASES: ${{ matrix.x11 }}
       WAYLAND_CASES: ${{ matrix.wayland }}
       MAC_CASES: ${{ matrix.mac }}
-      FLYPIN_MAC_BAR_STAGES: '0'
+      FLYPIN_MAC_BAR_STAGES: ${{ matrix.audio_mode == 'side-drag' && contains(github.event.head_commit.message, '[mac-side-stages]') && '1' || '0' }}
       FLYPIN_MAC_BAR_SCOPE: ${{ matrix.audio_mode == 'side-drag' && '0' || '1' }}
       FLYPIN_PORTRAIT_FULL: ${{ matrix.audio_mode == 'side-drag' && '1' || '0' }}
       FLYPIN_MAC_BAR_NATIVE_FULLSCREEN: ${{ matrix.audio_mode == 'side-drag' && '0' || '1' }}

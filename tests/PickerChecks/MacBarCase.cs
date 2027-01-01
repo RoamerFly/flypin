@@ -89,8 +89,10 @@ public partial class SaveWindow
         if (drag && !nativeSpace && !sideDrag) throw new IOException("Native drag requires a full display");
         if (nativeSpace && (!scope || !full || stages))
             throw new IOException("Native fullscreen requires the full-display controller probe");
-        if (stages && (!full || scope || scale!=1 || screen.Position!=default))
-            throw new IOException("Stage comparison requires one unscaled full screen");
+        bool sideStages=wholeSide && !simulated && !withMic && !encoder && !reconnect &&
+            !quickLoss && !disconnect && Env("MAC_CASES")=="capture-mac-bar-narrow";
+        if (stages && (scope || scale!=1 || !(full && screen.Position==default || sideStages)))
+            throw new IOException("Stage comparison requires silent full-display capture on a real 1x display");
         var control=new PixelRect(screen.Width/2-223,screen.Height/2-96,446,192);
         int pastEdge=screen.X<0 ? -32 : 32;
         if (sideDrag)
@@ -780,10 +782,13 @@ public partial class SaveWindow
             await editor.Export(movie).WaitAsync(token);
             Check(await run.WaitAsync(token)==movie && File.Exists(movie) && recordingPause==null,
                 label+(withMic?" final mic MP4":" final silent MP4")+(compact?", two real F8 events released":""));
+            bool stagesClean=true;
             if (stages)
             {
                 await ReadBarStage(movie,pixels,masks,split,masks.Count,true,token);
-                CompareBarStages(pixels,masks,split);
+                // Stage masks are local to the captured display, including
+                // when its desktop origin is negative. Never crop the corner.
+                stagesClean=CompareBarStages(pixels,masks,split);
             }
             foreach (var (state,phases) in samples)
                 Console.WriteLine($"::notice title=Mac F09-09 source::{string.Join(',',phases)} {state}");
@@ -798,6 +803,8 @@ public partial class SaveWindow
                     return;
                 }
                 await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
+                if (stages && sideStages && !stagesClean)
+                    throw new IOException("Secondary display SCK or FFV1 exceeded the full-frame RGB threshold of 12");
                 if (withMic) await VerifyMicTrack();
                 else if (reconnect) Console.WriteLine("::notice title=Mac F09-15::original layout restored, explicit resume click, both segments verified");
                 else if (encoder) Console.WriteLine("::notice title=Mac F09-15::two real encoder exits, resume then stop and edit, all MP4 pixels checked");
@@ -857,14 +864,14 @@ public partial class SaveWindow
         finally { if (!decoder.HasExited) decoder.Kill(); }
     }
 
-    private static void CompareBarStages(PixelRect pixels,List<byte[]> masks,int split)
+    private static bool CompareBarStages(PixelRect pixels,List<byte[]> masks,int split)
     {
         string trace=Path.Combine(Environment.GetEnvironmentVariable("GITHUB_WORKSPACE")!,"artifacts","checks","bar-native.txt");
         var raw=File.ReadAllLines(trace);
         var data=File.ReadAllBytes(trace+".mask");
         File.Delete(trace+".mask");
         int stride=(pixels.Width*pixels.Height+7)/8;
-        if (raw.Length!=masks.Count || data.Length!=stride*masks.Count)
+        if (split<=0 || split>=masks.Count || raw.Length!=masks.Count || data.Length!=stride*masks.Count)
             throw new IOException($"Stage alignment SCK={raw.Length} bytes={data.Length} decoded={masks.Count}");
         // Mutually exclusive bins. Bit 1 = SCK send buffer, 2 = decoded
         // FFV1, 4 = decoded MP4. Each bin compares the same frame and pixel.
@@ -896,6 +903,7 @@ public partial class SaveWindow
         static string Summary(long[] a)=>$"SCK/FFV1/MP4={a[1]+a[3]+a[5]+a[7]}/{a[2]+a[3]+a[6]+a[7]}/{a[4]+a[5]+a[6]+a[7]} "+
             $"FFV1(+{a[2]+a[6]} -{a[1]+a[5]}) MP4(+{a[4]+a[5]} -{a[2]+a[3]})";
         Console.WriteLine($"::notice title=Mac F09-09 stages::frames={split}+{masks.Count-split} all {Summary(total)} outside {Summary(outside)}");
+        return total.All(n=>n==0);
     }
 
     internal sealed record BarSurface(string Kind,int Level,double X,double Y,double W,double H);
