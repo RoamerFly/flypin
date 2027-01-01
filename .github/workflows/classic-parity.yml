@@ -15,6 +15,74 @@ env:
   DOTNET_NOLOGO: '1'
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
+  x11-interrupt:
+    if: contains(github.event.head_commit.message, '[x11-interrupt]')
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [layout, encoder]
+    env:
+      RID: linux-x64
+      FLYPIN_XVFB: '1'
+      XDG_SESSION_TYPE: x11
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Private desktop x11-interrupt
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo timeout 100 apt-get -o Acquire::Retries=1 update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends x11-xserver-utils python3-tk xauth xvfb dbus-daemon fonts-noto-cjk
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import os, sys, zipfile
+          sys.path.insert(0, 'scripts/ci')
+          from fetch_desktop import encoder, ENCODERS, FILES, verify
+          rid = os.environ['RID']
+          if rid == 'linux-x64':
+              member, expected = 'ffmpeg-linux-x86_64-v9.0.2', FILES['env/bin/ffmpeg']
+          else:
+              _, arch, _, expected = ENCODERS[rid]
+              member = 'ffmpeg-macos-' + arch
+          dest = Path('artifacts/cleanup-input')
+          encoder(rid, dest)
+          tool = Path('artifacts/checks/bin/FlyPin.Save/release/env/bin/ffmpeg')
+          tool.parent.mkdir(exist_ok=True, parents=True)
+          with zipfile.ZipFile(next(dest.glob('*.whl'))) as archive, tool.open('xb') as output:
+              output.write(archive.read('imageio_ffmpeg/binaries/' + member))
+          verify(tool, expected)
+          tool.chmod(0o755)
+          PY
+          here="$PWD/artifacts/checks/bin/FlyPin.Save/release"
+          test -x "$here/env/bin/ffmpeg"
+          test ! -e "$here/env/recorder"
+          dotnet publish prototypes/Recording/FlyPin.Recording.csproj -c Release -r "$RID" --self-contained false \
+            -p:NuGetAudit=false "-p:Version=$FLYPIN_VERSION" -p:DebugType=None -p:DebugSymbols=false \
+            --artifacts-path "$PWD/artifacts/stop-worker" -o "$here/env/recorder"
+          test -x "$here/env/recorder/FlyPin.Recording"
+          if [[ "$RID" == linux-x64 ]]; then
+            cc -s -std=c11 -O2 -Wall -Wextra -Werror -fPIE -pie -Wl,-z,relro,-z,now -o "$here/env/bin/flypin-capture-guard" prototypes/Recording/capture_guard.c
+          fi
+          if [[ "${{ matrix.phase }}" == encoder ]]; then
+            mv "$here/env/bin/ffmpeg" "$here/env/bin/ffmpeg-original"
+            install -m755 tests/PickerChecks/x11_encoder_timer.py "$here/env/bin/ffmpeg"
+          fi
+          xvfb-run -a -s '-screen 0 1600x1000x24 -dpi 96 -nolisten tcp' dbus-run-session -- python3 tests/PickerChecks/classic_native.py x11 capture-x11-${{ matrix.phase }}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-x11-interrupt-${{ matrix.phase }}
+          path: artifacts/parity/x11/
+          retention-days: 7
   retake-guard:
     if: contains(github.event.head_commit.message, '[retake-guard]')
     runs-on: ubuntu-24.04

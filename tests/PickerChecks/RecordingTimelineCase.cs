@@ -18,6 +18,8 @@ public partial class SaveWindow
     {
         static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
         string operation=Env("FLYPIN_CHECK_INCREMENT")!;
+        bool encoder=operation=="capture-x11-encoder", layout=operation=="capture-x11-layout";
+        bool interrupt=encoder || layout;
         bool quick=operation is "capture-quick" or "capture-quick-output", mac=OperatingSystem.IsMacOS(), portal=DesktopCapture.UsesPortal;
         bool pauses=operation is "capture-pauses" or "capture-pauses-mic" or "capture-pauses-both" or "capture-pauses-silent" or "capture-pauses-switch" or "capture-pauses-monitor";
         int audioMode=operation switch { "capture-pauses" or "capture-pauses-monitor"=>1, "capture-pauses-mic"=>2, "capture-pauses-both" or "capture-pauses-switch"=>3, _=>0 };
@@ -26,7 +28,7 @@ public partial class SaveWindow
         string target=mac?rid!:portal?"wayland":"x11";
         string workspace=Env("GITHUB_WORKSPACE") ?? "";
         if (Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
-            operation is not ("capture-retake" or "capture-quick" or "capture-quick-output" or "capture-pauses" or "capture-pauses-mic" or "capture-pauses-both" or "capture-pauses-silent" or "capture-pauses-switch" or "capture-pauses-monitor") || !Path.IsPathFullyQualified(workspace) ||
+            (interrupt ? mac || portal : operation is not ("capture-retake" or "capture-quick" or "capture-quick-output" or "capture-pauses" or "capture-pauses-mic" or "capture-pauses-both" or "capture-pauses-silent" or "capture-pauses-switch" or "capture-pauses-monitor")) || !Path.IsPathFullyQualified(workspace) ||
             (mac ? rid is not ("osx-x64" or "osx-arm64") :
                 !OperatingSystem.IsLinux() || rid!="linux-x64" ||
                 portal && (Env("WAYLAND_DISPLAY")!="flypin-check" || Env("DISPLAY")!=null)) ||
@@ -128,17 +130,98 @@ public partial class SaveWindow
                     await Task.Delay(35,token);
                 }
             }
-            async Task Live(string stage)
+            async Task Live(string stage,int repaired=0)
             {
                 await Wait(()=>ButtonFor(stop)!=null && Sessions().Length==1 &&
                     Bar()!.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Name=="recordingStatus" &&
                         t.Text?.StartsWith("录制中")==true) && (!quick || ButtonFor("重录")==null),stage);
                 await Task.Delay(1150,token);
                 screen?.CheckSource();
-                Check(!File.Exists(movie) && Directory.GetFiles(Sessions().Single(),"pending-*.part.mkv").Length==1,
+                Check(!File.Exists(movie) && Directory.GetFiles(Sessions().Single(),"pending-*.part.mkv").Length==1+repaired,
                     stage+" pending segment, no output");
             }
             await Live("start");
+            if (interrupt)
+            {
+                var session=Sessions().Single();
+                string[] Clips()=>Directory.GetFiles(session,"clip-*.mkv").Order().ToArray();
+                string[] Originals()=>Directory.GetFiles(session,"pending-*.part.mkv").Order().ToArray();
+                string Status()=>Bar()?.GetVisualDescendants().OfType<TextBlock>()
+                    .SingleOrDefault(t=>t.Name=="recordingStatus")?.Text ?? "";
+                async Task RandR(bool split)
+                {
+                    RequirePinXvfb();
+                    async Task Command(params string[] args)
+                    {
+                        var info=new ProcessStartInfo("/usr/bin/xrandr") { UseShellExecute=false };
+                        foreach (string arg in args) info.ArgumentList.Add(arg);
+                        using var cmd=Process.Start(info) ?? throw new IOException("No xrandr");
+                        await cmd.WaitForExitAsync(token);
+                        if (cmd.ExitCode!=0) throw new IOException("RandR "+string.Join(" ",args));
+                    }
+                    if (split)
+                    {
+                        await Command("--setmonitor","left","800/212x1000/265+0+0","screen");
+                        await Command("--setmonitor","right","800/212x1000/265+800+0","none");
+                    }
+                    else
+                    {
+                        await Command("--delmonitor","right");
+                        await Command("--delmonitor","left");
+                    }
+                    var native=DesktopCapture.Displays(Screens,false).Areas;
+                    PixelRect[] expected=split ? [new(0,0,800,1000),new(800,0,800,1000)] : [area];
+                    Check(native.SequenceEqual(expected),"F09-15 RandR "+string.Join(" / ",native.Select(r=>r.ToString()))+
+                        " framework="+string.Join(" / ",Screens.All.Select(r=>r.Bounds.ToString())));
+                }
+                async Task<int> Interrupted(int index,int id)
+                {
+                    if (layout) await RandR(true);
+                    string expected=layout ? "屏幕布局已变化 · 恢复原布局后可继续，也可停止并剪辑" :
+                        "编码器中断 · 重连后点继续，也可停止并剪辑";
+                    await Wait(()=>Status()==expected && ButtonFor(stop)!=null,"automatic pause "+index);
+                    if ((ButtonFor("继续")!=null)!=encoder || layout && ButtonFor("重录")!=null ||
+                        Clips().Length!=index || Originals().Length!=(encoder?index:0) || File.Exists(movie))
+                        throw new IOException("Unexpected controls/session after "+expected);
+                    if (encoder && Originals().Any(p=>new FileInfo(p).Length==0 ||
+                        !File.Exists(Path.Combine(scratch,"armed-"+Path.GetFileName(p)))))
+                        throw new IOException("Unverified private FFmpeg exit");
+                    var clip=Clips().Last();
+                    int n=await Decode(clip,id);
+                    Check(n==int.Parse(Path.GetFileNameWithoutExtension(clip).Split('-')[2]),
+                        $"F09-15 {expected} clip={index} frames={n}");
+                    return n;
+                }
+                int a=await Interrupted(1,42);
+                var saved=Clips().Concat(Originals()).Select(p=>(p,stamp:File.GetLastWriteTimeUtc(p),
+                    data:File.ReadAllBytes(p))).ToArray();
+                await Source(0);
+                await Task.Delay(450,token);
+                if (layout)
+                {
+                    await RandR(false);
+                    await Wait(()=>Status().StartsWith("屏幕布局已恢复") && ButtonFor("继续")!=null,"restore");
+                }
+                await Source(37);
+                await Task.Delay(300,token);
+                Check(ButtonFor("继续")!=null && Clips().Length==1 && Originals().Length==(encoder?1:0),
+                    "F09-15 waits for manual resume");
+                Press(ButtonFor("继续")!);
+                await Live("resume",encoder?1:0);
+                int b=await Interrupted(2,37);
+                Check(saved.All(v=>File.GetLastWriteTimeUtc(v.p)==v.stamp && File.ReadAllBytes(v.p).SequenceEqual(v.data)),
+                    "F09-15 first MKV bytes and mtime intact");
+                Press(ButtonFor(stop)!);
+                VideoExportDialog? Cut()=>app.Windows.OfType<VideoExportDialog>().SingleOrDefault(w=>w.IsVisible);
+                await Wait(()=>Cut()!=null,"edit interrupted segments");
+                var cut=Cut()!;
+                await cut.ClipReady(token);
+                await cut.Export(movie).WaitAsync(token);
+                int[] expected=[..Enumerable.Repeat(42,a),..Enumerable.Repeat(37,b)];
+                Check(cut.LastExport==movie && await Decode(movie,-1,expected)==a+b,
+                    $"F09-15 export 42/37 IDs {a}+{b}, no paused frames");
+                return await running.WaitAsync(token);
+            }
             if (pauses)
             {
                 var counts=new List<int>();
