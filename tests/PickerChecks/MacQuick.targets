@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <StartupObject>FlyPin.Desktop.MacQuick</StartupObject>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <Compile Include="$(MSBuildThisFileDirectory)MacQuick.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LinuxQuick.cs" />
+  </ItemGroup>
+</Project>
