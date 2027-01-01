@@ -30,9 +30,16 @@ def rect(hwnd):
 
 
 def verify(ffmpeg, movie, width, height, interruption=None):
+    # The silent progress fixture intentionally holds its first segment
+    # beyond 128 frames. Keep the original bound on the resumed tail and
+    # require EOF before that limit so a partial decode cannot pass.
+    limit=128
+    if "--stall" in sys.argv and interruption:
+        require(6<=interruption.first_frames<=360,"Unexpected watchdog segment length")
+        limit+=interruption.first_frames
     # Keep raw pixels in memory. Only aggregate metrics leave this runner.
     result=sp.run([str(ffmpeg),"-nostdin","-hide_banner","-protocol_whitelist","file","-i",str(movie),
-                   "-map","0:v:0","-an","-frames:v","128","-fps_mode","passthrough",
+                   "-map","0:v:0","-an","-frames:v",str(limit),"-fps_mode","passthrough",
                    "-pix_fmt","rgb24","-f","rawvideo","pipe:1"],cwd=movie.parent,stdin=sp.DEVNULL,
                   capture_output=True,timeout=30)
     info=result.stderr.decode("utf-8","replace").split("Output #")[0]
@@ -40,7 +47,7 @@ def verify(ffmpeg, movie, width, height, interruption=None):
             and "Audio:" not in info, "Expected silent H264 at the original dimensions")
     size=width*height*3
     n,rest=divmod(len(result.stdout),size)
-    require(12<=n<128 and rest==0, f"Unexpected frame count {n}")
+    require(12<=n<limit and rest==0, f"Unexpected frame count {n}")
     order=[]
     counts=[0,0,0]
     worst=0
