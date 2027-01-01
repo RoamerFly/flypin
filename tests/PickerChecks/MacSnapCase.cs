@@ -47,9 +47,15 @@ internal static class MacSnapCase
                 throw new IOException("Missing AppKit frame");
             Window=new(id,(uint)process.Id,new(x,y,w,h));
             Row=new(a,b,c,d);
-            var boxes=new Dictionary<int,SnapWindow>();
-            MacPointer.WindowBoxes(boxes);
-            Check(boxes.Values.Contains(Window) && Window.Bounds.Contains(Row) && c>100 && d>10,
+            bool Registered()
+            {
+                var boxes=new Dictionary<int,SnapWindow>();
+                MacPointer.WindowBoxes(boxes);
+                return boxes.Values.Contains(Window);
+            }
+            // orderFrontRegardless can precede the WindowServer registration.
+            await InkUndoCase.Until(Registered,$"Quartz did not register AppKit {Window}",token);
+            Check(Window.Bounds.Contains(Row) && c>100 && d>10,
                 $"AppKit list {Window.Bounds} second row {Row} verified against Quartz");
         }
         internal async Task Gate(char command,CancellationToken token)
@@ -81,6 +87,11 @@ internal static class MacSnapCase
         await slow.Start(deadline.Token);
         using var fast=route=="move" ? new Peer(exe,510) : null;
         if (fast!=null) await fast.Start(deadline.Token);
+        // Establish that this process can see the list before stalling it. This
+        // direct probe is never supplied to the picker or its cache.
+        var baseline=await DesktopCapture.ProbeControls(slow.Window,deadline.Token,4000);
+        Console.WriteLine($"::notice title=Mac snap baseline::{route} expected={slow.Row} denied={baseline.Denied} "+
+            $"rows={string.Join(" / ",baseline.Boxes.Take(8))}");
         await RegionPicker.MacSnapRoute(app,route,screen,slow,fast,deadline.Token);
     }
 }
@@ -92,7 +103,7 @@ internal sealed partial class SnapTargets
     internal bool MacSnapBusy=>pending!=null;
     internal bool MacSnapCache(int index)=>controls.ContainsKey(index);
     internal CancellationToken MacSnapToken=>pending?.Token ?? throw new IOException("Missing AX request");
-    internal string MacSnapState=>$"timeout={timedOutRoot} denied={deniedRoot} pending={pendingRoot} "+
+    internal string MacSnapState=>$"timeout={timedOutRoot} denied={deniedRoot} pending={pendingRoot} cache={string.Join(',',controls.Keys)} "+
         string.Join(" ",controls.SelectMany(c=>c.Value).Take(10));
 }
 
@@ -118,7 +129,6 @@ internal sealed partial class RegionPicker
                 "Mac selector missing",token);
             var host=Host()!;
             var picker=host.GetVisualDescendants().OfType<RegionPicker>().Single();
-            picker.targets=scene;
             var root=picker.GetPresentationSource()?.RootVisual ?? throw new IOException("Missing overlay");
             using var pointer=new Pointer(716,PointerType.Mouse,true);
             Point At(PixelRect row)
@@ -129,9 +139,27 @@ internal sealed partial class RegionPicker
             }
             void Move(PixelRect row)=>picker.RaiseEvent(new PointerEventArgs(PointerMovedEvent,picker,pointer,root,
                 At(row),1,new(0,PointerUpdateKind.Other),0));
+            async Task NativeMove(PixelRect row)
+            {
+                var at=new PixelPoint(row.X+16,row.Y+row.Height/2);
+                bool Owned()=>host.IsVisible && MacPointer.CueNumber(host)>0 &&
+                    MacPointer.ScrollWindowAt(at)==MacPointer.CueNumber(host);
+                await InkUndoCase.Until(Owned,"Picker does not own the mouse target",token);
+                MacPointer.InkMouse(5,at,()=>{
+                    if (!Owned()) throw new IOException("Selector lost mouse target");
+                });
+                await InkUndoCase.Until(()=>MacPointer.InkCursor()==at && picker.hasPointer &&
+                    row.Contains(picker.Pixel(picker.cursor)),"Selector did not receive the native mouse movement",token);
+            }
+            // The initial AppKit enter/move can follow the first layout pass.
+            // Align the physical pointer before installing the test scene so
+            // later native events cannot move back to an unrelated location.
+            await NativeMove(slow.Row);
+            await Task.Delay(180,token);
             if (route=="denied") Environment.SetEnvironmentVariable("FLYPIN_MAC_SNAP_SIMULATE_DENIAL","1");
             else await slow.Gate('b',token);
             Environment.SetEnvironmentVariable("FLYPIN_MAC_SNAP_BLOCKED",marker);
+            picker.targets=scene;
             Move(slow.Row);
             var query=scene.MacSnapToken;
             await InkUndoCase.Until(()=>File.Exists(marker),"AX worker never started",token);
@@ -140,6 +168,8 @@ internal sealed partial class RegionPicker
             if (route is "timeout" or "denied")
             {
                 await InkUndoCase.Until(()=>!scene.MacSnapBusy,"AX worker did not stop",token);
+                Console.WriteLine($"::notice title=Mac snap return::{route} canceled={query.IsCancellationRequested} "+
+                    $"ptr={MacPointer.InkCursor()} cursor={picker.Pixel(picker.cursor)} hover={picker.hover} {scene.MacSnapState}");
                 Move(slow.Row);
                 Check(!scene.MacSnapBusy && !scene.MacSnapCache(0) && picker.hover==slow.Window.Bounds &&
                     (route=="timeout" ? scene.MacSnapTimeout && picker.hoverMode=="元素吸附" :
@@ -156,7 +186,7 @@ internal sealed partial class RegionPicker
                 Check(scene.MacSnapBusy && picker.hover==slow.Window.Bounds,"AX worker started against blocked AppKit");
                 if (fast!=null)
                 {
-                    Move(fast.Row);
+                    await NativeMove(fast.Row);
                     Check(query.IsCancellationRequested && picker.hover==fast.Window.Bounds,"New window supersedes blocked worker");
                     await slow.Gate('r',token);
                 }
