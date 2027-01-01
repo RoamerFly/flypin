@@ -68,6 +68,8 @@ def run(work, home, binary, env, report):
                                          for i in range(80)))*18000)
     peer = sp.Popen([work/"peer"],cwd=work,stdin=sp.PIPE,stdout=sp.PIPE,text=True)
     app = None
+    session = None
+    movies = home/"Movies"
     ffmpeg = binary/"env/bin/ffmpeg"
     recorder = binary/"env/recorder/FlyPin.Recording"
     capture = binary/"env/recorder/FlyPin.Capture"
@@ -87,6 +89,13 @@ def run(work, home, binary, env, report):
     def stage(name):
         print("stage",name,flush=True)
         report["steps"].append(name)
+
+    def state(step):
+        result = request("state",app.pid)
+        data = json.loads(result) if result.startswith("{") else {"status":result}
+        report.setdefault("ax",{})[step] = data
+        print("AX",step,data,flush=True)
+        return data
 
     def wait(test, name, timeout=18):
         end = time.monotonic()+timeout
@@ -183,14 +192,49 @@ def run(work, home, binary, env, report):
         time.sleep(.8)
         stage("trim 3+4")
         ok("click",*editor,603,506)
-        wait(lambda:ready("save",app.pid),"native save panel with recording filename")
+        wait(lambda:ready("folder",app.pid),"native save panel with recording filename")
+        time.sleep(.65)
+        state("go-to-folder")
+        wait(lambda:ready("path",app.pid),"enter private Movies path")
+        time.sleep(.85)
+        state("typed")
+        wait(lambda:ready("confirm",app.pid),"verify exact private Movies path")
+        time.sleep(1)
+        def filename():
+            reply = request("state",app.pid)
+            last[0] = reply
+            return reply.startswith("{") and json.loads(reply).get("filename")
+        name = wait(filename,"return to native save panel")
+        require(Path(name).name==name and name.startswith("录屏-"),"Unexpected output filename")
+        sink = movies/(name if name.lower().endswith(".mp4") else name+".mp4")
+        require(not os.path.lexists(sink) and movies.resolve(strict=True)==movies,"Expected fresh private destination")
+        report["expectedPath"] = str(sink.relative_to(home))
+        state("before-save")
+        ok("save",app.pid)
         stage("save")
-        sink, = wait(lambda:not session.exists() and list(home.rglob("录屏-*.mp4")),"MP4 and cleanup",30)
+        time.sleep(.6)
+        state("after-save")
+        wait(lambda:sink.is_file() and not session.exists(),"MP4 and cleanup",30)
+        require(sink.resolve(strict=True)==sink and sink.stat().st_size>0,"Unexpected MP4 output")
+        report["actualPath"] = str(sink.relative_to(home))
         report["output"] = verify(sink,counts,ffmpeg,env,home)
-    except Exception:
-        print("draft files",[p.name for p in home.rglob("*.mkv")][:10])
+    except Exception as exc:
+        report["error"] = str(exc)
+        if app and peer.poll() is None:
+            try:
+                state("failure")
+            except Exception as error:
+                report["stateError"] = str(error)
+        def listing(directory):
+            if not directory or not directory.is_dir() or directory.is_symlink():
+                return None
+            return {p.name:p.lstat().st_size for p in list(directory.iterdir())[:24]}
+        report["session"] = listing(session)
+        report["movies"] = listing(movies)
+        print("draft and output",report["session"],report["movies"])
         if (work/"app.log").exists():
-            print((work/"app.log").read_text(errors="replace")[-1300:])
+            report["logTail"] = (work/"app.log").read_text(errors="replace")[-1800:]
+            print(report["logTail"])
         raise
     finally:
         peer.stdin.close()

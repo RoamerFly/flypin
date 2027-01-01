@@ -12,14 +12,6 @@ static id attr(AXUIElementRef e, CFStringRef name) {
     return CFBridgingRelease(value);
 }
 
-static BOOL savePanel(pid_t pid) {
-    AXUIElementRef app=AXUIElementCreateApplication(pid);
-    id focus=attr(app,kAXFocusedUIElementAttribute);
-    CFRelease(app);
-    id value=attr((__bridge AXUIElementRef)focus,kAXValueAttribute);
-    return [value isKindOfClass:NSString.class] && [value hasPrefix:@"录屏-"];
-}
-
 static void mouse(CGEventType kind, CGPoint point) {
     CGEventRef e=CGEventCreateMouseEvent(NULL,kind,point,kCGMouseButtonLeft);
     CGEventSetFlags(e,0);
@@ -29,29 +21,98 @@ static void mouse(CGEventType kind, CGPoint point) {
     usleep(105000);
 }
 
-static void key(int code) {
+static void chord(int code,CGEventFlags flags) {
     for (int down=1;down>=0;down--) {
         CGEventRef e=CGEventCreateKeyboardEvent(NULL,(CGKeyCode)code,down);
-        CGEventSetFlags(e,0);
+        CGEventSetFlags(e,flags);
         CGEventPost(kCGHIDEventTap,e);
         CFRelease(e);
         usleep(68000);
     }
 }
 
+static void key(int code) { chord(code,0); }
+
+#ifndef FLYPIN_MISSING_ENCODER
+static NSString *panel(pid_t pid,NSString *action) {
+    AXUIElementRef app=AXUIElementCreateApplication(pid);
+    AXUIElementSetMessagingTimeout(app,.45);
+    id focus=attr(app,kAXFocusedUIElementAttribute);
+    id window=attr(app,kAXFocusedWindowAttribute);
+    CFRelease(app);
+    AXUIElementRef field=(__bridge AXUIElementRef)focus;
+    NSString *role=attr(field,kAXRoleAttribute) ?: @"none";
+    id raw=attr(field,kAXValueAttribute);
+    NSString *value=[raw isKindOfClass:NSString.class]?raw:@"";
+    NSString *directory=[NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"home/Movies"];
+    BOOL filename=[value hasPrefix:@"录屏-"] && ![value containsString:@"/"];
+    BOOL correct=[value.stringByStandardizingPath isEqual:directory.stringByStandardizingPath] ||
+                 [value.stringByStandardizingPath isEqual:[directory substringFromIndex:8]];
+    if ([action isEqual:@"state"]) {
+        NSMutableDictionary *state=[@{@"focus":role,@"filename":filename?value:@"",
+            @"pathMatches":@(correct),@"front":@(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==pid),
+            @"windowRole":attr((__bridge AXUIElementRef)window,kAXRoleAttribute)?:@"none"} mutableCopy];
+        // Only inspect FlyPin's editor feedback, never enumerate the file browser.
+        if ([attr((__bridge AXUIElementRef)window,kAXTitleAttribute) isEqual:@"剪辑录屏"]) {
+            NSMutableArray *todo=[NSMutableArray arrayWithObject:window],*messages=[NSMutableArray new];
+            for (int n=0;n<160 && todo.count;n++) {
+                id item=todo.lastObject;
+                [todo removeLastObject];
+                AXUIElementRef e=(__bridge AXUIElementRef)item;
+                NSString *kind=attr(e,kAXRoleAttribute);
+                if ([@[@"AXSheet",@"AXBrowser",@"AXTable",@"AXOutline",@"AXWindow"] containsObject:kind] && item!=window) continue;
+                if ([kind isEqual:@"AXStaticText"]) {
+                    id text=attr(e,kAXValueAttribute) ?: attr(e,kAXTitleAttribute);
+                    if ([text isKindOfClass:NSString.class] && [text length]>5 && [text length]<600)
+                        [messages addObject:text];
+                } else {
+                    NSArray *kids=attr(e,kAXChildrenAttribute);
+                    if ([kids isKindOfClass:NSArray.class]) [todo addObjectsFromArray:kids];
+                }
+            }
+            state[@"editorMessages"]=messages;
+        }
+        return [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:state options:0 error:nil]
+                                    encoding:NSUTF8StringEncoding];
+    }
+    if ([action isEqual:@"folder"]) {
+        if (!filename) return @"awaiting-save-field";
+        chord(5,kCGEventFlagMaskCommand|kCGEventFlagMaskShift);
+        return @"ok";
+    }
+    if ([action isEqual:@"path"]) {
+        if (filename || (![role isEqual:@"AXTextField"] && ![role isEqual:@"AXComboBox"])) return role;
+        AXError result=AXUIElementSetAttributeValue(field,kAXValueAttribute,(__bridge CFStringRef)directory);
+        if (result!=kAXErrorSuccess) return [NSString stringWithFormat:@"AXSetValue=%d",result];
+        chord(124,kCGEventFlagMaskCommand);
+        key(44); // A real trailing slash triggers NSSavePanel's path completion.
+        return @"ok";
+    }
+    if ([action isEqual:@"confirm"]) {
+        if (!correct) return @"awaiting-Movies";
+        key(36);
+        return @"ok";
+    }
+    if (!filename) return @"awaiting-save-field";
+    key(36);
+    return @"ok";
+}
+#endif
+
 static NSString *input(NSArray<NSString *> *a) {
     pid_t pid=a[1].intValue;
     NSRunningApplication *target=[NSRunningApplication runningApplicationWithProcessIdentifier:pid];
     if (!target || ![target.executableURL.lastPathComponent isEqual:@"FlyPin.Save"]) return @"no-process";
+#ifndef FLYPIN_MISSING_ENCODER
+    if ([a[0] isEqual:@"state"]) return panel(pid,a[0]);
+#endif
     if (NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=pid) {
         if ([a[0] isEqual:@"find"]) [target activateWithOptions:0];
         return @"background";
     }
-    if ([a[0] isEqual:@"save"]) {
-        if (!savePanel(pid)) return @"awaiting-save-field";
-        key(36);
-        return @"ok";
-    }
+#ifndef FLYPIN_MISSING_ENCODER
+    if ([@[@"folder",@"path",@"confirm",@"save"] containsObject:a[0]]) return panel(pid,a[0]);
+#endif
     NSArray *list=CFBridgingRelease(CGWindowListCopyWindowInfo(
         kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,kCGNullWindowID));
     NSString *title=@{@"picker":@"选择截图区域",@"options":@"录制选项",
