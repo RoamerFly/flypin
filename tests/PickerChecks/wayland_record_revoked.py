@@ -81,6 +81,8 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
     camera=os.getenv("CLOCK_CAMERA_UI")=="1"
     audio=os.getenv("FLYPIN_REVOKE_AUDIO_UI")=="1"
     resize=os.getenv("FLYPIN_WAYLAND_RESIZE_LIVE")=="1"
+    retry_loss=os.getenv("FLYPIN_RETRY_LOSS")=="1"
+    if retry_loss: assert resize and audio
     modal=os.getenv("FLYPIN_REVOKE_MODAL_UI")=="1"
     paused_question=os.getenv("FLYPIN_PAUSED_QUESTION")
     if paused_question:
@@ -259,6 +261,26 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
         wait(lambda:log.read_text().count("size=704x500")>=4,"704x500 on the original node",7)
         assert serial()==identity and active_links(node)==1 and cast[-1]=="OpenPipeWireRemote"
         assert readers()==[second_reader] and not emitted("audio resized")
+        if retry_loss:
+            # Stop only the local Pulse reader of this uncommitted attempt.
+            import signal
+            row,=pulse_list("source-outputs")
+            name=row["properties"]["media.name"]
+            pid=int(row["properties"]["application.process.id"])
+            assert row["index"]==second_reader and name.startswith("flypin-") and pid>1
+            fd=os.pidfd_open(pid)
+            try:
+                proc=Path("/proc")/str(pid)
+                parent=next(s.split()[1] for s in (proc/"status").read_text().splitlines() if s.startswith("PPid:"))
+                assert (proc/"exe").samefile("env/bin/ffmpeg")
+                assert (Path("/proc")/parent/"exe").samefile("env/recorder/FlyPin.Recording")
+                args=(proc/"cmdline").read_bytes().decode().split(chr(0))
+                assert args[args.index("-stream_name")+1]==name and args[args.index("-f")+1]=="pulse"
+                assert args[args.index("-i")+1]=="tone800.monitor" and args[-2]=="pipe:1"
+                signal.pidfd_send_signal(fd,signal.SIGTERM)
+            finally:
+                os.close(fd)
+            wait(lambda:emitted("monitor loss"),"loss pending during AUDIO_READY",5)
         unchanged()
         changed.touch(exist_ok=False)
     else:
@@ -294,6 +316,39 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
         else:
             bar=surface("controller")
             assert emitted("status 共享已结束，可停止并剪辑已录片段。")
+        if retry_loss:
+            assert emitted("audio resized") and not readers() and sealed.read_bytes()==original
+            unchanged()
+            before=log.read_text().count("size=800x500")
+            tmp.write_text("0")
+            tmp.replace(out/"source-mode")
+            wait(lambda:log.read_text().count("size=800x500")>=before+6,"restored size",8)
+            assert serial()==identity
+            press(bar,"resume")
+            wait(lambda:emitted("audio ready 3"),"fresh Pulse reader",10)
+            wait(lambda:sum(s.startswith("revoked running ") for s in lines())==2,"continued after resize",10)
+            settle(1.7)
+            assert len(readers())==1 and len(list(session.glob("*.part.mkv")))==1,lines()[-15:]
+            pause()
+            wait(lambda:sum(s.startswith("revoked native paused ") for s in lines())==2,"explicit pause after recovery",10)
+            move(1430,840)
+            settle(.3)
+            bar=locate(out,"sealed","recovered-paused",snap,settle)
+            second,=session.glob("clip-000001-*.mkv")
+            extra=int(second.stem.split("-")[-1])
+            assert extra>=12 and not readers() and active_links(node)==1
+            assert sealed.read_bytes()==original and sealed.stat().st_mtime_ns==modified
+            second_result=verify(out,second,extra,audio=True)
+            press(bar,"stop")
+            editor=surface("editor")
+            assert not chooser and not movie.exists() and sealed.read_bytes()==original
+            press(editor,"export")
+            wait(lambda:emitted("editor closed") and "Close" in cast and movie.exists() and not session.exists(),
+                 "export both sealed clips",22)
+            assert chooser==["SaveFile"] and active_links(node)==0
+            timestamps(movie,count+extra)
+            return (f"F09-15 cancelled audio setup after source loss and resize, explicit retry, "
+                    f"original unchanged {original_result}, resumed {second_result}, {verify(out,movie,count+extra,audio=True)}")
         clip,=session.glob("*.mkv")
         expected=int(re.fullmatch(r"clip-000000-(\d{10})\.mkv",clip.name).group(1))
         assert expected>=8 and not chooser and not movie.exists()

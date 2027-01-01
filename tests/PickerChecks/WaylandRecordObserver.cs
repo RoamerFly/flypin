@@ -15,9 +15,18 @@ namespace FlyPin.Desktop;
 internal sealed partial class RegionPicker
 {
     private static int audioStarts;
+    internal static void ObserveMonitorLoss()
+    {
+        if (Environment.GetEnvironmentVariable("FLYPIN_RETRY_LOSS")=="1") Log("revoked monitor loss");
+    }
     internal static async Task ObserveAudioReady(CancellationToken revoked)
     {
         int number = Interlocked.Increment(ref audioStarts);
+        if (number==3 && !revoked.IsCancellationRequested && Environment.GetEnvironmentVariable("FLYPIN_RETRY_LOSS")=="1")
+        {
+            Log("revoked audio ready 3");
+            return;
+        }
         if (number>2 || revoked.IsCancellationRequested)
             throw new IOException("Unexpected audio startup");
         Log("revoked audio ready "+number);

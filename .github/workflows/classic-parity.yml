@@ -907,6 +907,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Private desktop manual-cues
         env:
+          FLYPIN_RETRY_LOSS: ${{ contains(github.event.head_commit.message, '[retry-loss]') && '1' || '0' }}
           FLYPIN_REVOKE_AUDIO_UI: ${{ contains(github.event.head_commit.message, '[revoke-audio-ui]') && '1' || '0' }}
           FLYPIN_WAYLAND_RESIZE_LIVE: ${{ contains(github.event.head_commit.message, '[resize-audio-ui]') && '1' || '0' }}
           FLYPIN_PENDING_RING: ${{ contains(github.event.head_commit.message, '[pending-ring]') && '1' || '0' }}

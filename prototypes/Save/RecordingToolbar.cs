@@ -944,6 +944,9 @@ internal static class RecordingToolbar
                                     (e.Data == "MONITOR_DISCONNECTED" && (source & 1) != 0))
                                 {
                                     lossPending = true;
+#if FLYPIN_WAYLAND_CAMERA_OBSERVER
+                                    if (e.Data=="MONITOR_DISCONNECTED") RegionPicker.ObserveMonitorLoss();
+#endif
                                     if (recording && !busy) Handle(false);
                                     else liveQuestion?.Cancel();
                                 }

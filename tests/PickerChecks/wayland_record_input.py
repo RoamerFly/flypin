@@ -450,7 +450,8 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                                          cx,cy,move,click,wait,settle,snap,observed,pause if paused else None,key)
                     ending=["Close"] if os.getenv("FLYPIN_WAYLAND_RESIZE_LIVE")=="1" else ["Closed","Close"]
                     assert cast==expected+ending and requested==[True],(cast,requested)
-                    assert actions==["CreateSession","BindShortcuts","F1"]+(["F1"] if paused else []),actions
+                    expected_pauses=2 if os.getenv("FLYPIN_RETRY_LOSS")=="1" else int(paused)
+                    assert actions==["CreateSession","BindShortcuts","F1"]+["F1"]*expected_pauses,actions
                     return detail
                 if name in ("record-monitor","record-gnome-ink"):
                     from wayland_monitor_input import check_monitor
