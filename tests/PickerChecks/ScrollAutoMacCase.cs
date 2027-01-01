@@ -20,7 +20,7 @@ public partial class SaveWindow
         string rid=Env("RID")??"", mode=Env("FLYPIN_SCROLL_AUTO_MAC")??"";
         if (!OperatingSystem.IsMacOS() || Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
             Env("RUNNER_OS")!="macOS" || Env("FLYPIN_CHECK_INCREMENT")!="scroll-auto-mac" ||
-            rid is not ("osx-arm64" or "osx-x64") || mode is not ("up" or "down" or "left") ||
+            rid is not ("osx-arm64" or "osx-x64") || mode is not ("up" or "down" or "left" or "covered") ||
             Root!=Path.Combine(Env("GITHUB_WORKSPACE")!,"artifacts","parity",rid,"scroll-auto-"+mode) ||
             app.MainWindow!=this || IsVisible || !workbench || tray!=null || canReactivate || capturing ||
             registered.Count!=0 || scrollController!=null || Portable.Data!=Path.Combine(Root,"env","data") ||
@@ -75,6 +75,41 @@ public partial class SaveWindow
                 return await DesktopCapture.Grab(box,true,ct);
             }
             await Task.Delay(390,token);
+            if (mode=="covered")
+            {
+                if (Target("bind",center).Window!=number) throw new IOException("Wrong test document");
+                using var wheel=new MacScrollWheel(center);
+                var cover=new Window { WindowDecorations=WindowDecorations.None,ShowInTaskbar=false,
+                    WindowStartupLocation=WindowStartupLocation.Manual,Width=200,Height=100,
+                    Position=new PixelPoint(center.X-100,center.Y-50),Topmost=true };
+                int stray=0;
+                cover.AddHandler(InputElement.PointerWheelChangedEvent,(_,_)=>stray++,Avalonia.Interactivity.RoutingStrategies.Tunnel);
+                try
+                {
+                    cover.Show();
+                    await InkUndoCase.Until(()=>!Receiver(center) && cover.IsActive,"cover active",token);
+                    await Task.Delay(320,token);
+                    Layers("covered",center);
+                    bool rejected=false;
+                    try { wheel.Step(false,1); }
+                    catch (IOException ex) when (ex.Message.Contains("遮挡")) { rejected=true; }
+                    Check(rejected,"F06-07 covered center rejected");
+                    await Task.Delay(400,token);
+                }
+                finally { cover.Close(); }
+                await InkUndoCase.Until(()=>Receiver(center),"original visible again",token);
+                bool latched=false;
+                try { wheel.Step(false,1); }
+                catch (IOException ex) when (ex.Message.Contains("已停止")) { latched=true; }
+                await Task.Delay(520,token);
+                Check(latched && stray==0 && !peer.HasExited &&
+                    !Directory.EnumerateFiles(Root,"app-event-*").Any() && !File.Exists(Mark("wheel-1")),
+                    "F06-07 no input on cover or original, no implicit resume");
+                File.WriteAllText(Mark("stop"),"");
+                await peer.WaitForExitAsync().WaitAsync(token);
+                Check(peer.ExitCode==0,"F06-07 receiver closed");
+                return;
+            }
             Layers("before-capture",center);
             using var seed=await Read(token) ?? throw new IOException("Missing document seed");
             Layers("after-capture",center);
