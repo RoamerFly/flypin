@@ -2354,11 +2354,12 @@ jobs:
             || contains(github.event.head_commit.message, '[x11-quick-mix-loss]') && 'x11-quick-mix-loss'
             || contains(github.event.head_commit.message, '[x11-output-stop]') && 'x11-output-stop'
             || contains(github.event.head_commit.message, '[x11-pulse-stop]') && 'x11-pulse-stop'
+            || contains(github.event.head_commit.message, '[retake-audio-race]') && 'retake-audio-race'
             || 'paused-loss' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends pulseaudio pulseaudio-utils xvfb xauth openbox
-          dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/audio-reconnect" -c Release -p:NuGetAudit=false
+          dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/audio-reconnect" -c Release -p:NuGetAudit=false -p:FlyPinDiagnostics=${{ contains(github.event.head_commit.message, '[retake-audio-race]') && 'true' || 'false' }}
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/audio-reconnect" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandAudioReconnect.targets"
           /usr/bin/python3 -Bu tests/PickerChecks/wayland_audio_reconnect.py "$PWD/artifacts/audio-reconnect/bin/FlyPin.Save/release" "$RECORDING_CASE"
       - uses: actions/upload-artifact@v6

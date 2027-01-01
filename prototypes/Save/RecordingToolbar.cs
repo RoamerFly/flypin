@@ -775,6 +775,7 @@ internal static class RecordingToolbar
             if (child == null)
             {
                 var info = RecordingCommand(replacement ?? session,target,region,feed != null);
+                if (replacement != null && source != 0) info.Environment["FLYPIN_REPLACING_AUDIO"]="1";
 #if FLYPIN_WAYLAND_CAMERA_OBSERVER
                 if (replacement != null && Environment.GetEnvironmentVariable("FLYPIN_RETAKE_RACE")=="1")
                     info.Environment["FLYPIN_TEST_DELAY_REPLACEMENT"]="1";
@@ -1011,7 +1012,7 @@ internal static class RecordingToolbar
                 // The first encoder frame can arrive after a grant has
                 // ended, or contain cached pixels from before a resize.
                 if (initialSizeGeneration != Volatile.Read(ref resizeGeneration)) resized = true;
-                if (resized || ShareEnded() || layoutInterrupted || layoutLost || completed.Task.IsCompleted)
+                if (lossPending || resized || ShareEnded() || layoutInterrupted || layoutLost || completed.Task.IsCompleted)
                 {
                     Volatile.Write(ref audioSegment,null);
                     windowsControls?.ReleaseProtection(bar);
@@ -1215,11 +1216,14 @@ internal static class RecordingToolbar
                     // input must not leave a worker bound to the empty take.
                     await CloseWorker(true);
                     RecordingDraft.RemoveUncommittedTake(replacement);
+                    bool inputInterrupted = lossPending;
+                    lossPending = false;
                     owner.PauseSharedScreen = null;
                     pauseRequested = false;
                     pauseKey?.Dispose();
                     pauseKey = null;
                     if (!bar.IsVisible) await ShowController(true);
+                    if (inputInterrupted) Display();
                     if (layoutInterrupted || layoutLost)
                     {
                         // OnLayout deferred the move while the candidate was

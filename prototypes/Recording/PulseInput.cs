@@ -18,6 +18,13 @@ internal sealed class PulseInput : IAsyncDisposable
     private readonly Task pump;
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Task Ready => ready.Task;
+    private volatile bool interrupted;
+    internal bool Interrupted => interrupted;
+    private void ReportDisconnect()
+    {
+        interrupted = true;
+        Console.Error.WriteLine(Channel + "_DISCONNECTED");
+    }
     // The capture and mixer clocks are independent. Keep two spare 20 ms
     // blocks for delivery jitter, including after a device reconnect.
     private const int StartBlocks = 3;
@@ -125,7 +132,7 @@ internal sealed class PulseInput : IAsyncDisposable
             // No automatic substitute. The UI seals this segment and
             // only an explicit Continue may open the selected ID again.
             if (!ready.TrySetException(new IOException(route == null ? "无法打开所选麦克风。" : "无法打开所选播放设备。",error)))
-                Console.Error.WriteLine(Channel + "_DISCONNECTED");
+                ReportDisconnect();
         }
     }
 
@@ -189,7 +196,7 @@ internal sealed class PulseInput : IAsyncDisposable
                 }
                 watch.Cancel();
                 if (watcher != null) await watcher;
-                if (initial || connected) Console.Error.WriteLine(Channel + "_DISCONNECTED");
+                if (initial || connected) ReportDisconnect();
                 initial = false;
                 connected = false;
                 lock (samples) { samples.Reset(); playing = false; }

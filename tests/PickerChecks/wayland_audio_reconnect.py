@@ -333,6 +333,57 @@ def seat(stack,out,loss,x11,output,manual,quick):
             witness_before=guard.stat().st_size//2
     else:
         assert not routes(),"premature capture"
+    if sys.argv[-1]=="retake-audio-race":
+        import hashlib
+        assert loss and x11 and not (output or manual or quick)
+        ready=home/"retake-audio-ready"
+        assert not ready.exists()
+        Path("request-pause").touch()
+        wait(lambda:Path("manual-paused").is_file() and Path("manual-paused").stat().st_size>0,"original pause")
+        clip,=root.glob(".FlyPin-*/clip-*.mkv")
+        assert clip.name==Path("manual-paused").read_text() and not routes() and sources()==initial
+        digest=hashlib.sha256(clip.read_bytes()).hexdigest()
+        stamp=clip.stat().st_mtime_ns
+        Path("request-retake").touch()
+        wait(ready.is_file,"replacement first encoded frame")
+        candidate,=[p for p in root.glob(".FlyPin-*") if p!=clip.parent]
+        pending,=candidate.glob("pending-*.part.mkv")
+        assert pending.is_file() and routes()==active and sources()==initial
+        assert clip.stat().st_mtime_ns==stamp and hashlib.sha256(clip.read_bytes()).hexdigest()==digest
+        # The module ID came from this seat's own private remap-source call.
+        assert pulse.poll() is None and socket.is_socket() and socket.resolve(strict=True)==socket
+        ctl("unload-module",selected)
+        wait(lambda:selected_source not in sources(),"detach named mic before RECORDING",2)
+        age=(time.time_ns()-ready.stat().st_mtime_ns)/1_000_000
+        assert 0<=age<3000,("missed replacement window",age)
+        Path("removed").touch()
+        wait(lambda:Path("paused").is_file() and Path("paused").stat().st_size>0,"retry and Stop on original controller")
+        assert not candidate.exists() and list(root.glob(".FlyPin-*"))==[clip.parent]
+        assert not routes() and sources()=={default_source:initial[default_source]}
+        assert list(clip.parent.glob("*.mkv"))==[clip] and Path("paused").read_text()==clip.name
+        unchanged=watch_sealed(stack,clip)
+        Path("stop-original").touch()
+        wait(Path("editing").is_file,"original in editor",15)
+        segments=tuple(map(int,Path("segments.txt").read_text().split()))
+        assert segments==(int(clip.stem.split("-")[2]),),segments
+        reference=[]
+        original=decode(shutil.copy2(clip,out/clip.name),segments,reference=reference)
+        assert clip.stat().st_mtime_ns==stamp and hashlib.sha256(clip.read_bytes()).hexdigest()==digest
+        unchanged()
+        assert witness.poll() is None and not routes() and not Path("named.mp4").exists()
+        samples=array.array("h",guard.read_bytes())
+        control=levels(samples,len(samples)//4000)
+        assert len(samples)>=48000 and control[0][1]>=1000 and control[1][1]<300,control
+        Path("verified").touch()
+        assert app.wait(timeout=24)==0 and Path("step.txt").read_text()=="done"
+        assert not list(root.glob(".FlyPin-*")) and not routes() and all(p.poll() is None for p in players)
+        report=decode(shutil.copy2("named.mp4",out/"named.mp4"),segments,reference=reference)
+        text=(f"X11 selected mic removed {age:.1f} ms after replacement initial frame before RECORDING. "
+              f"Original SHA256 {digest} and mtime unchanged, candidate removed, same controls, retry enabled, "
+              f"Stop and edit with mic absent. Default witness {control}. Original: {original}. Export: {report}.")
+        (out/"result.txt").write_text(text+"\n")
+        print("::notice title=X11 F09-15 retake microphone::"+text)
+        return
     if sys.argv[-1]=="x11-pulse-stop":
         import hashlib
         assert loss and x11 and not (output or manual or quick)
@@ -608,7 +659,7 @@ if __name__=="__main__":
     if not (__debug__ and sys.platform=="linux" and os.geteuid() and os.getenv("RUNNER_ENVIRONMENT")=="github-hosted"
             and os.getenv("GITHUB_ACTIONS")=="true"):
         sys.exit("Requires a disposable GitHub-hosted Linux runner")
-    x11=sys.argv[-1] in ("x11-loss","x11-output-stop","x11-quick-mix-loss","x11-pulse-stop")
+    x11=sys.argv[-1] in ("x11-loss","x11-output-stop","x11-quick-mix-loss","x11-pulse-stop","retake-audio-race")
     output=sys.argv[-1] in ("output-loss","x11-output-stop")
     manual=sys.argv[-1]=="paused-loss"
     quick=sys.argv[-1] in ("quick-mix-loss","x11-quick-mix-loss")

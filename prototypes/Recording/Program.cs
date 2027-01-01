@@ -162,6 +162,7 @@ if (selectedAudio)
     }
 }
 bool audio = monitor || mic;
+bool replacingAudio = audio && Environment.GetEnvironmentVariable("FLYPIN_REPLACING_AUDIO") == "1";
 PulseInput? microphone = null, systemSound = null;
 byte[]? pulseRemainder = null, microphoneRemainder = null;
 bool muted = false;
@@ -656,6 +657,41 @@ try
                 await Task.Delay(2500);
             }
 #endif
+#if WINDOWS_AUDIO && FLYPIN_DIAGNOSTICS
+            if (pattern && windowsAudio != null && Environment.GetEnvironmentVariable("FLYPIN_TEST_LOST_ON_RETAKE")=="1")
+            {
+                windowsAudio.Simulate(false, null);
+                await Task.Delay(1050);
+            }
+#endif
+            if (replacingAudio)
+            {
+                replacingAudio = false;
+#if FLYPIN_DIAGNOSTICS
+                if (OperatingSystem.IsLinux() && selection.Mic != null &&
+                    Environment.GetEnvironmentVariable("FLYPIN_TEST_AUDIO_RACE")=="1" &&
+                    Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted" &&
+                    Environment.GetEnvironmentVariable("HOME") is string testHome)
+                {
+                    using (File.Open(Path.Combine(testHome,"retake-audio-ready"),FileMode.CreateNew,FileAccess.Write)) { }
+                    await Task.Delay(3000);
+                }
+#endif
+                // stderr notifications and the stdout start reply travel on
+                // different pipes. Reject the uncommitted take at the source
+                // even if the UI hasn't yet received a disconnect notification.
+                bool interrupted = macMic?.Disconnected == true ||
+                    selection.Mic != null && microphone?.Interrupted == true ||
+                    selection.Output != null && systemSound?.Interrupted == true;
+#if WINDOWS_AUDIO
+                interrupted |= windowsAudio?.Interrupted == true;
+#endif
+                if (interrupted)
+                {
+                    Console.WriteLine("NO_AUDIO_DEVICE");
+                    return 3;
+                }
+            }
             Console.WriteLine("RECORDING");
         }
 #if WINDOWS_AUDIO && FLYPIN_DIAGNOSTICS

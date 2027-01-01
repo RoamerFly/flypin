@@ -19,7 +19,9 @@ public partial class SaveWindow
         ProfileTestDesktop.Require();
         string? route=Environment.GetEnvironmentVariable("FLYPIN_MANUAL_AUDIO_WIN");
         bool camera=route=="retake-camera";
-        if (route is not ("resume" or "edit" or "retake" or "retake-resume" or "retake-success" or "retake-camera" or "retake-ink") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
+        bool lost=route=="retake-lost";
+        if (route is not ("resume" or "edit" or "retake" or "retake-resume" or "retake-success" or "retake-camera" or "retake-ink" or "retake-lost") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
+            Environment.GetEnvironmentVariable("FLYPIN_TEST_LOST_ON_RETAKE")!=null ||
             camera && (Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA")!="1" ||
                 Environment.GetEnvironmentVariable("FLYPIN_CAMERA_DROP")!=null) ||
             canReactivate || tray!=null || source!=null || TestRecordDialog || capturing || editingVideo ||
@@ -31,9 +33,9 @@ public partial class SaveWindow
             throw new IOException("Requires a manual audio retry or retake route on an isolated Windows diagnostics pattern worker");
         bool replaceTake=camera || route=="retake-success";
         bool ink=route=="retake-ink";
-        bool resume=ink || route is "resume" or "retake-resume", retake=ink || replaceTake || route is "retake" or "retake-resume";
+        bool resume=ink || route is "resume" or "retake-resume", retake=ink || replaceTake || lost || route is "retake" or "retake-resume";
         string tag="F09-15 manual pause "+route;
-        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(ink || camera ? 25 : 15));
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(ink || camera || lost ? 25 : 15));
         var token=limit.Token;
         string target=Directory.CreateDirectory(Path.Combine(Root,"manual-"+route)).FullName;
         string movie=Path.Combine(target,"after-retry.mp4");
@@ -133,7 +135,9 @@ public partial class SaveWindow
         RecordingToolbar.RefusePatternResume=()=>
         {
             starts++;
-            if (!replaceTake) return starts==1 || !resume;
+            // Let this worker actually encode its first frame and report
+            // MIC_DISCONNECTED before acknowledging the new take.
+            if (!replaceTake && !lost) return starts==1 || !resume;
             Check(File.ReadAllBytes(firstClip).SequenceEqual(before) && File.GetLastWriteTimeUtc(firstClip)==originalTime,
                 tag+" original bytes retained at new worker start");
             return false;
@@ -151,6 +155,7 @@ public partial class SaveWindow
                     Check(question.Owner==original && starts==0 && File.ReadAllBytes(firstClip).SequenceEqual(before),
                         tag+" no replacement before confirmation");
                     if (camera) Environment.SetEnvironmentVariable("FLYPIN_CAMERA_DROP","missing");
+                    if (lost) Environment.SetEnvironmentVariable("FLYPIN_TEST_LOST_ON_RETAKE","1");
                     Press(question.GetVisualDescendants().OfType<Button>().Single(b=>Equals(b.Content,"重录")));
                     await Wait(()=>!question.IsVisible,"retake prompt closed");
                     if (replaceTake)
@@ -184,6 +189,7 @@ public partial class SaveWindow
                 else Press(Find("继续")!);
                 await Wait(()=>starts==attempt && Status()?.StartsWith("所选音源不可用")==true &&
                     Find("继续")!=null && Find("停止并剪辑")!=null,"retry "+attempt);
+                if (lost) Environment.SetEnvironmentVariable("FLYPIN_TEST_LOST_ON_RETAKE",null);
                 Check(Bar()==original && Status()!.Contains("重连后点继续，也可停止并剪辑") &&
                     Find("暂停")==null && !app.Windows.OfType<RecordingOptions>().Any(w=>w.IsVisible) &&
                     Clips().SequenceEqual([firstClip]) && File.ReadAllBytes(firstClip).SequenceEqual(before) &&
@@ -230,6 +236,7 @@ public partial class SaveWindow
         }
         finally
         {
+            if (lost) Environment.SetEnvironmentVariable("FLYPIN_TEST_LOST_ON_RETAKE",null);
             if (camera) Environment.SetEnvironmentVariable("FLYPIN_CAMERA_DROP",null);
             RecordingToolbar.RefusePatternResume=null;
         }

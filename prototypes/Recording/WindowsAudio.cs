@@ -114,6 +114,7 @@ internal sealed class WindowsAudio : IAsyncDisposable
         private Input? current;
         private volatile bool muted;
         private volatile string? simulated = "A";
+        internal volatile bool Interrupted;
 
         internal Route(bool system, bool synthetic, bool muted, string? selected)
         {
@@ -198,7 +199,11 @@ internal sealed class WindowsAudio : IAsyncDisposable
                 next?.Suppress(muted);
                 current = next;
             }
-            if (next == null) Console.Error.WriteLine(system ? "MONITOR_DISCONNECTED" : "MIC_DISCONNECTED");
+            if (next == null)
+            {
+                Interrupted = true;
+                Console.Error.WriteLine(system ? "MONITOR_DISCONNECTED" : "MIC_DISCONNECTED");
+            }
             else if (previous == null) Console.Error.WriteLine(system ? "MONITOR_CONNECTED" : "MIC_CONNECTED");
             else if (system) Console.Error.WriteLine("MONITOR_CHANGED");
             // A driver can fail while releasing an unplugged endpoint. Keep
@@ -215,6 +220,7 @@ internal sealed class WindowsAudio : IAsyncDisposable
     private readonly CancellationTokenSource stop = new();
     private readonly NamedPipeServerStream pipe;
     private readonly Route? system, mic;
+    internal bool Interrupted => system?.Interrupted == true || mic?.Interrupted == true;
     private readonly Task pump, watcher;
     // FFmpeg stops on a whole video frame. Retain only the already-mixed
     // fraction that won't fit in that frame, never samples from the pause.

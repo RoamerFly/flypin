@@ -15,7 +15,7 @@ namespace FlyPin.Desktop;
 // controls, microphone capture and export are all normal production code.
 internal sealed class WaylandAudioReconnect : Application
 {
-    private static bool loss,x11,output,manual,quick,pipewire,pulseStop;
+    private static bool loss,x11,output,manual,quick,pipewire,pulseStop,retakeRace;
     private static bool VirtualDisplay(string home)
     {
         var display=Environment.GetEnvironmentVariable("DISPLAY");
@@ -35,7 +35,8 @@ internal sealed class WaylandAudioReconnect : Application
     {
         static string? Env(string key)=>Environment.GetEnvironmentVariable(key);
         pulseStop=args is ["x11-pulse-stop"];
-        x11=pulseStop || args is ["x11-loss" or "x11-output-stop" or "x11-quick-mix-loss"];
+        retakeRace=args is ["retake-audio-race"];
+        x11=pulseStop || retakeRace || args is ["x11-loss" or "x11-output-stop" or "x11-quick-mix-loss"];
         output=args is ["output-loss" or "x11-output-stop"];
         manual=args is ["paused-loss"];
         quick=args is ["quick-mix-loss" or "x11-quick-mix-loss"];
@@ -77,7 +78,7 @@ internal sealed class WaylandAudioReconnect : Application
                         Width=1600,Height=1000,Background=Brushes.Blue };
                     page.Show();
                 }
-                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page,output,manual,quick,pipewire,pulseStop); }
+                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page,output,manual,quick,pipewire,pulseStop,retakeRace); }
                 finally { page?.Close(); }
                 app.Shutdown(0);
             }
@@ -117,7 +118,7 @@ public partial class SaveWindow
     }
 
     internal async Task CheckAudioReconnect(IClassicDesktopStyleApplicationLifetime app,CancellationToken token,bool loss,
-        Window? page,bool output,bool manual,bool quick,bool pipewire,bool pulseStop)
+        Window? page,bool output,bool manual,bool quick,bool pipewire,bool pulseStop,bool retakeRace)
     {
         static void Step(string step)=>File.WriteAllText("step.txt",step);
         static void Check(bool ok,string reason)
@@ -335,7 +336,7 @@ public partial class SaveWindow
                 if (count==1 || pipewire)
                 {
                     Check(editor.Title=="剪辑录屏" && editor.ClientSize.Width>0 && !bar.IsVisible,"missing clip editor");
-                    Step(pipewire?"inspect two sealed PipeWire clips":pulseStop?"inspect sealed clip with Pulse offline":
+                    Step(retakeRace?"inspect original after failed retake":pipewire?"inspect two sealed PipeWire clips":pulseStop?"inspect sealed clip with Pulse offline":
                         "inspect single sealed clip in editor without reconnecting playback");
                     File.WriteAllText("editing","");
                     await Wait(()=>File.Exists(pipewire?"clips-checked":"verified"));
@@ -355,6 +356,50 @@ public partial class SaveWindow
             string paused=manual?"所选音源不可用 · 重连后点继续，也可停止并剪辑":"音频设备中断 · 重连后点继续，也可停止并剪辑";
             Step(manual?"request manual pause before removal":"detach during recording");
             File.WriteAllText("selected","");
+            if (retakeRace)
+            {
+                Step("pause original, confirm replacement with the same selected microphone");
+                await Wait(()=>File.Exists("request-pause"));
+                Check(Controller()==bar && Recording() && HasCommand("pause","暂停"),"not recording before pause");
+                Click(Command("pause"));
+                await Wait(()=>Status().StartsWith("已暂停") && HasCommand("pause","继续"));
+                first=SealedClips(1).Single();
+                digest=Hash(first);
+                var stamp=File.GetLastWriteTimeUtc(first);
+                page!.Background=Brushes.Magenta;
+                await Task.Delay(320,token);
+                await VerifyDesktop(SKColors.Magenta);
+                File.WriteAllText("manual-paused",Path.GetFileName(first));
+                await Wait(()=>File.Exists("request-retake"));
+                Click(Command("restart"));
+                Window? Confirmation()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="重新录制");
+                await Wait(()=>Confirmation()?.ClientSize.Width>0);
+                var question=Confirmation()!;
+                Check(question.Owner==bar && Hash(first)==digest,"old take lost before confirmation");
+                Step("remove selected microphone during replacement acknowledgement window");
+                Environment.SetEnvironmentVariable("FLYPIN_TEST_AUDIO_RACE","1");
+                try
+                {
+                    Click(question.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="重录"));
+                    await Wait(()=>File.Exists("removed"));
+                    await Wait(()=>
+                    {
+                        Check(!Recording() && File.Exists(first),"replacement committed despite input loss");
+                        return Status()=="所选音源不可用 · 重连后点继续，也可停止并剪辑" &&
+                            HasCommand("pause","继续") && HasCommand("stop","停止并剪辑");
+                    });
+                }
+                finally { Environment.SetEnvironmentVariable("FLYPIN_TEST_AUDIO_RACE",null); }
+                Check(Controller()==bar && Visible<RecordingOptions>()==null && !File.Exists(movie) &&
+                    SealedClips(1).Single()==first && Hash(first)==digest && File.GetLastWriteTimeUtc(first)==stamp &&
+                    Directory.GetDirectories(temp,".FlyPin-*").Single()==Path.GetDirectoryName(first),
+                    "original take or retry controls changed after microphone loss");
+                File.WriteAllText("paused",Path.GetFileName(first));
+                await Wait(()=>File.Exists("stop-original"));
+                await StopAndExport(1);
+                Step("done");
+                return;
+            }
             if (pipewire)
             {
                 Step("PipeWire: mute live microphone before playback loss");
