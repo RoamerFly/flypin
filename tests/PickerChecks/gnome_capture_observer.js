@@ -16,12 +16,12 @@ export default class CaptureObserver extends Extension {
             this._pointer.notify_absolute_motion(now, a, b);
         } else if (op === 'button') {
             this._pointer.notify_button(now, 1, a ? Clutter.ButtonState.PRESSED : Clutter.ButtonState.RELEASED);
-        } else if (op === 'wheel' && [4,5].includes(a)) {
+        } else if (op === 'wheel' && [4,5,6,7].includes(a)) {
             // Mutter's nested X11 backend converts these into UNKNOWN axis
             // events, which it then discards for Wayland clients. Use a real
             // virtual wheel on the private native backend instead.
-            this._pointer.notify_discrete_scroll(now, a === 5 ? Clutter.ScrollDirection.DOWN :
-                Clutter.ScrollDirection.UP, Clutter.ScrollSource.WHEEL);
+            this._pointer.notify_discrete_scroll(now, [Clutter.ScrollDirection.UP, Clutter.ScrollDirection.DOWN,
+                Clutter.ScrollDirection.LEFT, Clutter.ScrollDirection.RIGHT][a-4], Clutter.ScrollSource.WHEEL);
         } else if (op === 'key' && ['F1','F6','F11','Escape','Home','Return','z'].includes(a)) {
             this._keyboard.notify_keyval(now, Clutter['KEY_' + a],
                 b ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED);

@@ -183,7 +183,8 @@ internal class Program : Application
             return view;
         }
         using var seed=View(frame);
-        var page=new ScrollSession(seed,false);
+        bool horizontal=Environment.GetEnvironmentVariable("FLYPIN_TEST_SIDE")=="1";
+        var page=new ScrollSession(seed,horizontal);
         async Task<int> Delta()
         {
             await Task.Delay(340,cancel);
@@ -206,7 +207,7 @@ internal class Program : Application
             direction=Math.Sign(shift);
             if (direction!=(action=="down"?1:-1)) throw new IOException("Unexpected manual direction");
         }
-        using var driver=new ScrollDriver(rect,size,rect,session,false,direction,cancel);
+        using var driver=new ScrollDriver(rect,size,rect,session,horizontal,horizontal?1:direction,cancel);
         int idle=0;
         for (int i=0;i<10;i++)
         {
@@ -215,7 +216,7 @@ internal class Program : Application
             idle=shift==0?idle+1:0;
             var reason=driver.Observe(shift);
             Console.WriteLine($"step={i} delta={shift} idle={idle} length={page.Length} {reason}");
-            if (shift>0 || i==0 && shift==0 || (reason!=null)!=(idle==3)) throw new IOException("Endpoint mismatch");
+            if ((horizontal?shift<0:shift>0) || i==0 && shift==0 || (reason!=null)!=(idle==3)) throw new IOException("Endpoint mismatch");
             if (i==0) await Signal("focus");
             if (reason!=null) return;
         }

@@ -757,7 +757,7 @@ jobs:
           cc -std=gnu11 -O2 -pthread -fPIC -shared -Wl,-z,defs,-z,relro,-z,now -o "$PWD/artifacts/focus/bin/FlyPin.Save/release/libflypin-portal.so" prototypes/Save/portal_video.c $(pkg-config --cflags --libs libpipewire-0.3)
           dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false
           echo '::notice::probe GNOME desktop'
-          /usr/bin/python3 -Bu tests/PickerChecks/gnome_cast_live.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" wheel-edge 2> "$RUNNER_TEMP/gnome-errors" || {
+          /usr/bin/python3 -Bu tests/PickerChecks/gnome_cast_live.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" wheel-side 2> "$RUNNER_TEMP/gnome-errors" || {
             echo "::error::$(tail -c 720 "$RUNNER_TEMP/gnome-errors" | tr '\n' ' ')"
             exit 1
           }

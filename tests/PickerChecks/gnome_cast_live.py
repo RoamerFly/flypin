@@ -12,7 +12,8 @@ import time
 
 import wayland_gnome_input as gnome
 
-WHEEL_CASES = ("wheel-cancel","wheel-grant","wheel-edge")
+EDGE_CASES = ("wheel-edge","wheel-side")
+WHEEL_CASES = ("wheel-cancel","wheel-grant",*EDGE_CASES)
 PIN_CASES = ("minimize", "minimize-freeze")
 
 
@@ -41,7 +42,8 @@ def launch(binary, mode):
             (app/"env/bin").mkdir(parents=True)
             shutil.copy2(binary/"libflypin-portal.so", app/"env/bin")
             env["FLYPIN_TEST_WHEEL"]="1"
-            if mode=="wheel-edge":env["FLYPIN_TEST_EDGE"]="1"
+            if mode in EDGE_CASES:env["FLYPIN_TEST_EDGE"]="1"
+            if mode=="wheel-side":env["FLYPIN_TEST_SIDE"]="1"
         elif mode in PIN_CASES:
             (app/"env/bin").mkdir(parents=True)
             shutil.copy2(binary/"libflypin-portal.so", app/"env/bin")
@@ -81,7 +83,7 @@ def seat(stack, out):
     assert home.parent == Path(os.environ["RUNNER_TEMP"]) and Path.cwd() == home/"FlyPin"
     assert os.environ.pop("WAYLAND_DISPLAY") == "flypin-test"
     shell_env = gnome.profile(os.environ.copy(), out, resident=True)
-    if out.name in PIN_CASES or out.name=="wheel-edge":
+    if out.name in PIN_CASES or out.name in EDGE_CASES:
         shell_env["FLYPIN_GNOME_CAST_PEER"] = str(os.getpid())
     extension = home/"data/gnome-shell/extensions/geometry@flypin"
     extension.mkdir()
@@ -171,23 +173,25 @@ def seat(stack, out):
         cr.paint()
         painted[:] = color
         return True
+    sideways=out.name=="wheel-side"
     received=[]
     changes=[]
-    if out.name in ("wheel-grant","wheel-edge"):
+    if out.name in ("wheel-grant",*EDGE_CASES):
         from gi.repository import Gdk
         viewport=Gtk.ScrolledWindow()
         viewport.set_policy(Gtk.PolicyType.EXTERNAL,Gtk.PolicyType.EXTERNAL)
         content=Gtk.DrawingArea()
-        if out.name=="wheel-edge":
+        if out.name in EDGE_CASES:
             from gi.repository import GdkPixbuf
             import random
-            data=GLib.Bytes.new(random.Random(93).randbytes(320*460*3))
-            pixels=GdkPixbuf.Pixbuf.new_from_bytes(data,GdkPixbuf.Colorspace.RGB,False,8,320,460,960)
+            w,h=(580,200) if sideways else (320,460)
+            data=GLib.Bytes.new(random.Random(93).randbytes(w*h*3))
+            pixels=GdkPixbuf.Pixbuf.new_from_bytes(data,GdkPixbuf.Colorspace.RGB,False,8,w,h,w*3)
             def draw_page(_,cr):
                 Gdk.cairo_set_source_pixbuf(cr,pixels,0,0)
                 cr.paint()
                 return True
-            content.set_size_request(320,460)
+            content.set_size_request(w,h)
             content.connect("draw",draw_page)
         else:
             content.set_size_request(2600,2200)
@@ -207,9 +211,9 @@ def seat(stack, out):
         src.connect("draw", paint)
     src.show_all()
     pump(.85)
-    if out.name in ("wheel-grant","wheel-edge"):
+    if out.name in ("wheel-grant",*EDGE_CASES):
         axes=[viewport.get_hadjustment(),viewport.get_vadjustment()]
-        initial=(0,120) if out.name=="wheel-edge" else (900,900)
+        initial=(120,0) if sideways else (0,120) if out.name in EDGE_CASES else (900,900)
         for axis,val in zip(axes,initial): axis.set_value(val)
         pump(.6)
         def position(): return tuple(round(a.get_value()) for a in axes)
@@ -444,7 +448,7 @@ def seat(stack, out):
                 pump(.1)
                 gnome.send("key", "Escape", False)
         else:
-            if mode in ("wheel-grant","wheel-edge"):
+            if mode in ("wheel-grant",*EDGE_CASES):
                 # The system dialog keeps screen sharing and pointer consent
                 # separate. Only exercise the checkbox on this private test seat.
                 (permission,)=[i for i in items if i[:2]==("check box","Allow Remote Interaction")]
@@ -468,7 +472,7 @@ def seat(stack, out):
                     gnome.send("key", "Return", True)
                     pump(.1)
                     gnome.send("key", "Return", False)
-        if mode=="wheel-edge":
+        if mode in EDGE_CASES:
             def handshake(step):
                 wait(lambda:(home/("edge-"+step)).exists() or app.poll()!=None,step,10)
                 assert app.poll()==None, (step,(out/(mode+".log")).read_text()[-450:])
@@ -478,7 +482,7 @@ def seat(stack, out):
                 gnome.send("move",doc[1]+120,doc[2]+80)
                 pump(.12)
                 before=len(received)
-                gnome.send("wheel",button)
+                gnome.send("wheel",button+2 if sideways else button)
                 wait(lambda:len(received)>before,"manual wheel")
                 pump(.22)
                 (home/("edge-"+step+"-ok")).touch()
@@ -510,11 +514,11 @@ def seat(stack, out):
                 assert responses==["0","0","0","1"] and "declined" in text and len(remote)==3 and not received
             else:
                 assert responses==["0"]*4 and "pointer=True" in text
-                if mode=="wheel-edge":
+                if mode in EDGE_CASES:
                     print(f"::notice title=GNOME F06-07 endpoint::{changes} {text.splitlines()[-8:]}",flush=True)
-                    assert peer.is_active() and position()==(0,0) and "idle=3" in text
+                    assert peer.is_active() and position()==((260,0) if sideways else (0,0)) and "idle=3" in text
                     assert len(received)>6 and remote[3:]==["NotifyPointerMotionAbsolute","NotifyPointerAxisDiscrete"]*(len(received)-3)
-                    assert all(d=="s(0.0,-1.0)" and (x,y)==(160,100) for d,x,y in received[3:])
+                    assert all(d==("s(1.0,0.0)" if sideways else "s(0.0,-1.0)") and (x,y)==(160,100) for d,x,y in received[3:])
                     return
                 assert remote[3:]==["NotifyPointerMotionAbsolute","NotifyPointerAxisDiscrete"]*12
                 print(f"::notice title=GTK actual adjustments::{changes[:36]}",flush=True)
