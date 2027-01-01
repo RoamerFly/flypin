@@ -885,6 +885,26 @@ jobs:
           path: artifacts/parity/${{ matrix.rid }}/mac-voice/
           retention-days: 7
 
+  windows-dwm-baseline:
+    if: contains(github.event.head_commit.message, '[dwm-baseline]')
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Observe original DWM thumbnail across minimize and restore
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: pwsh
+        run: |
+          $src = Get-Content ScreenCapture.cs -Encoding utf8
+          if ($src[185] -ne '}' -or $src[187] -notmatch 'class Selector') { throw 'Unexpected 1.0.1 source' }
+          $src[0..185] | Set-Content "$env:RUNNER_TEMP\Desktop.cs" -Encoding utf8
+          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /codepage:65001 /r:System.Drawing.dll /r:System.Windows.Forms.dll "/out:$env:RUNNER_TEMP\Dwm101.exe" "$env:RUNNER_TEMP\Desktop.cs" LivePin.cs tests\PickerChecks\Dwm101.cs
+          if ($LASTEXITCODE) { throw 'DWM probe build failed' }
+          & "$env:RUNNER_TEMP\Dwm101.exe"
+
   windows-print:
     if: contains(github.event.head_commit.message, '[windows-print]')
     runs-on: windows-2025
