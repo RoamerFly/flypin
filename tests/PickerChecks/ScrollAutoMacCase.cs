@@ -1,0 +1,141 @@
+#if CLASSIC_NATIVE
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.VisualTree;
+using SkiaSharp;
+using static FlyPin.Desktop.ClassicDesktopCheck;
+
+namespace FlyPin.Desktop;
+
+public partial class SaveWindow
+{
+    internal async Task CheckScrollAutoMac(IClassicDesktopStyleApplicationLifetime app)
+    {
+        string? Env(string key)=>Environment.GetEnvironmentVariable(key);
+        string rid=Env("RID")??"", mode=Env("FLYPIN_SCROLL_AUTO_MAC")??"";
+        if (!OperatingSystem.IsMacOS() || Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
+            Env("RUNNER_OS")!="macOS" || Env("FLYPIN_CHECK_INCREMENT")!="scroll-auto-mac" ||
+            rid is not ("osx-arm64" or "osx-x64") || mode is not ("up" or "down" or "left") ||
+            Root!=Path.Combine(Env("GITHUB_WORKSPACE")!,"artifacts","parity",rid,"scroll-auto-"+mode) ||
+            app.MainWindow!=this || IsVisible || !workbench || tray!=null || canReactivate || capturing ||
+            registered.Count!=0 || scrollController!=null || Portable.Data!=Path.Combine(Root,"env","data") ||
+            Directory.EnumerateFileSystemEntries(Portable.Data).Any() || !MacPointer.MacPauseAllowed())
+            throw new IOException("Isolated Mac runner and screen preflight required");
+
+        var screen=Screens.All.Single();
+        var area=screen.Bounds;
+        if (area.Position!=default || screen.Scaling!=1 || area.Width<980 || area.Height<700)
+            throw new IOException("Unexpected native document geometry "+area);
+        new LongCaptureSettings(LongIncludeCursor:false,LongTrimReverse:false).Store(Portable.Data);
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(26));
+        var token=stop.Token;
+        var center=new PixelPoint(area.Width/2,area.Height/2);
+        var box=new PixelRect(center.X-120,center.Y-80,240,160);
+        var manual=new PixelPoint(center.X+9,center.Y+7);
+        bool horizontal=mode=="left";
+        int sign=mode=="down"?-1:1;
+        int autoSign=mode=="up"?1:-1;
+        int limit=horizontal?7:5; // 4 or 2 movements, then exactly three unchanged frames.
+        string Mark(string name)=>Path.Combine(Root,name);
+        var file=new FileInfo(Path.Combine(Env("RUNNER_TEMP")!,"auto-peer"));
+        if (!file.Exists || file.LinkTarget!=null) throw new IOException("Expected private AppKit document");
+        using var peer=Process.Start(new ProcessStartInfo(file.FullName){UseShellExecute=false}) ??
+            throw new IOException("No AppKit receiver");
+        try
+        {
+            await InkUndoCase.Until(()=>peer.HasExited || File.Exists(Mark("ready")),"receiver startup",token);
+            if (peer.HasExited) throw new IOException("AppKit receiver failed "+peer.ExitCode);
+            uint number=uint.Parse(File.ReadAllText(Mark("ready")));
+            bool Receiver(PixelPoint p)=>!peer.HasExited && MacPointer.ScrollWindowAt(p)==number;
+            await InkUndoCase.Until(()=>Receiver(center) && Receiver(manual),"native document visibility",token);
+            var guard=new ScrollVisibility(box,MacPointer.ScrollWindowAt);
+            async Task<SKBitmap?> Read(CancellationToken ct)
+            {
+                if (!Receiver(center) || !guard.Visible()) throw new IOException("Lost private document");
+                return await DesktopCapture.Grab(box,true,ct);
+            }
+            await Task.Delay(390,token);
+            using var seed=await Read(token) ?? throw new IOException("Missing document seed");
+            var session=new ScrollSession(seed,horizontal);
+            var capture=ScrollToolbar.RunSession(session,area,box,area.Size,screen.Scaling,horizontal,null,null,token,Read,guard:guard);
+            var bar=app.Windows.Single(w=>w.Title=="FlyPin 滚动截图");
+            var field=new Button { Content="焦点" };
+            var focus=new Window { WindowDecorations=WindowDecorations.None,WindowStartupLocation=WindowStartupLocation.Manual,
+                Position=new PixelPoint(32,screen.WorkingArea.Y+20),Content=field,Width=122,Height=46,ShowInTaskbar=false };
+            try
+            {
+                var auto=bar.GetVisualDescendants().OfType<CheckBox>().Single(c=>c.Name=="auto");
+                var status=bar.GetVisualDescendants().OfType<TextBlock>().Single(c=>c.Name=="dimensions");
+                string? Message()=>AutomationProperties.GetHelpText(status);
+                async Task Wait(Func<bool> ready,string step)
+                {
+                    while (!ready())
+                    {
+                        if (token.IsCancellationRequested || capture.IsCompleted || peer.HasExited)
+                            throw new IOException($"{mode} {step} visible={bar.IsVisible} active={bar.IsActive} auto={auto.IsChecked} "+
+                                $"msg={Message()} length={session.Length} events={Directory.GetFiles(Root,"wheel-*").Length}");
+                        await Task.Delay(30);
+                    }
+                }
+                await Wait(()=>bar.IsVisible && auto.IsEffectivelyEnabled && guard.Visible(),"native toolbar");
+                await Task.Delay(420,token);
+                var target=MacPointer.ScrollTarget(center);
+                if (target.Pid!=peer.Id || target.Window!=number || MacPointer.ScrollTarget(manual)!=target)
+                    throw new IOException("Wrong receiver for manual wheel");
+                // Send a separate native wheel away from the center before enabling auto.
+                MacPointer.PostScroll(peer.Id,manual,horizontal,-sign);
+                await Wait(()=>File.Exists(Mark("wheel-1")) && session.Length==session.Span+20,"manual movement");
+                bar.Activate();
+                auto.Focus();
+                await Wait(()=>bar.IsActive && auto.IsFocused && guard.Visible(),"foreground toolbar");
+                if (peer.HasExited || MacPointer.ScrollTarget(center)!=target) throw new IOException("Changed center");
+                InkUndoCase.KeyPress(auto,Key.A);
+                await Wait(()=>File.Exists(Mark("wheel-2")) || auto.IsChecked!=true,"first automatic event");
+                Check(auto.IsChecked==true && File.Exists(Mark("wheel-2")),"F06-07 "+mode+" first automatic event "+Message());
+                focus.Show();
+                focus.Activate();
+                field.Focus();
+                await Wait(()=>focus.IsActive && field.IsFocused,"switch focus");
+                Check(auto.IsChecked==true && guard.Visible() && MacPointer.ScrollTarget(center)==target,
+                    "F06-07 "+mode+" switched keyboard focus while retaining the same document");
+                await Wait(()=>auto.IsChecked!=true,"stop at endpoint");
+                await Task.Delay(420,token);
+                Check(Message()?.Contains("连续未变")==true && focus.IsActive && field.IsFocused && auto.IsEnabled &&
+                    session.Length==session.Span+(horizontal?80:60),
+                    $"F06-07 {mode} endpoint status={Message()} final length={session.Length}");
+                int offset=60;
+                for (int i=1;i<=limit+1;i++)
+                {
+                    int d=i==1?sign:autoSign;
+                    var point=i==1?manual:center;
+                    offset=Math.Clamp(offset-20*d,0,120);
+                    string expected=$"{number} {(horizontal?d:0)} {(horizontal?0:d)} {point.X} {point.Y} {offset}";
+                    string actual=File.ReadAllText(Mark("wheel-"+i));
+                    if (!actual.StartsWith(expected+" ",StringComparison.Ordinal) || i>=3 && !actual.EndsWith(" 0",StringComparison.Ordinal))
+                        throw new IOException($"{mode} event {i} expected {expected}, received {actual}");
+                }
+                Check(Directory.GetFiles(Root,"wheel-*").Length==limit+1,
+                    $"F06-07 {mode} target={number} center={center} native auto={limit} final three unchanged");
+                InkUndoCase.KeyPress(bar,Key.Escape);
+                using var result=await capture.WaitAsync(token);
+                Check(result==null && scrollController==null,"F06-07 "+mode+" driver released");
+            }
+            finally
+            {
+                if (focus.IsVisible) focus.Close();
+                if (bar.IsVisible) bar.Close();
+                stop.Cancel();
+                if (!capture.IsCompleted) { using var ignored=await capture.WaitAsync(TimeSpan.FromSeconds(2)); }
+            }
+            File.WriteAllText(Mark("stop"),"");
+            await peer.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2));
+            Check(peer.ExitCode==0 && Directory.GetFiles(Root,"wheel-*").Length==limit+1,"F06-07 no late wheel");
+        }
+        finally { if (!peer.HasExited) { peer.Kill(); await peer.WaitForExitAsync(); } }
+    }
+}
+#endif

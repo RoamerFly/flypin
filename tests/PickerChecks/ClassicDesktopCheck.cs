@@ -240,6 +240,7 @@ internal sealed class ClassicDesktopCheck : Application
                     "voice-win" => host.CheckVoiceWin(app),
                     "voice-linux" => host.CheckVoiceLinux(app),
                     "voice-mac" => host.CheckVoiceMac(app),
+                    "scroll-auto-mac" => host.CheckScrollAutoMac(app),
                     "browser-snap-win" => host.CheckBrowserSnapWin(app),
                     "theme-flow-win" => host.CheckThemeFlowWin(app),
                     "scroll-pointer-win" => host.CheckScrollPointerWin(app),
