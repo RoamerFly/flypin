@@ -31,9 +31,12 @@ def main():
             bmp.new_subpixbuf(88, 50, 24, 90).fill(0x00ff00ff)
         widget.set_from_pixbuf(bmp)
 
+    keys = []
+
     def window(x, y, colour):
         win = Gtk.Window(title="FlyPin GTK live source")
         win.set_decorated(False)
+        win.connect("key-press-event", lambda widget, event: keys.append((widget.get_window().get_xid(), Gdk.keyval_name(event.keyval))))
         win.move(x, y)
         image = Gtk.Image()
         paint(image, colour)
@@ -41,6 +44,18 @@ def main():
         win.show_all()
         win.present()
         return win
+
+    def active(target, key=None):
+        settle(.45)
+        xid = target.get_window().get_xid()
+        actual = int(sp.check_output(["xdotool", "getactivewindow"], timeout=3))
+        print("foreground expected", xid, "actual", actual)
+        assert actual == xid
+        if key:
+            keys.clear()
+            sp.run(["xdotool", "key", key], timeout=3, check=True)
+            settle(.15)
+            assert keys == [(xid, key)], keys
 
     log = Path(os.environ["FLYPIN_DUAL_OUTPUT"]) / "live.txt"
     req = Path("request")
@@ -68,6 +83,18 @@ def main():
                 paint(win.get_child(), 0x136fd5ff)
             elif command == "cover":
                 cover = window(1400, 340, 0xff00ffff)
+                if os.getenv("FLYPIN_LIVE_FOCUS") == "1":
+                    active(cover)
+            elif command == "active":
+                active(win, "F7")
+            elif command == "stale":
+                win.destroy()
+                win = window(1350, 270, 0xff7733ff)
+                settle(.15)
+                cover.present()
+                active(cover)
+            elif command == "guard":
+                active(cover, "F8")
             elif command == "repaint":
                 paint(win.get_child(), 0xff7733ff)
             elif command == "key":

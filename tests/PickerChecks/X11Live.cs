@@ -11,6 +11,26 @@ namespace FlyPin.Desktop;
 
 internal sealed class X11Live : Application
 {
+    // Hold only the second request until the source has been replaced,
+    // forcing a stale click without racing the 80 ms polling interval.
+    private sealed class Gate(TextReader input) : TextReader
+    {
+        public override string? ReadLine()
+        {
+            var line=input.ReadLine();
+            if(line=="focus")
+            {
+                File.WriteAllText("focus.received","1");
+                if(File.Exists("focus.hold"))
+                {
+                    long end=Environment.TickCount64+4500;
+                    while(File.Exists("focus.hold") && Environment.TickCount64<end) Thread.Sleep(12);
+                    if(File.Exists("focus.hold")) throw new IOException("GTK replacement timeout");
+                }
+            }
+            return line;
+        }
+    }
     public static int Main(string[] args)
     {
         string? Env(string key)=>Environment.GetEnvironmentVariable(key);
@@ -23,6 +43,7 @@ internal sealed class X11Live : Application
         if (args is ["--live-window-worker"])
         {
             File.WriteAllText("reader.pid",Environment.ProcessId.ToString());
+            if (Env("FLYPIN_LIVE_FOCUS")=="1") Console.SetIn(new Gate(Console.In));
             return DesktopCapture.RunWindowWorker();
         }
         if (args.Length!=0) return 2;
@@ -60,7 +81,9 @@ public partial class SaveWindow
         var screen=new PixelRect(1024,0,1024,768);
         var crop=new PixelRect(216,240,190,80);
         static MenuItem Item(ContextMenu menu,string label)=>menu.Items.OfType<MenuItem>().Single(i=>i.Header as string==label);
-        foreach(var route in new[]{"key","menu","minimize","replace"})
+        string[] routes=Environment.GetEnvironmentVariable("FLYPIN_LIVE_FOCUS")=="1"
+            ? ["focus"] : ["key","menu","minimize","replace"];
+        foreach(var route in routes)
         {
             string phase="start";
             void Require(bool ok,string why)
@@ -134,7 +157,38 @@ public partial class SaveWindow
             await Wait(()=>pin.LiveReplacements>0,"no frame after move");
             var saved=Check(true);
             bool manual=route is "key" or "menu";
-            if (manual)
+            if (route=="focus")
+            {
+                var focus=Item(popup,"切回源窗口");
+                async Task ClickSource()
+                {
+                    popup.Open((Border)pin.Content!);
+                    try
+                    {
+                        await Wait(()=>focus.IsEffectivelyVisible && focus.IsEffectivelyEnabled && focus.Bounds.Width>0,"focus action");
+                        focus.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    }
+                    finally { if(popup.IsOpen) popup.Close(); }
+                    await Wait(()=>File.Exists("focus.received"),"missing focus request");
+                    File.Delete("focus.received");
+                }
+                await Step("cover");
+                await ClickSource();
+                Require(await Step("active")==gtk,"source changed");
+                Require(pin.IsLive && !reader.HasExited && focus.IsVisible &&
+                    Message.Text=="正在共享所选窗口 · 按 F 定格，关闭贴图停止共享。","focus stopped capture or was refused");
+                Console.WriteLine($"::notice title=X11 F04-34::returned to exact GTK {gtk} behind same-name sibling, received F7, still live");
+                File.WriteAllText("focus.hold","1");
+                await ClickSource();
+                var next=await Step("stale");
+                Require(next.Pid==gtk.Pid && next.Id!=gtk.Id,"replacement mismatch");
+                File.Delete("focus.hold");
+                await Wait(()=>!pin.IsLive && reader.HasExited,"stale activation still live");
+                Require(!focus.IsVisible && saved.SequenceEqual(Check(true)),"stale action or changed frame");
+                await Step("guard");
+                Console.WriteLine($"::notice title=X11 F04-34::stale focus refused, sibling retained F8, replacement={next}, action removed");
+            }
+            else if (manual)
             {
                 await Step("cover");
                 int count=pin.LiveReplacements;

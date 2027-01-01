@@ -76,6 +76,42 @@ internal static partial class DesktopCapture
     private static bool Lost(nint d,nint w) =>
         XCheckTypedWindowEvent(d,w,17,out _)!=0 || XCheckTypedWindowEvent(d,w,18,out _)!=0;
 
+    [StructLayout(LayoutKind.Sequential,Size=192)]
+    private struct ActivationEvent
+    {
+        public int Type;
+        public nuint Serial;
+        public int Send;
+        public nint Display,Window,Message;
+        public int Format;
+        public nint Source,Time,Current,Reserved1,Reserved2;
+    }
+    [DllImport(Xlib)] private static extern int XSendEvent(nint d,nint destination,int propagate,nint mask,ref ActivationEvent ev);
+
+    // Keep the request on the same connection that watches the selected client
+    // for DestroyNotify and UnmapNotify. Never find a replacement by name.
+    private static bool ActivateClient(nint d,nint client,nint root)
+    {
+        nint atom=XInternAtom(d,"_NET_ACTIVE_WINDOW",1);
+        if (atom==0) return false;
+        var ev=new ActivationEvent { Type=33,Display=d,Window=client,Message=atom,Format=32,Source=1 };
+        if (XSendEvent(d,root,0,(1<<20)|(1<<19),ref ev)==0) return false;
+        // The WM may decline activation. Confirm the actual foreground XID.
+        for (int i=0;i<20;i++)
+        {
+            int status=XGetWindowProperty(d,root,atom,0,1,0,33,out var type,out var bits,
+                out var count,out _,out var data);
+            try
+            {
+                if (status==0 && type==33 && bits==32 && count==1 && data!=0 && Marshal.ReadIntPtr(data)==client)
+                    return true;
+            }
+            finally { if (data!=0) XFree(data); }
+            Thread.Sleep(12);
+        }
+        return false;
+    }
+
     internal static int RunWindowWorker()
     {
         if (UsesPortal || !Console.IsInputRedirected || !Console.IsOutputRedirected || IntPtr.Size!=8) return 2;
@@ -117,6 +153,7 @@ internal static partial class DesktopCapture
             });
             if (index<0) return 0;
             nint selected=windows[index].Id;
+            expectedOwner=X11Owner(d,selected,ownerAtom);
             XSync(d,0);
             xFault=false;
             if (Lost(d,selected) || !Viewable(d,selected,out var original)) return 3;
@@ -141,6 +178,12 @@ internal static partial class DesktopCapture
                     if (xFault || pixmap==0) return 4;
                 }
                 else if (info.Width!=original.Width || info.Height!=original.Height || info.Border!=original.Border) return 3;
+                if (request=="focus")
+                {
+                    output.Write(ActivateClient(d,selected,info.Root));
+                    output.Flush();
+                    continue;
+                }
                 if (!ReadArea(review ? "frame" : request,info.Width,info.Height,out int left,out int top,out int width,out int height))
                     return 3;
                 var image=XGetImage(d,pixmap,info.Border+left,info.Border+top,(uint)width,(uint)height,nuint.MaxValue,2);

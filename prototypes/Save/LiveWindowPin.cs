@@ -13,11 +13,20 @@ internal sealed partial class PinWindow
     private readonly MenuItem focusSource=new() { Header="切回源窗口",IsVisible=false };
     private DesktopCapture.WinSource? sourceWindow;
     private MacPointer.LiveSource? macSource;
+    private LocalWindowCast? x11Source;
     private CancellationTokenSource? live;
     private TaskCompletionSource? freezeFrame;
 
     private void FocusSource()
     {
+        if (x11Source is { } x11 && live!=null)
+        {
+            x11.RequestX11Focus(() => {
+                if (!exiting && live!=null && x11Source==x11)
+                    report("无法切回源窗口，请手动切换到原窗口。");
+            });
+            return;
+        }
         if (macSource is { } mac && live is { } session)
         {
             Avalonia.Threading.Dispatcher.UIThread.Post(async () => {
@@ -53,6 +62,7 @@ internal sealed partial class PinWindow
         freezeFrame=null;
         sourceWindow=null;
         macSource=null;
+        x11Source=null;
         focusSource.IsVisible=false;
         stopLive.IsVisible=false;
         UpdateMenu();
@@ -98,7 +108,8 @@ internal sealed partial class PinWindow
         var freeze=freezeFrame=sourceWindow==null ? null :
             new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         macSource=(cast as LocalWindowCast)?.MacSource;
-        focusSource.IsVisible=sourceWindow!=null || macSource!=null;
+        x11Source=OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal ? cast as LocalWindowCast : null;
+        focusSource.IsVisible=sourceWindow!=null || macSource!=null || x11Source!=null;
         stopLive.IsVisible=true;
         Title+=" · 实时";
         keep.Header="定格并在重启后保留";

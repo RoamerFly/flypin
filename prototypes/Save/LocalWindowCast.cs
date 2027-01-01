@@ -26,6 +26,10 @@ internal sealed class LocalWindowCast : ILiveWindow
     internal DesktopCapture.WinSource? Source { get; private set; }
     internal MacPointer.LiveSource? MacSource { get; private set; }
     internal PixelRect? Selection { get; set; }
+    private Action? x11FocusFailed;
+    // Read owns both pipes. Queue a single action for the next UI read so
+    // an outstanding frame can never be mistaken for a focus reply.
+    internal void RequestX11Focus(Action failed) => x11FocusFailed=failed;
     public CancellationToken Revoked=>ended.Token;
 
     private LocalWindowCast()
@@ -144,8 +148,15 @@ internal sealed class LocalWindowCast : ILiveWindow
             string request=Selection is { } r
                 ? FormattableString.Invariant($"area {r.X} {r.Y} {r.Width} {r.Height}") : "frame";
             bool withSource=!reviewFrames && (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()) && first && Selection==null;
-            await worker.StandardInput.WriteLineAsync(reviewFrames ? "review-frame" : withSource ? "frame-source" : request);
             var stream=worker.StandardOutput.BaseStream;
+            if (x11FocusFailed is { } failed)
+            {
+                x11FocusFailed=null;
+                await worker.StandardInput.WriteLineAsync("focus");
+                await stream.ReadExactlyAsync(header.AsMemory(0,1),deadline.Token);
+                if (header[0]==0) failed();
+            }
+            await worker.StandardInput.WriteLineAsync(reviewFrames ? "review-frame" : withSource ? "frame-source" : request);
             await stream.ReadExactlyAsync(header,deadline.Token);
             int width=BitConverter.ToInt32(header),height=BitConverter.ToInt32(header,4);
             DesktopCapture.CheckImageSize(width,height);

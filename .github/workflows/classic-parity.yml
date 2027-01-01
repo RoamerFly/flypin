@@ -988,6 +988,7 @@ jobs:
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/dual" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/X11Live.targets"
           export FLYPIN_DUAL_OUTPUT="$PWD/artifacts/parity/dual"
           mkdir -p "$FLYPIN_DUAL_OUTPUT"
+          export FLYPIN_LIVE_FOCUS=1
           script="$PWD/tests/PickerChecks/x11_live.py"
           export HOME="$(mktemp -d "$RUNNER_TEMP/dual.XXXXXX")" GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 FLYPIN_XVFB=1
           export XDG_RUNTIME_DIR="$HOME" XDG_CONFIG_HOME="$HOME/config" XDG_DATA_HOME="$HOME/data"
