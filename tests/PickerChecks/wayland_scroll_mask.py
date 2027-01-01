@@ -16,6 +16,8 @@ from wayland_record_input import active_links, bind_cast, stream
 from wayland_reuse_input import Source
 
 
+EDGES={"top":(750,0),"bottom":(750,800),"left":(0,350),"right":(1280,350)}
+
 def supervise(binary,mode):
     out=Path.cwd()/"artifacts/parity/wayland-input"/("scroll-mask" if mode=="mask" else "scroll-mask-"+mode)
     out.mkdir(parents=True)
@@ -137,7 +139,9 @@ def run(stack,out,mode):
     # This exact region is owned by the GTK child. A match at both ends
     # of the wheel step is required before publishing either video frame.
     rng=np.random.default_rng(60603)
-    page=Image.fromarray(rng.integers(0,256,(548,400,3),dtype=np.uint8))
+    edge=mode in EDGES
+    w,h=(1600,1000) if edge else (400,500)
+    page=Image.fromarray(rng.integers(0,256,(h+48,w,3),dtype=np.uint8))
     window=Gtk.Window(title="FlyPin GTK document")
     stack.callback(window.destroy)
     window.set_titlebar(Gtk.HeaderBar(title="FlyPin GTK document",show_close_button=True))
@@ -146,11 +150,11 @@ def run(stack,out,mode):
     panel.add(pixels)
     panel.set_above_child(True)
     surface=Gtk.Fixed()
-    surface.put(panel,12,96)
+    surface.put(panel,0 if edge else 12,0 if edge else 96)
     window.add(surface)
     def show(offset):
-        raw=GLib.Bytes.new(page.crop((0,offset,400,500+offset)).tobytes())
-        pixels.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_bytes(raw,GdkPixbuf.Colorspace.RGB,False,8,400,500,1200))
+        raw=GLib.Bytes.new(page.crop((0,offset,w,h+offset)).tobytes())
+        pixels.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_bytes(raw,GdkPixbuf.Colorspace.RGB,False,8,w,h,w*3))
     def wheel(_,event):
         dy=1 if event.direction==Gdk.ScrollDirection.DOWN else -1
         if event.direction==Gdk.ScrollDirection.SMOOTH:
@@ -166,16 +170,23 @@ def run(stack,out,mode):
     panel.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
     panel.connect("button-press-event",lambda _,e:clicks.append((round(e.x),round(e.y),e.button)) or True)
     panel.connect("scroll-event",wheel)
-    window.maximize()
+    if edge: window.fullscreen()
+    else: window.maximize()
     window.show_all()
     wait(window.is_active,"GTK foreground")
     settle(.65)
     shell.drive("mousemove",1460,910)
     first=snap("document")
-    patch=np.asarray(page.crop((0,0,400,500)))
-    _,score,_,(x,y)=cv2.minMaxLoc(cv2.matchTemplate(np.asarray(first),patch,cv2.TM_CCOEFF_NORMED))
-    rect=(x,y,x+400,y+500)
-    assert score>.99 and x+400<450 and first.crop(rect).tobytes()==patch.tobytes(),("GTK pixels",score,rect)
+    if edge:
+        cx,cy=EDGES[mode]
+        rect=(cx,cy,cx+320,cy+200)
+        assert first.crop(rect).tobytes()==page.crop(rect).tobytes(),"fullscreen GTK crop"
+        x,y=cx-24,cy-48
+    else:
+        patch=np.asarray(page.crop((0,0,400,500)))
+        _,score,_,(x,y)=cv2.minMaxLoc(cv2.matchTemplate(np.asarray(first),patch,cv2.TM_CCOEFF_NORMED))
+        rect=(x,y,x+400,y+500)
+        assert score>.99 and x+400<450 and first.crop(rect).tobytes()==patch.tobytes(),("GTK pixels",score,rect)
     # Use the complete real composed output as the authorized source.
     # Only the crop and explicit session opt-in are set by the C# fixture.
     source=Source(first)
@@ -196,6 +207,9 @@ def run(stack,out,mode):
         return
     expected.append("OpenPipeWireRemote")
     def check_image(image,offset):
+        if edge:
+            assert image.crop(rect).tobytes()==page.crop((cx,cy+offset,cx+320,cy+200+offset)).tobytes(),"bar or shade in crop"
+            return []
         plain=np.asarray(page.crop((0,offset,400,500+offset)))
         observed=np.asarray(image.crop(rect)).astype(np.int16)
         assert np.array_equal(observed[48:248,24:344],plain[48:248,24:344]),"crop obscured"
@@ -222,11 +236,17 @@ def run(stack,out,mode):
             worst=check_image(image,offset)
         with Image.open(stage+".png") as img:
             sample=np.array(img.convert("RGB"))[:44]
+            bh=img.height
         scene=np.asarray(image)
         needle=sample[3:-3,3:-3]
         _,peak,_,(bx,by)=cv2.minMaxLoc(cv2.matchTemplate(scene,needle,cv2.TM_CCOEFF_NORMED))
         bx,by=bx-3,by-3
         assert 0<=bx<=1600-694 and 0<=by<=1000-44,("bar position",bx,by,peak)
+        if edge:
+            expected_x=max(0,cx+320-694)
+            expected_y=cy+210 if mode!="bottom" else cy-bh-10
+            print("::notice title=Wayland F06-04 "+mode+"::"+str((stage,bx,by,bh,expected_x,expected_y,peak)))
+            assert (bx,by)==(expected_x,expected_y),("placement",bx,by,expected_x,expected_y)
         bar=scene[by:by+44,bx:bx+694]
         agreement=float(np.mean(cv2.absdiff(bar[3:-3,3:-3],needle).max(axis=2)<=9))
         assert peak>.72 and agreement>.78,("command strip",peak,agreement)
@@ -261,11 +281,11 @@ def run(stack,out,mode):
         return
     shell.drive("mousemove",x+120,y+118,"sleep",.13,"click",1)
     wait(lambda:bool(clicks),"actual GTK click")
-    assert clicks==[(120,118,1)],clicks
+    assert clicks==[(x+120,y+118,1)] if edge else clicks==[(120,118,1)],clicks
     shell.drive("mousemove",x+134,y+124,"sleep",.16,"click",5)
     wait(lambda:bool(events),"actual GTK wheel")
     settle(.43)
-    assert len(events)==1 and events[0][2] and abs(events[0][0]-134)<=1 and abs(events[0][1]-124)<=1,events
+    assert len(events)==1 and events[0][2] and abs(events[0][0]-(x+134 if edge else 134))<=1 and abs(events[0][1]-(y+124 if edge else 124))<=1,events
     changed=snap("scrolled")
     check_image(changed,48)
     source.update(changed)
@@ -276,12 +296,16 @@ def run(stack,out,mode):
     assert len(clicks)==len(events)==1,(clicks,events)
     with Image.open(shutil.copy2("result.png",out/"result.png")) as result:
         assert result.size==(320,248)
-        assert result.convert("RGBA").tobytes()==page.crop((24,48,344,296)).convert("RGBA").tobytes()
+        assert result.convert("RGBA").tobytes()==page.crop((cx,cy,cx+320,cy+248) if edge else (24,48,344,296)).convert("RGBA").tobytes()
     # The application has now exited successfully. Only the compositor
     # and the GTK page are expected to remain on the disposable seat.
     time.sleep(.35)
     assert gnome.poll() is None
     restored=snap("released")
+    if edge:
+        assert restored.crop(rect).tobytes()==page.crop((cx,cy+48,cx+320,cy+248)).tobytes()
+        print(f"::notice title=Wayland edge {mode}::GTK click and wheel, Done, 79360 pixels exact, links 1/0, private portal")
+        return
     assert restored.crop(rect).tobytes()==page.crop((0,48,400,548)).tobytes(),"mask survived completion"
     print("::notice title=Wayland F06-03 mask::GNOME 46 explicit fixture opt-in, private monitor-only "
           "1600x1000+0+0. 4 bands RGB within 3, 64000 bright pixels exact, GTK click and wheel once, "
@@ -294,13 +318,13 @@ if __name__=="__main__":
         sys.exit("Requires a disposable GitHub-hosted Linux desktop")
     try:
         if sys.argv[1]=="--seat":
-            assert len(sys.argv)==4 and sys.argv[3] in ("mask","unknown","detach","settings")
+            assert len(sys.argv)==4 and sys.argv[3] in ("mask","unknown","detach","settings",*EDGES)
             out=Path(sys.argv[2])
             with ExitStack() as stack:
                 run(stack,out,sys.argv[3])
         else:
             mode=sys.argv[2] if len(sys.argv)==3 else "mask"
-            assert len(sys.argv) in (2,3) and mode in ("mask","unknown","detach","settings")
+            assert len(sys.argv) in (2,3) and mode in ("mask","unknown","detach","settings",*EDGES)
             supervise(Path(sys.argv[1]).resolve(strict=True),mode)
     except Exception as error:
         detail=""

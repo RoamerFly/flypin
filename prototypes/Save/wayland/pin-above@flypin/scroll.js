@@ -72,6 +72,7 @@ export class ScrollLayer {
                     this.screen = {x: output.x, y: output.y, width: output.width, height: output.height};
                     this.region = {x, y, width, height};
                     this.version = 0;
+                    this.lastPlacement = null;
                     this.watch = Gio.bus_watch_name_on_connection(bus, sender, Gio.BusNameWatcherFlags.NONE,
                         null, () => this.release());
                     this.bar.connectObject('unmanaged', () => this.release(true),
@@ -117,15 +118,26 @@ export class ScrollLayer {
         let rect = bar.get_frame_rect();
         const free = a => inside(a, work) && (a.x + a.width <= area.x || a.y + a.height <= area.y ||
             a.x >= area.x + area.width || a.y >= area.y + area.height);
-        if (!free(rect)) {
+        // Match ScrollToolbar.CapturePlacement on the first frame. Refit
+        // when the attached preview grows, but preserve a clear user drag.
+        const prior = this.lastPlacement;
+        if (!prior || !free(rect) || (rect.x === prior.x && rect.y === prior.y &&
+            (rect.width !== prior.width || rect.height !== prior.height))) {
             const right = work.x + work.width - rect.width, bottom = work.y + work.height - rect.height;
-            const slot = [[right, bottom], [right, work.y], [work.x, bottom], [work.x, work.y]]
+            const gap = 10, aligned = area.x + area.width - rect.width;
+            const slot = [[aligned, area.y + area.height + gap], [aligned, area.y - rect.height - gap],
+                [area.x + area.width + gap, area.y], [area.x - rect.width - gap, area.y],
+                [work.x + gap, work.y + gap], [right - gap, work.y + gap],
+                [work.x + gap, bottom - gap], [right - gap, bottom - gap],
+                [right, bottom], [right, work.y], [work.x, bottom], [work.x, work.y]]
+                .map(([x, y]) => [Math.max(work.x, Math.min(x, right)), Math.max(work.y, Math.min(y, bottom))])
                 .find(([x, y]) => free({x, y, width: rect.width, height: rect.height}));
             if (!slot) return this.release();
             bar.move_frame(false, ...slot);
             rect = bar.get_frame_rect();
         }
         if (!free(rect) || rect.width > 694 || rect.height > 620) return this.release();
+        this.lastPlacement = rect;
         const windows = global.window_group;
         for (const p of cut(screen, area).flatMap(band => cut(band, rect))) {
             const shade = new St.Widget({reactive: false, can_focus: false,
