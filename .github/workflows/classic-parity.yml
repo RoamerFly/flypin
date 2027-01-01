@@ -1356,7 +1356,7 @@ jobs:
           gnome-shell --version
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
           failures=0
-          for field in save; do
+          for field in tray; do
             GNOME_FIELD=$field FLYPIN_GNOME_PIN_CASE=ime dbus-run-session -- xvfb-run -a -s '-screen 0 1800x1200x24 -dpi 96 -nolisten tcp' /usr/bin/python3 -IBu tests/PickerChecks/gnome_pin_order.py || failures=1
           done
           exit "$failures"

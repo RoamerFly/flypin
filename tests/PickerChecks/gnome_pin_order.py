@@ -20,7 +20,7 @@ result = workspace / "artifacts/parity/gnome-order"
 if nudge: result=result/case
 field=env.get("GNOME_FIELD","")
 if field:
-    assert field in ("note","save","draft","result") and case=="ime"
+    assert field in ("note","save","draft","result","tray") and case=="ime"
     result=result/field
 result.mkdir(parents=True)
 root = result / ("fields-linux-"+field if field else "pin")
@@ -199,7 +199,7 @@ per-window=false
         if nudge:
             passed=("GNOME secondary display" if case in ("second","select") else "GNOME physical grip and opposite edge" if case=="grip" else "GNOME physical arrow releases and lock state") in checks
         if case=="ime":
-            passed=("F10-26" if field else "Wayland multiline edit applied once") in checks
+            passed=("F01-28" if field=="tray" else "F10-26" if field else "Wayland multiline edit applied once") in checks
             if field and not passed or test.returncode:
                 print("::notice title=GNOME partial::"+checks[-530:].replace("\n"," / "))
             if (root/"error.txt").exists():
@@ -207,7 +207,7 @@ per-window=false
         if test.returncode or checks.splitlines()[-1:]!=["PASS"] or not passed:
             print("::notice title=GNOME case::"+test.stdout.decode(errors="replace")[:430].replace("\n"," "))
             raise RuntimeError("Incomplete native order checks")
-        print((f"::notice title=GNOME F10-26 {field}::" if field else "::notice title=GNOME F02-09::" if case=="ime" else "::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-01::" if case in ("second","select") else "::notice title=GNOME F04-07::" if nudge else "::notice title=GNOME F04-05::")+
+        print(("::notice title=GNOME F01-28::" if field=="tray" else f"::notice title=GNOME F10-26 {field}::" if field else "::notice title=GNOME F02-09::" if case=="ime" else "::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-01::" if case in ("second","select") else "::notice title=GNOME F04-07::" if nudge else "::notice title=GNOME F04-05::")+
               " / ".join(checks.splitlines()))
     finally:
         if shell.poll() is None:

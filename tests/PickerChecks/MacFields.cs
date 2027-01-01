@@ -161,7 +161,7 @@ public partial class SaveWindow
         var workspace=Env("GITHUB_WORKSPACE")!;
         if ((!linux && !windows && (!OperatingSystem.IsMacOS() || rid!=Env("RID") || Env("FLYPIN_VERIFY_TIS")!="external" ||
                 !MacPointer.MacCueAllowed())) ||
-            route is not ("note" or "save" or "draft" or "result") ||
+            (route is not ("note" or "save" or "draft" or "result") && !(linux && DesktopCapture.UsesPortal && route=="tray")) ||
             Root!=Path.Combine(workspace,"artifacts","parity",rid,(linux?"fields-linux-":windows?"fields-win-":"fields-mac-")+route) ||
             Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=
                 Path.Combine(workspace,"artifacts","checks","bin","FlyPin.Save","release") ||
@@ -204,6 +204,26 @@ public partial class SaveWindow
                 await InkUndoCase.Until(()=>note.Text?.ReplaceLineEndings("\n")==text+"\n","ordinary note newline",token);
                 Check(note.IsFocused && pinEditor==null,"F10-26 ordinary note Return inserts one newline");
             },token);
+            return;
+        }
+        if (route=="tray")
+        {
+            var pending=ShowImageSave(sample,null);
+            await InkUndoCase.Until(()=>pinEditor is { IsVisible:true, IsActive:true },"automatic save focus",token);
+            var traySave=pinEditor!;
+            try
+            {
+                await Task.Delay(1100,token);
+                Check(traySave.IsActive && !IsVisible && app.Windows.Count(w=>w.IsVisible)==1,
+                    "F01-28 Wayland hidden workbench, one focused save window without anchor");
+                await LinuxFieldInput.Click(traySave,traySave.Folder,default,false,token);
+                await InkUndoCase.Until(()=>traySave.Folder.IsFocused,"native first path click",token);
+                await LinuxFieldInput.Send(traySave,traySave.Folder,["Escape"],token);
+                await pending.WaitAsync(token);
+                Check(pinEditor==null && !IsVisible && !app.Windows.Any(w=>w.IsVisible) && traySave.exportedPath==null,
+                    "F01-28 Wayland native Escape returned to hidden workbench without saving");
+            }
+            finally { if (traySave.IsVisible) traySave.Close(); }
             return;
         }
         string initial=Directory.CreateDirectory(Path.Combine(Root,"图片目录")).FullName;

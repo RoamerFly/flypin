@@ -13,12 +13,14 @@ public partial class SaveWindow
 
     private Task<bool> ShowSaveDialog(SaveWindow dialog, Window owner, CancellationToken cancel = default) =>
         WithDialogCapture(dialog, () => !dialog.savingImage, cancel, () =>
-            OperatingSystem.IsWindows() && !owner.IsVisible && dialog.classicImageSave
+            (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() && DesktopCapture.UsesPortal) &&
+            !owner.IsVisible && dialog.classicImageSave
                 ? ShowTraySave(dialog)
                 : ShowResultDialog<bool>(dialog, owner));
 
     // A tray capture has no visible parent. Windows can enlarge Avalonia's
-    // 1 DIP modal owner to a second 32 x 39 client. The save page already
+    // 1 DIP modal owner to a second 32 x 39 client. On Wayland that owner
+    // can take focus from the newly mapped save page. The save page already
     // reports its result via exportedPath, so wait for its actual close.
     private static async Task<bool> ShowTraySave(SaveWindow dialog)
     {

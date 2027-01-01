@@ -41,7 +41,7 @@ internal static class LinuxFieldInput
     }
 
     private static int requestNumber;
-    private static async Task Send(Window host,Control field,string[] keys,CancellationToken token,
+    internal static async Task Send(Window host,Control field,string[] keys,CancellationToken token,
                                    int x=0,int y=0)
     {
         if ((!host.IsActive && !keys[0].EndsWith("-click",StringComparison.Ordinal)) ||
