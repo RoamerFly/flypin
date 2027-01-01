@@ -1,5 +1,7 @@
 """Offline Wayland run of the unmodified Linux x64 candidate, on private GNOME."""
 from contextlib import ExitStack
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -15,12 +17,13 @@ from linux_portable_offline import digest, loaded, namespace, running
 from linux_portable_audio import Monitor, SINK
 
 
-def launch(products, version):
+def launch(products, version, mode="editor"):
+    assert mode in ("editor","missing")
     archive=(products/f"FlyPin-{version}-linux-x64.tar.gz").resolve(strict=True)
     doc=json.loads((products/"candidate.json").read_bytes())
     entry,=[v for v in doc["artifacts"] if v["path"]==archive.name]
     assert doc["commit"]==os.environ["GITHUB_SHA"] and digest(archive)==entry["sha256"]
-    out=Path("artifacts/parity/linux-x64/portable-offline/gnome").resolve()
+    out=Path("artifacts/parity/linux-x64/portable-offline").resolve()/("gnome-missing" if mode=="missing" else "gnome")
     out.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="flypin-weston-",dir=os.environ["RUNNER_TEMP"]) as tmp:
         cmd=["sudo","-n","/usr/bin/unshare","--net","--","/usr/bin/setpriv",
@@ -33,7 +36,7 @@ def launch(products, version):
              "GSETTINGS_BACKEND=memory","LIBGL_ALWAYS_SOFTWARE=1",
              "xvfb-run","-a","-s","-screen 0 1800x1200x24 -dpi 96 -nolisten tcp","dbus-run-session","--",
              "/usr/bin/python3","-Bu",Path(__file__).resolve(),"--seat",namespace(),str(os.getuid()),archive,out,
-             doc["commit"],entry["sha256"]]
+             doc["commit"],entry["sha256"],mode]
         with (out/"seat.log").open("wb") as log:
             result=sp.run(cmd,cwd=tmp,stdout=log,stderr=sp.STDOUT,timeout=210)
         log=(out/"seat.log").read_text(errors="replace")
@@ -44,7 +47,7 @@ def launch(products, version):
             result.check_returncode()
 
 
-def isolated(stack,outer,uid,archive,output,commit,sha):
+def isolated(stack,outer,uid,archive,output,commit,sha,mode):
     import fcntl,socket,struct
     from PIL import Image
     home=Path.home()
@@ -57,6 +60,7 @@ def isolated(stack,outer,uid,archive,output,commit,sha):
     routes=Path("/proc/net/route").read_text().splitlines()[1:]
     assert "lo" in flags and all(not value&1 for value in flags.values()) and not routes
     report=dict(commit=commit,archive=sha,hostNamespace=outer,namespace=namespace(),flags=flags,routes=routes)
+    missing=mode=="missing"
     base=home/"中文 空格便携版"
     base.mkdir()
     sp.run(["tar","--no-same-owner","-xzf",archive,"-C",base],check=True)
@@ -180,22 +184,51 @@ def isolated(stack,outer,uid,archive,output,commit,sha):
         view.set_from_pixbuf(pix)
         settle(.48)
 
-    paint("#0000ff")
+    crop=(140,100,460,260)
+    if missing:
+        page=Image.new("RGB",(1600,1000),(217,41,135))
+        page.paste((21,137,219),(300,0,1600,1000))
+        raw=GLib.Bytes.new(page.tobytes())
+        view.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_bytes(raw,GdkPixbuf.Colorspace.RGB,False,8,1600,1000,4800))
+    else:
+        paint("#0000ff")
     window.fullscreen()
     window.show_all()
     wait(window.is_active,"GTK foreground")
     seat.drive("mousemove",850,705)
     settle(.85)
-    assert snap("desktop").crop((140,100,460,260)).getcolors(2)==[(51200,(0,0,255))]
-    tools=home/"audio-tools"
-    tools.mkdir()
-    for name in ("pactl","pacat"):
-        (tools/name).symlink_to("/usr/bin/"+name)
-    client=dict(os.environ,PATH=str(tools))
-    audio=Monitor(client,running)
-    stack.callback(audio.stop)
+    desktop=snap("desktop").crop(crop)
+    if missing:
+        client=dict(os.environ,PATH="")
+        assert desktop.tobytes()==page.crop(crop).tobytes()
+        clipboard=Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        assert not clipboard.wait_is_image_available()
+        encoder=app/"env/bin/ffmpeg"
+        held=home/"ffmpeg-held.bin"
+        assert encoder.resolve(strict=True)==encoder and not os.path.lexists(held)
+        assert not (app/"env/data").exists() and os.access(app/"env/bin/wl-copy",os.X_OK)
+        original=digest(encoder)
+        encoder.rename(held)
+
+        def restore():
+            assert not os.path.lexists(encoder) and digest(held)==original
+            held.rename(encoder)
+            assert digest(encoder)==original and os.access(encoder,os.X_OK)
+
+        rollback=stack.enter_context(ExitStack())
+        rollback.callback(restore)
+        assert not os.path.lexists(encoder) and digest(held)==original
+    else:
+        assert desktop.getcolors(2)==[(51200,(0,0,255))]
+        tools=home/"audio-tools"
+        tools.mkdir()
+        for name in ("pactl","pacat"):
+            (tools/name).symlink_to("/usr/bin/"+name)
+        client=dict(os.environ,PATH=str(tools))
+        audio=Monitor(client,running)
+        stack.callback(audio.stop)
     assert monitor.poll() is None and not any(k.startswith("FLYPIN_") for k in client)
-    editor=start("flypin",[app/"FlyPin.Save","--capture"],client)
+    editor=start("flypin",[app/"FlyPin.Save","--capture-copy" if missing else "--capture"],client)
 
     def key(*names):
         for name in names:
@@ -227,10 +260,16 @@ def isolated(stack,outer,uid,archive,output,commit,sha):
         snap("screenshot")
         key("Return")
         picker()
+        if missing:
+            report["loaded"]=loaded(editor,app,"FlyPin.Save",["FlyPin.Save.dll","FlyPin.Core.dll",
+                "libcoreclr.so","libSkiaSharp.so","Avalonia.Wayland.dll"])
+            assert not os.path.lexists(encoder)
+            snap("direct-picker")
         seat.drive("mousemove",140,100,"sleep",.2,"mousedown",1,"sleep",.15,"mousemove",300,180,
                    "sleep",.15,"mousemove",460,260,"sleep",.15,"mouseup",1)
         settle(.52)
         snap("01-drag")
+        if missing: return
         key("g")
         grant("ScreenCast","Start")
         share()
@@ -293,8 +332,38 @@ def isolated(stack,outer,uid,archive,output,commit,sha):
             button=next(i for i in controls() if i[1].lower()=="share")
             click(button)
 
+    def check_copy():
+        wait(lambda:not any(w[0]==editor.pid and w[5]=="选择截图区域" for w in state()["windows"]),
+             "direct copy on release")
+        # Wayland only delivers selection offers to the focused client.
+        if not window.is_active():
+            seat.drive("mousemove",75,730,"sleep",.15,"click",1)
+        wait(window.is_active,"GTK reader foreground")
+        wait(clipboard.wait_is_image_available,"GTK clipboard PNG")
+        offered=clipboard.wait_for_contents(Gdk.Atom.intern("image/png",False))
+        raw=bytes(offered.get_data())
+        (out/"offered.png").write_bytes(raw)
+        pixbuf=clipboard.wait_for_image()
+        assert pixbuf and window.is_active()
+        for payload in (raw,pixbuf.save_to_bufferv("png",[],[])[1]):
+            with Image.open(io.BytesIO(payload),formats=["PNG"]) as image:
+                rgb=image.convert("RGB")
+                assert rgb.size==desktop.size==(320,160) and rgb.tobytes()==desktop.tobytes(),rgb.size
+        assert editor.poll() is None and not os.path.lexists(encoder)
+        assert "interface=org.freedesktop.portal.ScreenCast;" not in events()
+        rollback.close()
+        return dict(command="--capture-copy",missingBeforeAndAfter=True,crop=crop,exactRgbPixels=51200,
+                    sourceSha256=hashlib.sha256(desktop.tobytes()).hexdigest(),
+                    clipboardSha256=hashlib.sha256(rgb.tobytes()).hexdigest(),
+                    encoderBefore=original,encoderRestored=digest(encoder))
+
     try:
         authorize()
+        if missing:
+            report["missing"]=check_copy()
+            (out/"results.json").write_text(json.dumps(report,indent=2))
+            print("::notice title=GNOME offline copy without FFmpeg passed::"+str(report["missing"]))
+            return
         from gnome_portable_editor import exercise
         report["editor"]=exercise(app,audio,out,editor,state,wait,settle,snap,key,paint)
         report["audio"]=audio.report
@@ -315,4 +384,4 @@ if __name__=="__main__":
     if sys.argv[1]=="--seat":
         with ExitStack() as stack: isolated(stack,*sys.argv[2:])
     else:
-        launch(Path(sys.argv[1]),sys.argv[2])
+        launch(Path(sys.argv[1]),*sys.argv[2:])
