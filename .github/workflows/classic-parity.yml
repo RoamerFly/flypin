@@ -2354,6 +2354,39 @@ jobs:
           name: classic-mac-control-${{ matrix.runner }}
           path: artifacts/parity/mac-control/
           retention-days: 7
+  mac-browser-ax:
+    if: contains(github.event.head_commit.message, '[mac-browser-ax]')
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Verify selection over local Chromium controls
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
+          python3 -m pip install --disable-pip-version-check --only-binary=:all: playwright==1.66.0
+          python3 -m playwright install chromium --no-shell
+          python3 tests/PickerChecks/mac_snap_browser.py "$PWD/artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll" "$PWD/artifacts/parity/mac-control" button blank
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-mac-browser-${{ matrix.runner }}
+          path: artifacts/parity/mac-control/
+          retention-days: 7
   mac-bundle-guard:
     if: contains(github.event.head_commit.message, '[mac-bundle-guard]')
     strategy:

@@ -76,6 +76,11 @@ internal static class MacSnapCase
     internal static async Task Run(IClassicDesktopStyleApplicationLifetime app)
     {
         string? route=Environment.GetEnvironmentVariable("FLYPIN_MAC_SNAP_ROUTE");
+        if (route is "browser-button" or "browser-blank")
+        {
+            await RegionPicker.MacBrowserSnap(app,route);
+            return;
+        }
         if (!OperatingSystem.IsMacOS() || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
             route is not ("timeout" or "move" or "cancel" or "denied") ||
             Environment.GetEnvironmentVariable("FLYPIN_MAC_SNAP_PEER") is not string exe ||
@@ -98,6 +103,7 @@ internal static class MacSnapCase
 
 internal sealed partial class SnapTargets
 {
+    internal bool MacBrowserCached(PixelRect box)=>controls.TryGetValue(0,out var items) && items.Contains(box);
     internal bool MacSnapTimeout=>timedOutRoot==0;
     internal bool MacSnapDenied=>deniedRoot==0;
     internal bool MacSnapBusy=>pending!=null;
@@ -109,6 +115,88 @@ internal sealed partial class SnapTargets
 
 internal sealed partial class RegionPicker
 {
+    internal static async Task MacBrowserSnap(IClassicDesktopStyleApplicationLifetime app,string route)
+    {
+        if (!OperatingSystem.IsMacOS() || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+            Environment.GetEnvironmentVariable("FLYPIN_MAC_BROWSER")?.Split(' ').Select(int.Parse).ToArray()
+                is not [var pid,var x,var y,var width,var height,var left,var bottom,var w,var h] ||
+            !MacPointer.CanReadControls() || app.Windows.Any(a=>a.IsVisible) ||
+            MacPointer.ActiveDisplays() is not [var area] || area.Position!=default)
+            throw new IOException("Expected hosted macOS Chromium and one screen");
+        var boxes=new Dictionary<int,SnapWindow>();
+        MacPointer.WindowBoxes(boxes);
+        var owned=boxes.Values.Where(win=>win.ProcessId==pid && win.Bounds.Width>=600 && win.Bounds.Height>=300).ToArray();
+        Console.WriteLine($"::notice title=Mac browser Quartz::{route} {string.Join(" / ",owned.Select(win=>win.Bounds))}");
+        if (owned is not [var browser] || browser.Bounds!=new PixelRect(x,y,width,height) || !area.Contains(browser.Bounds))
+            throw new IOException("No unique visible browser matching DOM outer bounds");
+        var window=browser.Bounds;
+        var button=new PixelRect(window.X+left,window.Bottom-bottom,w,h);
+        var inside=new PixelPoint(button.X+18,button.Y+18);
+        var blank=new PixelPoint(window.Right-80,window.Bottom-65);
+        var at=route=="browser-button" ? inside : blank;
+        var expected=route=="browser-button" ? button : window;
+        if (!window.Contains(button) || MacPointer.ScrollWindowAt(inside)!=browser.Handle ||
+            MacPointer.ScrollWindowAt(blank)!=browser.Handle) throw new IOException("Browser is obscured");
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(26));
+        var token=deadline.Token;
+        // Capture only the local file's browser window. The surrounding pixels
+        // are uniform and no unrelated desktop screenshot is saved.
+        using var raw=await DesktopCapture.Grab(window,true,token) ?? throw new IOException("Browser capture unavailable");
+        if (raw.Width!=window.Width || raw.Height!=window.Height) throw new IOException("Expected unscaled browser capture");
+        using var frame=new SKBitmap(area.Width,area.Height,SKColorType.Bgra8888,SKAlphaType.Opaque);
+        frame.Erase(SKColors.Teal);
+        using (var canvas=new SKCanvas(frame)) canvas.DrawBitmap(raw,window.X,window.Y);
+        var red=frame.GetPixel(inside.X,inside.Y);
+        var blue=frame.GetPixel(blank.X,blank.Y);
+        Check(red.Red>red.Blue+80 && blue.Blue>blue.Red+80,$"DOM samples {inside}={red} {blank}={blue}");
+        var scene=new SnapTargets([new SnapBox(-1,window)],area,area.Size,true,new() { [0]=browser });
+        var imageHit=scene.Hit(frame,at);
+        var probe=await DesktopCapture.ProbeControls(browser,token,4000);
+        Console.WriteLine($"::notice title=Mac browser reference::{route} button={button} expected={expected} "+
+            $"image={imageHit} AXbutton={probe.Boxes.Contains(button)} denied={probe.Denied} count={probe.Boxes.Count}");
+        Check(imageHit==expected,"Browser pixel-only hit matches DOM or native window");
+        using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(token);
+        int delivered=0;
+        var selection=Select(frame,area,revoked:lifetime.Token,action:_=>delivered++);
+        Window? Host()=>app.Windows.SingleOrDefault(a=>a.IsVisible && a.Title=="选择截图区域");
+        try
+        {
+            await InkUndoCase.Until(()=>Host()?.GetVisualDescendants().OfType<RegionPicker>().Any(p=>p.Bounds.Width>0)==true,
+                "Mac browser selector missing",token);
+            var host=Host()!;
+            var picker=host.GetVisualDescendants().OfType<RegionPicker>().Single();
+            bool Owned()=>host.IsVisible && MacPointer.CueNumber(host)>0 &&
+                MacPointer.ScrollWindowAt(at)==MacPointer.CueNumber(host);
+            void Guard()
+            {
+                if (!Owned()) throw new IOException("Selector lost browser input target");
+            }
+            await InkUndoCase.Until(Owned,"Selector never covered browser target",token);
+            picker.targets=scene;
+            MacPointer.InkMouse(5,at,Guard);
+            await InkUndoCase.Until(()=>MacPointer.InkCursor()==at && picker.hasPointer && picker.Pixel(picker.cursor)==at &&
+                !scene.MacSnapBusy && (scene.MacSnapCache(0) || scene.MacSnapDenied || scene.MacSnapTimeout),
+                "No completed browser hover",token);
+            Console.WriteLine($"::notice title=Mac browser picker::{route} at={at} hover={picker.hover} "+
+                $"AXbutton={scene.MacBrowserCached(button)} {scene.MacSnapState}");
+            Check(picker.hover==expected && !scene.MacSnapDenied,"Browser highlight agrees with reference");
+            MacPointer.InkMouse(1,at,Guard);
+            MacPointer.InkMouse(2,at,Guard);
+            await InkUndoCase.Until(()=>picker.recalled!=null,"No click selection",token);
+            Check(picker.recalled==expected && picker.snapHit?.Box==expected,"Native click matches browser highlight");
+            InkUndoCase.KeyPress(host,Key.Escape);
+            Check(await selection.WaitAsync(token)==null && !host.IsVisible && delivered==0,"No selection delivered");
+            Console.WriteLine($"::notice title=Mac browser click::{route} selected={expected} "+
+                $"path={(route=="browser-blank" ? "window" : scene.MacBrowserCached(button) ? "AX" : "image")}");
+        }
+        finally
+        {
+            lifetime.Cancel();
+            await selection.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+    }
+
     internal static async Task MacSnapRoute(IClassicDesktopStyleApplicationLifetime app,string route,PixelRect area,
         MacSnapCase.Peer slow,MacSnapCase.Peer? fast,CancellationToken token)
     {
