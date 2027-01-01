@@ -42,6 +42,7 @@ public partial class SaveWindow
         var xid=handle.Handle.ToString();
         await Run("xdotool","windowfocus",xid);
         await Wait(()=>host.IsActive && field.Bounds.Width>50,"X11 foreground "+stage);
+        if (!edit) await Wait(()=>field.IsFocused,"X11 automatic first focus");
         bool clicked=false;
         field.AddHandler(InputElement.PointerPressedEvent,(_,_)=>clicked=true,RoutingStrategies.Tunnel,true);
         var at=field.PointToScreen(new Point(field.Bounds.Width*.72,14));

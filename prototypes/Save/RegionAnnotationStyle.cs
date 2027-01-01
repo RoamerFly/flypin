@@ -50,7 +50,23 @@ public partial class SaveWindow
         Place(body,new StackPanel { Orientation=Orientation.Horizontal,Spacing=6,
             HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(6,0),Children={cancel,accept} },row:2);
         dialog.Content=new StackPanel { Children={ ClassicTitleStrip(title),body } };
-        dialog.Opened+=(_,_)=>{ input.Focus(); input.SelectAll(); };
+        if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
+        {
+            // On X11 Opened can precede native focus and the IBus input context.
+            // Focus only on first activation, never when returning to an edit.
+            void FirstActivation(object? sender,EventArgs args)
+            {
+                dialog.Activated-=FirstActivation;
+                Avalonia.Threading.Dispatcher.UIThread.Post(()=>
+                {
+                    if (!dialog.IsActive || !dialog.IsVisible || dialog.FocusManager?.GetFocusedElement()!=null) return;
+                    input.Focus();
+                    input.SelectAll();
+                },Avalonia.Threading.DispatcherPriority.Background);
+            }
+            dialog.Activated+=FirstActivation;
+        }
+        else dialog.Opened+=(_,_)=>{ input.Focus(); input.SelectAll(); };
         return dialog;
     }
 

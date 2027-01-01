@@ -123,6 +123,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)MacPinyinCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)CameraRescanMac.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)LinuxPinyinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)WaylandPinyinCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacFields.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)LinuxFieldInput.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PinEdgesCase.cs" />

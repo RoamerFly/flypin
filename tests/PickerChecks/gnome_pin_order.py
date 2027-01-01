@@ -13,7 +13,7 @@ if (env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "git
     raise SystemExit("Private Xvfb on a hosted Linux runner required")
 workspace = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
 case = env.get("FLYPIN_GNOME_PIN_CASE","order")
-assert case in ("order","batch","nudge","grip","second","select")
+assert case in ("order","batch","nudge","grip","second","select","ime")
 nudge = case in ("nudge","grip","second","select")
 batch = case=="batch"
 result = workspace / "artifacts/parity/gnome-order"
@@ -107,6 +107,7 @@ with tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"]) as temp:
     script = "gnome_pin_batch_observer.js" if batch else "gnome_pin_observer.js"
     if nudge:
         script = "gnome_pin_select.js" if case=="select" else "gnome_pin_nudge_observer.js"
+    if case=="ime": script="gnome_pin_ime.js"
     shutil.copyfile(Path(__file__).with_name(script), observe/"extension.js")
     # Neither a schema override nor an extension is installed into the login profile.
     schema = home / "schemas"
@@ -120,6 +121,12 @@ enable-animations=false
 [org.gnome.desktop.screensaver]
 lock-enabled=false
 """)
+    if case=="ime":
+        with (schema/"99_flypin.gschema.override").open("a") as settings:
+            settings.write("""[org.gnome.desktop.input-sources]
+sources=[('ibus','libpinyin'),('xkb','us')]
+per-window=false
+""")
     sp.run(["glib-compile-schemas",schema],check=True)
     isolated=dict(env,HOME=temp,XDG_RUNTIME_DIR=str(runtime),XDG_CONFIG_HOME=str(home/".config"),
                   XDG_DATA_HOME=str(home/".local/share"),XDG_CACHE_HOME=str(home/".cache"),
@@ -127,7 +134,7 @@ lock-enabled=false
                   MUTTER_DEBUG_DUMMY_MODE_SPECS="1600x1000",XDG_CURRENT_DESKTOP="GNOME",
                   XDG_SESSION_TYPE="wayland",LIBGL_ALWAYS_SOFTWARE="1",FLYPIN_ORDER_ROOT=str(root))
     with (result/"compositor.log").open("wb") as log:
-        mode=["--headless","--virtual-monitor=1600x1000@60","--virtual-monitor=1280x720@60"] if case in ("second","select") else ["--nested"]
+        mode=["--headless","--virtual-monitor=1600x1000@60","--virtual-monitor=1280x720@60"] if case in ("second","select","ime") else ["--nested"]
         shell=sp.Popen(["gnome-shell",*mode,"--wayland","--no-x11","--wayland-display=flypin-check"],
                        env=isolated,stdout=log,stderr=sp.STDOUT)
     try:
@@ -144,6 +151,10 @@ lock-enabled=false
             client.update(FLYPIN_CHECK_INCREMENT="pin-media",FLYPIN_PIN_MEDIA="open")
         else:
             client.update(FLYPIN_GNOME_ORDER="1",FLYPIN_CHECK_INCREMENT="pin-focus",FLYPIN_PIN_FOCUS="top")
+        if case=="ime":
+            client.pop("FLYPIN_GNOME_ORDER",None)
+            client.pop("FLYPIN_PIN_FOCUS",None)
+            client.update(FLYPIN_CHECK_INCREMENT="ink-controls",FLYPIN_INK_CONTROLS="wayland-ime")
         client.pop("DISPLAY")
         if nudge:
             with sp.Popen(["dotnet",runner,root],env=client,stdout=sp.PIPE,stderr=sp.STDOUT) as child:
@@ -180,10 +191,14 @@ lock-enabled=false
         passed = checks.count("GNOME real offset")==2 if batch else checks.count("GNOME real stacking")==4
         if nudge:
             passed=("GNOME secondary display" if case in ("second","select") else "GNOME physical grip and opposite edge" if case=="grip" else "GNOME physical arrow releases and lock state") in checks
+        if case=="ime":
+            passed="Wayland multiline edit applied once" in checks
+            if (root/"error.txt").exists():
+                print("::error title=GNOME IME::"+(root/"error.txt").read_text()[:860].replace("\n"," / "))
         if test.returncode or checks.splitlines()[-1:]!=["PASS"] or not passed:
             print("::notice title=GNOME case::"+test.stdout.decode(errors="replace")[:430].replace("\n"," "))
             raise RuntimeError("Incomplete native order checks")
-        print(("::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-01::" if case in ("second","select") else "::notice title=GNOME F04-07::" if nudge else "::notice title=GNOME F04-05::")+
+        print(("::notice title=GNOME F02-09::" if case=="ime" else "::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-01::" if case in ("second","select") else "::notice title=GNOME F04-07::" if nudge else "::notice title=GNOME F04-05::")+
               " / ".join(checks.splitlines()))
     finally:
         if shell.poll() is None:
@@ -194,7 +209,7 @@ lock-enabled=false
                 shell.kill()
                 shell.wait()
         log=(result/"compositor.log").read_text(errors="replace").splitlines()
-        errors=[s for s in log if "flypin" in s.lower() or "JS ERROR" in s or "Unknown option" in s]
+        errors=[s for s in log if "ibus" in s.lower() or "flypin" in s.lower() or "JS ERROR" in s or "Unknown option" in s]
         print("::notice title=GNOME session::"+" / ".join((errors or log)[-5:])[:800])
         if (result/"order.txt").is_file():
             print("::notice title=GNOME overlap::"+(result/"order.txt").read_text()[-700:].replace("\n"," / "))

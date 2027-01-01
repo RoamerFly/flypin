@@ -25,7 +25,7 @@ public partial class SaveWindow
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
             throw new IOException("Expected an isolated empty workbench");
         var parts=(Environment.GetEnvironmentVariable("FLYPIN_INK_CONTROLS") ?? "text,mosaic").Split(',');
-        if (parts.Except(["text","mosaic","mac-ime","linux-ime"]).Any() || parts.Distinct().Count()!=parts.Length)
+        if (parts.Except(["text","mosaic","mac-ime","linux-ime","wayland-ime"]).Any() || parts.Distinct().Count()!=parts.Length)
             throw new ArgumentException("Unknown or repeated ink controls case");
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(24));
         var token=limit.Token;
@@ -68,25 +68,27 @@ public partial class SaveWindow
                 await Wait(()=>preview!=null && pendingPreview.IsCompleted && PreviewArea.Bounds.Width>100,"workbench canvas");
                 using var mouse=new InkEditInput(PreviewArea,BoardPosition);
                 Press(boardButtons[part=="mosaic"?PinTool.Mosaic:PinTool.Text]);
-                if (part=="linux-ime")
+                if (part is "linux-ime" or "wayland-ime")
                 {
-                    RequirePinXvfb();
+                    if (part=="linux-ime") RequirePinXvfb();
+                    var platform=part=="linux-ime"?"X11":"Wayland";
+                    Func<Window,TextBox,bool,CancellationToken,Task> type=part=="linux-ime"?TypeLinuxPinyin:TypeWaylandPinyin;
                     mouse.Click(62,66);
                     var add=await Open("添加文字");
-                    await TypeLinuxPinyin(add,Text(add,"annotationText"),false,token);
+                    await type(add,Text(add,"annotationText"),false,token);
                     await Wait(()=>!add.IsVisible && Ready() && editorMarks.Length==1,"Return commits only the new annotation");
                     var original=editorMarks.Single();
-                    Check(original.Label?.Text=="A 你好" && pinEditor==null,"F02-09 X11 one mixed label");
+                    Check(original.Label?.Text=="A 你好" && pinEditor==null,$"F02-09 {platform} one mixed label");
                     Press(boardButtons[PinTool.Select]);
                     mouse.Click(68,72);
                     var style=await Style();
-                    await TypeLinuxPinyin(style,Text(style,"markText"),true,token);
+                    await type(style,Text(style,"markText"),true,token);
                     Check(style.IsVisible && editorMarks.Single()==original && pinEditor==null &&
-                        !app.Windows.OfType<SaveWindow>().Any(w=>w!=this),"F02-09 X11 Ctrl+S did not deliver");
+                        !app.Windows.OfType<SaveWindow>().Any(w=>w!=this),$"F02-09 {platform} Ctrl+S did not deliver");
                     Press(style.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="applyMarkStyle"));
                     await Wait(()=>!style.IsVisible && Ready() && editorMarks.Single()!=original,"Apply re-edited text");
                     Check(editorMarks.Single().Label?.Text.ReplaceLineEndings("\n")=="A 你好\n你好",
-                        "F02-09 X11 multiline edit applied once");
+                        $"F02-09 {platform} multiline edit applied once");
                     continue;
                 }
                 if (part=="mac-ime")
