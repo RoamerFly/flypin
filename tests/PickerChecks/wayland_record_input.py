@@ -64,7 +64,7 @@ def watch_workers(stack):
 
 def stream(stack,out,wait,settle,source=None):
     def start(program,*args,**kwargs):
-        log = stack.enter_context((out/(program+".log")).open("wb"))
+        log = stack.enter_context((out/(Path(program).name+".log")).open("wb"))
         proc = sp.Popen([program,*args],stdout=log,stderr=sp.STDOUT,**kwargs)
         def stop():
             if proc.poll() is None:
@@ -87,7 +87,13 @@ def stream(stack,out,wait,settle,source=None):
     manager = start("wireplumber")
     settle(.7)
     sink = ["!","pipewiresink","mode=provide","stream-properties=props,media.class=Video/Source"]
-    if source is None:
+    if os.getenv("FLYPIN_WAYLAND_RESIZE_LIVE")=="1":
+        driver=Path(os.environ["RUNNER_TEMP"])/"flypin-resize-source"
+        assert driver.is_file() and not driver.is_symlink()
+        mode=out/"source-mode"
+        mode.write_text("0")
+        video=start(str(driver),str(mode))
+    elif source is None:
         video = start("gst-launch-1.0","-q","videotestsrc","is-live=true","pattern=green","!",
                       "video/x-raw,format=BGRx,width=800,height=500,framerate=10/1",*sink)
     else:
@@ -98,7 +104,7 @@ def stream(stack,out,wait,settle,source=None):
     nodes = []
     def ready():
         for p in (server,manager,video):
-            assert p.poll() is None,(p.args[0],p.returncode,(out/(p.args[0]+".log")).read_text()[-220:])
+            assert p.poll() is None,(p.args[0],p.returncode,(out/(Path(p.args[0]).name+".log")).read_text()[-220:])
         nodes[:] = [n["id"] for n in pipewire_snapshot()
                     if n["type"]=="PipeWire:Interface:Node" and
                     n["info"]["props"].get("media.class")=="Video/Source"]
@@ -332,6 +338,11 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                 cx,cy,score = options(out,observed,snap,wait,settle)
                 assert cast==expected and observed().count("closed")==2
                 check()
+                if name=="record-resize-live":
+                    from wayland_resize_live import check_resize
+                    detail=check_resize(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observed)
+                    assert cast==expected+["Close"] and actions==["CreateSession","BindShortcuts","F1"],(cast,actions)
+                    return detail
                 if name in ("record-revoked","record-revoked-quick","record-revoked-paused"):
                     from wayland_record_revoked import check_revoked
                     paused=name=="record-revoked-paused"

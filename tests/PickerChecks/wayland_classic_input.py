@@ -41,7 +41,7 @@ QUESTION_SCENARIOS = ("question-web","question-chat","question-copy","question-c
 RESIDENT_SCENARIOS = ("resident-duplicate","resident-image","resident-delay")
 REUSE_SCENARIOS = ("record-reuse","record-moved","record-gone","record-size","record-stale","record-redraw",
                    "record-dry","record-still")
-REVOKE_SCENARIOS = ("record-revoked","record-revoked-quick","record-revoked-paused")
+REVOKE_SCENARIOS = ("record-resize-live","record-revoked","record-revoked-quick","record-revoked-paused")
 RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel","record-ink","record-monitor",*REVOKE_SCENARIOS,
                     "record-gnome-ink",*REUSE_SCENARIOS)
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS,
@@ -124,7 +124,9 @@ def run_cases():
                 env["FLYPIN_WAYLAND_MONITOR"] = "1"
             if name in REVOKE_SCENARIOS:
                 env["FLYPIN_WAYLAND_REVOCATION"] = "1"
-            if name=="record-revoked-paused":
+            if name=="record-resize-live":
+                env["FLYPIN_WAYLAND_RESIZE_LIVE"]="1"
+            if name in ("record-revoked-paused","record-resize-live"):
                 library=binary/"libflypin-portal.so"
                 assert library.is_file() and not library.is_symlink() and library.stat().st_size>0
                 shutil.copy2(library,app/"env/bin"/library.name)

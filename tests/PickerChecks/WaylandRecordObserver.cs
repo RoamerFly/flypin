@@ -138,6 +138,7 @@ internal sealed partial class RegionPicker
             if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime
                 { MainWindow: SaveWindow owner }) throw new IOException("Missing controller owner");
             string previous="";
+            bool resizeBound=false;
             for (int i=0;i<800 && !closed;i++)
             {
                 await Task.Delay(70);
@@ -165,6 +166,29 @@ internal sealed partial class RegionPicker
                 }
                 if (part=="controller")
                 {
+                    if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_RESIZE_LIVE")=="1")
+                    {
+                        if (previous!="running" || state!="共享尺寸已改变 · 已暂停" ||
+                            buttons.All(b=>b.Name!="stop" || !b.IsEffectivelyEnabled) ||
+                            buttons.Any(b=>b.Name=="restart" && b.IsEffectivelyEnabled)) continue;
+                        if (!PortalMonitor.Available || !HasText(state) || !window.Topmost ||
+                            owner.PauseSharedScreen!=null || window.ClientSize!=new Size(446,192))
+                            throw new IOException("Unexpected resize pause "+state);
+                        if (!resizeBound)
+                        {
+                            ButtonState("resume",Caption("继续"));
+                            ButtonState("restart",Caption("重录"),false);
+                            ButtonState("stop",Caption("停止并剪辑"));
+                            resizeBound=true;
+                        }
+                        await Task.Delay(200);
+                        using var sample=new RenderTargetBitmap(new PixelSize(446,192),new Vector(96,96));
+                        sample.Render(window);
+                        sample.Save(Path.Combine(AppContext.BaseDirectory,"ink-resized.png"),new PngBitmapEncoderOptions());
+                        Log("revoked resize paused "+state);
+                        previous="resized";
+                        continue;
+                    }
                     if (previous=="running" && state.StartsWith("已暂停",StringComparison.Ordinal) &&
                         Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_NATIVE_PAUSED")=="1" &&
                         owner.PauseSharedScreen==null && buttons.Any(b=>b.Name=="pause" && b.IsEffectivelyEnabled))
