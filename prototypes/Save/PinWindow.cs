@@ -446,7 +446,14 @@ internal sealed partial class PinWindow : Window
         // AppKit clamps the initial outer frame below the menu bar.
         // Once shown, only the transparent glow may extend above the work area.
         if (OperatingSystem.IsMacOS() && IsVisible && recoveredOrigin is { } origin)
-            MacPointer.CoverDisplay(this,new PixelRect(origin,PixelSize.FromSize(new Size(Width,Height),1)));
+        {
+            var initial = Position;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!IsVisible || Position!=initial || resizing!=null || editingForSave) return;
+                MacPointer.CoverDisplay(this,new PixelRect(origin,PixelSize.FromSize(new Size(Width,Height),1)));
+            },DispatcherPriority.Loaded);
+        }
         if (initialSelection is { } selectedBounds)
         {
             PositionSelection(selectedBounds, RenderScaling);

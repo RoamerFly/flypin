@@ -142,6 +142,8 @@ public partial class SaveWindow
                 number=MacPointer.PinChangeNumber(pin);
                 await Wait(()=>pin.IsVisible && pin.MultiBounds().Size==moved.Size,"restore saved 25% size");
                 var area=Screens.All.Single().WorkingArea;
+                Console.WriteLine($"MULTI restore initial outer={pin.Position} image={pin.MultiBounds()} work={area}");
+                await Wait(()=>pin.MultiBounds().Position==area.Position,"restore work origin "+area.Position);
                 var actual=pin.MultiBounds();
                 if(number<=0 || !area.Contains(actual) || actual.Position!=area.Position)
                     throw new IOException($"Expected saved image at primary work origin {area}, got {actual}");
