@@ -134,7 +134,10 @@ export default class PinAbove extends Extension {
                         const displays = Array.from({length: global.display.get_n_monitors()},
                             (_, i) => pin.get_work_area_for_monitor(i));
                         if ((!absolute && !anchor) || displays.filter(fits).length === 1) {
-                            pin.move_frame(false, x, y);
+                            // These requests follow an explicit selection, grip or
+                            // arrow gesture. An automatic placement is clamped at
+                            // the glow, shifting the actual image away from the edge.
+                            pin.move_frame(true, x, y);
                             moved = true;
                         }
                     }
