@@ -1,4 +1,5 @@
 import GLib from 'gi://GLib';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 // Map GTK's window-relative accessibles to the private virtual monitor.
@@ -10,12 +11,36 @@ export default class CastGeometry extends Extension {
             home !== GLib.getenv('XDG_RUNTIME_DIR') || GLib.path_get_dirname(home) !== GLib.getenv('RUNNER_TEMP') ||
             !GLib.path_get_basename(home).startsWith('flypin-weston-')) return;
         this.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 40, () => {
-            const w = global.display.focus_window;
-            if (w) {
+            const rect = w => {
                 const r = w.get_buffer_rect();
-                GLib.file_set_contents(home + '/focus.json',
-                    JSON.stringify([w.get_pid(), r.x, r.y, r.width, r.height]));
-            } else GLib.file_set_contents(home + '/focus.json', '[]');
+                return [w.get_pid(), r.x, r.y, r.width, r.height];
+            };
+            const w = global.display.focus_window;
+            const windows = global.get_window_actors().map(a => a.meta_window)
+                .filter(win => win?.showing_on_its_workspace()).map(win => [...rect(win), win.get_title()]);
+            const labels = [];
+            if (Main.modalCount > 0 && !Main.overview.visible) {
+                // Only inspect the active Shell modal, never the panel or overview.
+                let root = global.stage.get_key_focus();
+                while (root && root !== global.stage && root.get_parent() &&
+                       root.get_parent() !== Main.uiGroup && root.get_parent() !== global.stage)
+                    root = root.get_parent();
+                const scan = actor => {
+                    if (!actor.mapped || labels.length > 80) return;
+                    const text = actor.get_text?.() ?? actor.label;
+                    if (typeof text === 'string' && text.length) {
+                        const [x,y] = actor.get_transformed_position();
+                        const [width,height] = actor.get_transformed_size();
+                        labels.push(['shell', text, Math.round(x+width/2), Math.round(y+height/2),
+                            Math.round(width), Math.round(height)]);
+                    }
+                    for (const child of actor.get_children()) scan(child);
+                };
+                if (root && root !== global.stage && root !== Main.uiGroup) scan(root);
+            }
+            GLib.file_set_contents(home + '/focus.json', JSON.stringify({
+                focus: w ? rect(w) : [], windows, modal: Main.modalCount, labels
+            }));
             return GLib.SOURCE_CONTINUE;
         });
     }

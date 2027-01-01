@@ -13,8 +13,8 @@ import time
 import wayland_gnome_input as gnome
 
 
-def launch(binary):
-    out = Path("artifacts/parity/gnome-cast-live").resolve()
+def launch(binary, mode):
+    out = Path("artifacts/parity/gnome-cast-live", mode).resolve()
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="flypin-weston-", dir=os.environ["RUNNER_TEMP"]) as tmp:
         home = Path(tmp)
@@ -38,12 +38,23 @@ def launch(binary):
                              Path(__file__).resolve(), "--seat", out], cwd=app, env=env,
                             stdout=log, stderr=sp.STDOUT, timeout=110)
         logs = (out/"seat.log").read_text(errors="replace").splitlines()
+        warnings = [s for s in logs if not s.startswith("::") and
+                    re.search("portal|screencast|pipewire|org.gnome.Shell.Introspect", s, re.I)
+                    and not re.search("Activating service|Successfully activated", s)]
+        if warnings:
+            print(f"::notice title={mode} portal warnings::" + " / ".join(warnings[-8:])[-920:])
+        shell = out/"gnome.log"
+        if shell.exists():
+            errors = [s for s in shell.read_text(errors="replace").splitlines()
+                      if re.search("JS ERROR|portal|screencast|pipewire|Introspect", s, re.I)]
+            if errors:
+                print(f"::notice title={mode} Shell details::" + " / ".join(errors[-6:])[-900:])
         for line in logs:
             if line.startswith("::notice") or line.startswith("::error"):
                 print(line[:950])
         if result.returncode:
             print("::error::" + " ".join(logs[-14:])[-930:])
-        result.check_returncode()
+        return result.returncode
 
 
 def seat(stack, out):
@@ -124,7 +135,9 @@ def seat(stack, out):
     owner = service(backend, "org.freedesktop.impl.portal.ScreenCast", "xdg-desktop-portal-gnome")
     monitor = start("portal", ["stdbuf", "-oL", "dbus-monitor", "--session",
         "interface='org.freedesktop.portal.ScreenCast'", "interface='org.freedesktop.portal.Request'",
-        "interface='org.freedesktop.portal.Session'", "interface='org.freedesktop.impl.portal.ScreenCast'"])
+        "interface='org.freedesktop.portal.Session'", "interface='org.freedesktop.impl.portal.ScreenCast'",
+        "interface='org.gnome.Shell.Introspect'", "interface='org.gnome.Mutter.ScreenCast'",
+        "type='error'"])
     title = "FlyPin cast sample"
     src = Gtk.Window(title=title)
     src.set_decorated(False)
@@ -138,15 +151,32 @@ def seat(stack, out):
     pump(.85)
     assert src.get_mapped() and monitor.poll() is None
 
-    def focus():
+    def state():
         path = home/"focus.json"
-        return json.loads(path.read_text()) if path.exists() else []
+        return json.loads(path.read_text()) if path.exists() else {}
+
+    def shell_items():
+        items = state().get("labels", [])
+        return items if any(re.search("share|screen cast|FlyPin cast sample", i[1], re.I) for i in items) else []
+
+    def focus():
+        if shell_items():
+            return [-1, 0, 0, 1600, 1000]
+        view = state()
+        foreground = view.get("focus", [])
+        if foreground[:1] == [owner]:
+            return foreground
+        candidates = [row[:5] for row in view.get("windows", [])
+                      if row[0] == owner and row[3] > 150 and row[4] > 100]
+        return candidates[0] if len(candidates) == 1 else []
 
     def snap(label):
         gnome.send("screen")
         shutil.copyfile(home/"weston-frame.png", out/(label+".png"))
 
     def widgets():
+        if shell_items():
+            return shell_items()
         def children(node):
             for i in range(node.get_child_count()):
                 child = node.get_child_at_index(i)
@@ -171,23 +201,34 @@ def seat(stack, out):
 
     def click(item):
         pid, x, y, width, height = focus()
-        assert pid == owner and 0 <= item[2] < width and 0 <= item[3] < height, (item, focus())
+        assert pid == (-1 if item[0] == "shell" else owner)
+        assert 0 <= item[2] < width and 0 <= item[3] < height, (item, focus())
         gnome.send("move", x+item[2], y+item[3])
         pump(.08)
-        assert focus()[:1] == [owner]
+        assert focus()[:1] == [pid]
         gnome.send("button", True)
         pump(.07)
         gnome.send("button", False)
         pump(.25)
 
     trace = out/"portal.log"
+    def report(mode):
+        events = trace.read_text(errors="replace")
+        calls = re.findall(r"interface=([\w.]+); member=(\w+)", events)
+        status = re.findall(r"member=Response\s+uint32 (\d+)", events)
+        print(f"::notice title={mode} D-Bus::{[(i.replace('org.freedesktop.', ''), m) for i,m in calls[-14:]]} responses={status}")
+        errors = re.findall(r"error .*?error_name=([^\s]+).*?\n\s*string (.*)", events)
+        if errors:
+            print(f"::notice title={mode} D-Bus errors::{str(errors[-4:])[:780]}")
+        print(f"::notice title={mode} chooser::backend PID {owner} {json.dumps(state())[:750]}")
     def run(mode):
         start_at = trace.stat().st_size
         app = start(mode, ["./FlyPin.Save", "--probe-window-cast"])
-        wait(lambda: focus()[:1] == [owner] or app.poll() is not None, "chooser foreground")
+        wait(lambda: focus() or app.poll() is not None, "chooser foreground", 5.8)
         pump(.35)
         snap(mode)
-        assert focus()[:1] == [owner], (mode, focus(), (out/(mode+".log")).read_text())
+        assert focus() and "interface=org.freedesktop.impl.portal.ScreenCast; member=Start" in trace.read_text(errors="replace"), (mode, state())
+        report(mode)
         items = []
         for _ in range(8):
             items = widgets()
@@ -195,13 +236,13 @@ def seat(stack, out):
                 break
             pump(.12)
         (out/(mode+".json")).write_text(json.dumps([focus(), items], indent=2))
-        print(mode, focus(), [i for i in items if i[1]][:12])
+        print(f"::notice title={mode} controls::{focus()} {[i for i in items if i[1]][:12]}")
         if mode == "cancel":
             cancel = next((i for i in items if i[1].lower() == "cancel"), None)
             if cancel:
                 click(cancel)
             else:
-                assert focus()[:1] == [owner]
+                assert focus() and (shell_items() or state().get("focus", [])[:1] == [owner])
                 gnome.send("key", "Escape", True)
                 pump(.1)
                 gnome.send("key", "Escape", False)
@@ -213,14 +254,14 @@ def seat(stack, out):
                 source = choices[0]
             click(source)
             snap("selected")
-            if focus()[:1] == [owner]:
+            if focus():
                 updated = widgets()
                 (out/"selected.json").write_text(json.dumps([focus(), updated], indent=2))
                 share = next((i for i in updated if i[1].lower() in ("share", "allow", "start")), None)
                 if share:
                     click(share)
                 else:
-                    assert focus()[:1] == [owner]
+                    assert focus() and (shell_items() or state().get("focus", [])[:1] == [owner])
                     gnome.send("key", "Return", True)
                     pump(.1)
                     gnome.send("key", "Return", False)
@@ -241,22 +282,16 @@ def seat(stack, out):
             assert re.search(r"^window [1-9]\d*x[1-9]\d*$", text, re.M)
         print(f"::notice title=GNOME ScreenCast {mode}::{methods} {responses} {text.splitlines()[-1]}")
 
-    failures = []
-    for mode in ("cancel", "grant"):
-        try:
-            run(mode)
-        except Exception as error:
-            import traceback
-            traceback.print_exc()
-            print("::error::" + mode + " " + " ".join(traceback.format_exc().split())[-750:], flush=True)
-            if (out/(mode+".log")).exists():
-                print("::notice::" + " ".join((out/(mode+".log")).read_text(errors="replace").split())[-500:])
-            failures.append((mode, str(error)[:180]))
-            if focus()[:1] == [owner]:
-                snap(mode+"-failure")
-                wait(lambda: focus()[:1] != [owner], "previous request release", 11)
-        pump(.3)
-    assert not failures, failures
+    mode = out.name
+    assert mode in ("cancel", "grant")
+    try:
+        run(mode)
+    except Exception:
+        report(mode)
+        if (out/(mode+".log")).exists():
+            print("::notice::" + " ".join((out/(mode+".log")).read_text(errors="replace").split())[:700])
+        snap(mode+"-failure")
+        raise
 
 
 if __name__ == "__main__":
@@ -266,4 +301,6 @@ if __name__ == "__main__":
         with ExitStack() as stack:
             seat(stack, Path(sys.argv[2]))
     else:
-        launch(Path(sys.argv[1]).resolve(strict=True))
+        # Keep a hung chooser or a dead portal backend out of the other case.
+        failed = [mode for mode in ("cancel", "grant") if launch(Path(sys.argv[1]).resolve(strict=True), mode)]
+        assert not failed, failed

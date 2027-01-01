@@ -25,7 +25,7 @@ static void sendBytes(const uint8_t *bytes, size_t remaining) {
 
 // Both callback types and the frame clock use the same serial queue.
 // Bound the backlog to avoid replaying old audio after an encoder stall.
-enum { SamplesPerFrame = 4000, MaxSamples = 20000 };
+enum { SamplesPerFrame = 4000, MaxSamples = 32000 };
 // Keep the time and length of a PCM buffer in the same units. SCK timestamps
 // are on the host clock; callback arrival can lag it by several pictures.
 static int64_t sampleTick(CMTime time) {
@@ -42,6 +42,8 @@ static int64_t sampleTick(CMTime time) {
 @property(nonatomic, strong) NSMutableArray<NSNumber *> *centers;
 @property(nonatomic) int64_t audioEnd;
 @property(nonatomic) BOOL aligned;
+@property(nonatomic) int64_t nextCenter;
+@property(nonatomic, strong) NSData *previous;
 @property(nonatomic) BOOL armed;
 @property(nonatomic) BOOL stopping;
 - (void)drain:(BOOL)finishing;
@@ -133,7 +135,9 @@ static int64_t sampleTick(CMTime time) {
         }
         if (self.pcm.length < SamplesPerFrame * 2) {
             if (!finishing && self.pending.count <= 4) break;
-            if (finishing && !self.pcm.length) break;
+            // A partial block would insert a silent tail at every pause.
+            // End on the last complete picture and its matching PCM period.
+            if (finishing) break;
         }
         if (self.probe && (!self.aligned || trim > 0))
             fprintf(stderr,"SCK clock timed=%d lag=%lld available=%lld trim=%lld held=%lu\n",
@@ -274,10 +278,25 @@ int main(int argc, char **argv) {
                         fprintf(stderr,"SCK clock arm available=%lu audioAgeMs=%.2f\n",
                                 (unsigned long)frames.pcm.length/2, (center-frames.audioEnd)/48.0);
                     frames.armed = YES;
+                    frames.nextCenter = center;
                 }
-                [frames.centers addObject:@((long long)center)];
-                [frames.pending addObject:image];
-                [frames drain:NO];
+                // dispatch timers coalesce while the encoder pipe is busy.
+                // Keep one 4000-sample period per picture, including missed
+                // ticks. Only a long stall can exceed the bounded backlog.
+                int64_t delta = center - frames.nextCenter;
+                if (delta < -SamplesPerFrame/2) return;
+                int64_t missed = (delta + SamplesPerFrame/2) / SamplesPerFrame;
+                if (missed > 3) {
+                    frames.nextCenter = center;
+                    missed = 0;
+                }
+                for (int64_t n = 0; n <= missed; n++) {
+                    [frames.centers addObject:@((long long)frames.nextCenter)];
+                    [frames.pending addObject:(n < missed && frames.previous) ? frames.previous : image];
+                    frames.nextCenter += SamplesPerFrame;
+                    [frames drain:NO];
+                }
+                frames.previous = image;
             }
         });
         if (audio) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8*NSEC_PER_SEC), queue, ^{
