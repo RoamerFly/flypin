@@ -39,13 +39,12 @@ internal sealed class RecordingOptions : Window
     private bool reading, cameraRequested, scanning, repairing;
     private string? audioProblem, cameraProblem;
     private Func<Task<RecordingHost.AudioIssue?>>? refreshAudio;
-    private string? restoredHint;
+    private readonly string? restoredHint;
     private RecordingHost.AudioIssue? serviceProblem;
 
-    internal void EnableAudioRefresh(Func<Task<RecordingHost.AudioIssue?>> probe, string? hint)
+    internal void EnableAudioRefresh(Func<Task<RecordingHost.AudioIssue?>> probe)
     {
         refreshAudio = probe;
-        restoredHint = hint;
         UpdateDevices();
     }
 
@@ -80,8 +79,9 @@ internal sealed class RecordingOptions : Window
     internal RecordingOptions(RecordingAvailability availability, PixelRect region, string folder,
         bool pattern, bool fixture, bool canSample, bool canSystem, bool canMic, string? notice, RecordingAudioDevice[] devices,
         Func<Task<RecordingAudioDevice[]>>? audioQuery = null, Func<Task<Dictionary<string,string>>>? cameraQuery = null,
-        bool boardCues = false)
+        bool boardCues = false, string? compactHint = null)
     {
+        restoredHint = compactHint;
         this.availability = availability;
         audioDevices = audioQuery ?? (pattern || fixture || RecordingHost.Fixture ? () => Task.FromResult(devices) : RecordingAudioPicker.Query);
         cameraDevices = cameraQuery ?? (fixture ? () => Task.FromResult(new Dictionary<string,string> { ["fixture"]="测试视频" }) : ListCameras);
@@ -434,7 +434,7 @@ internal sealed class RecordingOptions : Window
                 bool ready=availability.Audio==null;
                 if (OperatingSystem.IsWindows()) system.IsEnabled=mic.IsEnabled=ready;
                 else if (OperatingSystem.IsMacOS()) mic.IsEnabled=ready && system.IsEnabled;
-                normalHint=ready ? DefaultHint : OperatingSystem.IsWindows() ?
+                normalHint=ready ? restoredHint ?? DefaultHint : OperatingSystem.IsWindows() ?
                     "录音组件缺失或损坏 · 可修复或静音录制" : "麦克风组件不可用 · 仍可录系统声";
                 audioProblem=null;
             }
@@ -501,10 +501,20 @@ internal sealed class RecordingOptions : Window
 
     private void Notice(string value)
     {
-        // Keep a way back to the hidden controller even when the Linux
-        // audio service is unavailable or an audio refresh fails.
+        // Keep the recovery command visible beside device errors. The
+        // repair and refresh buttons share this row with the message.
         if (restoredHint != null && value != restoredHint)
-            value = (restoredHint.Contains("F8") ? "按 F8 暂停 · " : "重新打开 FlyPin 可暂停 · ") + value;
+        {
+            var action = restoredHint.Contains("F8") ? "按 F8 暂停 · " : "重新打开 FlyPin 可暂停 · ";
+            hint.Text = action + (value switch
+            {
+                "麦克风组件不可用 · 仍可录系统声" => "缺麦克风组件，可录系统声",
+                "录音组件缺失或损坏 · 可修复或静音录制" => "录音组件异常，可静音录制",
+                _ => value
+            });
+            ToolTip.SetTip(hint,restoredHint + " " + value);
+            return;
+        }
         hint.Text = value;
         ToolTip.SetTip(hint,value);
     }

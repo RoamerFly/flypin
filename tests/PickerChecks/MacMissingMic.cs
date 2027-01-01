@@ -42,12 +42,15 @@ public partial class SaveWindow
                 throw new IOException("Unavailable button "+button.Name);
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
-        using var preview=new SKBitmap(1024,768);
+        bool compact=Env("FLYPIN_COMPACT_MIC")=="1";
+        var area=compact ? Screens.All.Single().Bounds : new PixelRect(0,0,1024,768);
+        var crop=compact ? new PixelRect(area.Size) : new PixelRect(40,60,320,180);
+        using var preview=new SKBitmap(area.Width,area.Height);
         preview.Erase(SKColors.Teal);
         Show();
         try
         {
-            var run=RecordingToolbar.Run(this,new(0,0,1024,768),new(40,60,320,180),1,output,null,preview,false);
+            var run=RecordingToolbar.Run(this,area,crop,1,output,null,preview,false);
             await Wait(()=>Options()?.ClientSize.Width>300 || run.IsCompleted,"options");
             if (run.IsCompleted) throw new IOException("Early result "+await run);
             var options=Options()!;
@@ -57,6 +60,18 @@ public partial class SaveWindow
             var repair=Field<Button>("repairDevices");
             var refresh=Field<Button>("refreshDevices");
             var hint=Field<TextBlock>("deviceNotice");
+            const string pause="录制时隐藏工具栏，按 F8 暂停并调出控制条。";
+            const string warning="麦克风组件不可用 · 仍可录系统声";
+            void CheckCompactHint(bool restored)
+            {
+                options.UpdateLayout();
+                var tooltip=ToolTip.GetTip(hint) as string;
+                Check(hint.IsEffectivelyVisible && hint.Bounds.Width>0 &&
+                    hint.Text==(restored ? pause : "按 F8 暂停 · 缺麦克风组件，可录系统声") &&
+                    tooltip==(restored ? pause : pause+" "+warning) &&
+                    !hint.TextLayout.TextLines.Any(line=>line.HasCollapsed),
+                    $"F09-06 F09-09 fullscreen {area} restored={restored} notice={hint.Text} width={hint.Bounds.Width} tooltip={tooltip}");
+            }
             void State(int source,string step)
             {
                 options.UpdateLayout();
@@ -66,9 +81,10 @@ public partial class SaveWindow
                     !Field<ComboBox>("microphoneDevice").IsEffectivelyEnabled &&
                     Field<ComboBox>("systemAudioDevice") is { IsEffectivelyEnabled:false, ItemCount:1 } device &&
                     device.SelectedItem?.ToString()=="由屏幕共享提供" &&
-                    hint.IsEffectivelyVisible && hint.Text=="麦克风组件不可用 · 仍可录系统声" &&
+                    hint.IsEffectivelyVisible && (compact || hint.Text==warning) &&
                     repair.IsEffectivelyVisible && repair.IsEffectivelyEnabled && Field<Button>("start").IsEffectivelyEnabled,
                     $"F09-06 {step} mode {source}, mic disabled, notice={hint.Text}");
+                if (compact) CheckCompactHint(false);
             }
             State(0,"open");
             system.IsChecked=true;
@@ -80,6 +96,27 @@ public partial class SaveWindow
             Button? CloseButton()=>Repair()?.GetVisualDescendants().OfType<Button>()
                 .SingleOrDefault(b=>b.Content as string=="关闭" && b.IsEffectivelyEnabled && b.Bounds.Width>0);
             await Wait(()=>CloseButton()!=null,"repair window");
+            if (compact)
+            {
+                // The disposable offline inventory and the running clone
+                // are separate. Only the clone executes the fixture scanner.
+                var scanner=Path.Combine(Env("RUNNER_TEMP")!,"flypin-mic-fixture");
+                File.Copy(scanner,Path.Combine(appRoot,missing));
+                File.WriteAllText(bundle.PathOf(missing),missing);
+                File.SetUnixFileMode(bundle.PathOf(missing),UnixFileMode.UserRead | UnixFileMode.UserExecute);
+                Check(bundle.Matches(),"F09-06 restored offline microphone entry");
+                Press(CloseButton()!);
+                await Wait(()=>Repair()==null && Options()==options && refresh.IsEffectivelyEnabled &&
+                    Field<ComboBox>("microphoneDevice").ItemCount==3,"restored fixture microphone list");
+                Check(options.Availability.Audio==null && mic.IsEffectivelyEnabled && options.Source==1 &&
+                    !repair.IsVisible && Field<Button>("start").IsEffectivelyEnabled,
+                    "F09-06 system sound retained after component refresh");
+                CheckCompactHint(true);
+                Press(Field<Button>("cancel"));
+                Check(await run.WaitAsync(token)==null && Options()==null && !Directory.EnumerateFileSystemEntries(output).Any() &&
+                    !Directory.EnumerateDirectories(scratch,".FlyPin-*").Any(),"F09-09 cancel before recording");
+                return;
+            }
             var check=Repair()!;
             Check(check.Owner==options && check.GetVisualDescendants().OfType<TextBox>().Any(t=>t.IsReadOnly &&
                 t.IsEffectivelyVisible && t.Text?.Contains("缺失或不可读  "+missing)==true) &&

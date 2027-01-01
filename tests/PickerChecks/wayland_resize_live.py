@@ -327,5 +327,6 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
         story="GNOME secondary 1280x720 -> 1184x720 rejected -> 1280x720 resumed -> 1280x636 stop to editor"
     if camera: story+="; F1 then resize during camera warm-up, no new staging, red camera on all exported frames"
     if stall: story="static green over 15s, two suspended FFmpeg writers, automatic then F1 pause, manual resume and editor"
-    return (f"F09-15 native PipeWire serial {identity}, Weston {story}. Original MKV bytes+mtime "
+    desktop="" if os.getenv("FLYPIN_SECONDARY_RESIZE")=="1" else "Weston "
+    return (f"F09-15 native PipeWire serial {identity}, {desktop}{story}. Original MKV bytes+mtime "
             f"unchanged. {n}+{m} green/blue frames 12fps, RGB peak {peak}, zero magenta, links 1/0.")

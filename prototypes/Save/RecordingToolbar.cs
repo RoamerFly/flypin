@@ -188,7 +188,7 @@ internal static class RecordingToolbar
             }
             var dialog = new RecordingOptions(availability,region,folder,windowsPattern,fixture,canSample,
                 hasAudio && !audioMissing,hasAudio && !audioMissing && !micMissing && issue?.Tool != "pacat",message,devices,
-                boardCues: DesktopCapture.UsesPortal && cast != null && !monitor);
+                boardCues: DesktopCapture.UsesPortal && cast != null && !monitor, compactHint: compactNotice);
             if (OperatingSystem.IsMacOS() && MacRecordingWorkspace.Narrow(owner,area) is { } work)
                 MacRecordingWorkspace.Fit(dialog,work);
             if (OperatingSystem.IsLinux() && !windowsPattern && !fixture && !RecordingHost.Fixture)
@@ -201,7 +201,7 @@ internal static class RecordingToolbar
                         new RecordingHost.AudioIssue(null,false);
                     hasAudio = issue == null || issue.Tool == "pacat";
                     return issue;
-                },compactNotice);
+                });
             if (queryProblem != null) dialog.ReportAudioQueryFailure(queryProblem);
             using var cancel = cast?.Revoked.Register(() => Dispatcher.UIThread.Post(() => {
                 if (dialog.IsVisible) dialog.Close(false);
