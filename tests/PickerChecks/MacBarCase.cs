@@ -24,6 +24,7 @@ public partial class SaveWindow
         // Like 1.0.1 CaptureTools.cs:286, reserve a full toolbar on the
         // other monitor when recording the narrow secondary display.
         if (portrait) compact=false;
+        bool disconnect=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="recordchange";
         bool wholeSide=portrait && Env("FLYPIN_PORTRAIT_FULL")=="1";
         var native=MacPointer.ActiveDisplays();
         var monitor=Screens.All.SingleOrDefault(m=>portrait
@@ -251,7 +252,7 @@ public partial class SaveWindow
                     var bounds=portrait && host!=dialog ? controlsWork : narrow ? work : screen;
                     if ((!compact && !portrait) || recordingPause!=null || !tool.IsEffectivelyVisible || !tool.IsEffectivelyEnabled ||
                         (host==dialog ? !narrow || tool!=Field<Button>("start") :
-                            host!=bar || !State().StartsWith(caption=="暂停" ? "录制中" : "已暂停") || ButtonFor(caption)!=tool) ||
+                            host!=bar || !State().StartsWith(caption=="暂停" ? "录制中" : disconnect && caption=="停止并剪辑" ? "屏幕布局已变化" : "已暂停") || ButtonFor(caption)!=tool) ||
                         TopLevel.GetTopLevel(tool)!=host || !bounds.Contains(at) ||
                         !new Rect(tool.Bounds.Size).Contains(tool.PointToClient(at)) ||
                         !MacPointer.MacBarTarget(host,at))
@@ -320,6 +321,20 @@ public partial class SaveWindow
                 else
                 {
                     Geometry("暂停");
+                    if (disconnect && pass==1)
+                    {
+                        Trace("removing side display");
+                        await MacDisconnect.Run(token);
+                        await Until(()=>Screens.All.Count==1 && MacPointer.ActiveDisplays().Length==1 &&
+                            State().StartsWith("屏幕布局已变化") && ButtonFor("停止并剪辑")!=null,"automatic pause on removal");
+                        controlsWork=Screens.All.Single().WorkingArea;
+                        Check(ButtonFor("继续")==null && ButtonFor("重录")==null && recordingPause==null,
+                            "F09-15 layout lost, no resume or restart");
+                        bar!.Activate();
+                        await Until(()=>bar.IsActive && controlsWork.Contains(bar.Position),"controls survived");
+                        await Task.Delay(400,token);
+                        break;
+                    }
                     if (portrait) await ClickNative(bar!,ButtonFor("暂停")!,"暂停",false);
                     else Press("暂停");
                 }
@@ -328,7 +343,7 @@ public partial class SaveWindow
                 Geometry("继续");
                 if (pass==1) break;
                 if (wholeSide) MacPointer.MacBarBackdrop(page,screen,false);
-                if ((compact || portrait) && !wholeSide)
+                if ((compact || portrait) && !wholeSide && !disconnect)
                 {
                     await ClickTool("画笔");
                     var sample=narrow ? new PixelRect(area.X+80,area.Y+12,16,16)
@@ -365,7 +380,8 @@ public partial class SaveWindow
             try
             {
                 await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
-                if (portrait) Console.WriteLine($"::notice title=Portrait F09-09::source={area}, options on {work}, toolbar 446x192 within {controlsWork}, native start/pause/resume/stop, ink={!wholeSide}, all MP4 pixels checked");
+                if (disconnect) Console.WriteLine($"::notice title=Mac F09-15::disconnected {area}, auto paused, primary {controlsWork}, stop and edit, complete blue and green MP4");
+                else if (portrait) Console.WriteLine($"::notice title=Portrait F09-09::source={area}, options on {work}, toolbar 446x192 within {controlsWork}, native start/pause/resume/stop, ink={!wholeSide}, all MP4 pixels checked");
             }
             catch (IOException error) when ((full || wholeSide) && error.Message.Contains("contamination frame"))
             {

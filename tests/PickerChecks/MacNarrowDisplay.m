@@ -93,7 +93,7 @@ int main(void) {
     @autoreleasepool {
         NSDictionary *env=NSProcessInfo.processInfo.environment;
         BOOL multi=[env[@"MAC_CASES"] isEqual:@"native-multi"];
-        BOOL retina=multi && [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"nudge2x"];
+        BOOL retina=multi && [@[@"nudge2x",@"retakechange"] containsObject:env[@"FLYPIN_MAC_MULTI_ROUTE"] ?: @""];
         unsigned width=390, height=840;
 #if defined(__arm64__)
         if (retina) { width=800; height=600; }
@@ -196,10 +196,31 @@ int main(void) {
                 @[@"python3",@"tests/PickerChecks/classic_native.py",env[@"RID"],env[@"MAC_CASES"]];
             NSMutableDictionary *childEnv=env.mutableCopy;
             childEnv[@"FLYPIN_NATIVE_PORTRAIT"]=@"1";
+            NSString *request=[env[@"RUNNER_TEMP"] stringByAppendingPathComponent:
+                [@"flypin-display-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+            childEnv[@"FLYPIN_TEST_REMOVE_DISPLAY"]=request;
             child.environment=childEnv;
             NSError *error=nil;
             if(![child launchAndReturnError:&error]) return fail(error.localizedDescription);
-            while(child.running) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+            BOOL removing=NO, retired=NO;
+            while(child.running) {
+                @autoreleasepool {
+                    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+                    if (!removing && [NSFileManager.defaultManager fileExistsAtPath:request]) {
+                        // Only drop the output owned by this test. Do not reconfigure a physical screen.
+                        removing=YES;
+                        screen=nil;
+                    }
+                    if (removing && !retired && !CGDisplayIsActive(sid) && CGMainDisplayID()==main &&
+                        CGGetActiveDisplayList(0,NULL,&count)==kCGErrorSuccess && count==1 && NSScreen.screens.count==1) {
+                        retired=[NSFileManager.defaultManager createFileAtPath:[request stringByAppendingString:@".removed"]
+                            contents:nil attributes:nil];
+                        printf("::notice title=Retired test screen::removed=%u remaining=%u main=%s\n",
+                               sid,count,NSStringFromRect(CGDisplayBounds(main)).UTF8String);
+                        fflush(stdout);
+                    }
+                }
+            }
             return child.terminationStatus;
         } @catch(NSException *exception) { return fail(exception.reason); }
     }
