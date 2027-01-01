@@ -3001,6 +3001,7 @@ jobs:
         # Use explicit per-platform lists to avoid running completed cases.
         include: >-
           ${{ fromJSON(
+            contains(github.event.head_commit.message, '[rescan-weston]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"wayland":"device-choice"}]' ||
             contains(github.event.head_commit.message, '[device-rescan]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"device-choice"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"device-choice"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-choice","wayland":"device-choice"}]' ||
             contains(github.event.head_commit.message, '[camera-open-mac]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[retake-arm15]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-retake"}]' ||
