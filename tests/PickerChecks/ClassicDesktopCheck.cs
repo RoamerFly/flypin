@@ -288,6 +288,7 @@ internal sealed class ClassicDesktopCheck : Application
                     "outline" => RegionPicker.CheckSelectionBorder(app),
                     "customize" => RegionPicker.CheckClassicLayout(app),
                     "mouse" => RegionPicker.CheckMouseRoutes(),
+                    "mouse-snap-center" => RegionPicker.CheckMouseRoutes(snapCenterOnly:true),
                     "recall" => host.VerifyRecall(app,timeout.Token),
                     "details" => host.CheckVisualDetails(app),
                     "scroll-behavior" => host.CheckScrollingDetails(),

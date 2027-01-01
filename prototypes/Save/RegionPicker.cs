@@ -76,8 +76,10 @@ internal sealed partial class RegionPicker : Decorator
     }
     private bool CanSnap => targets != null && mode is CaptureShapeMode.Rectangle or CaptureShapeMode.Ellipse or CaptureShapeMode.Blocks;
 
+    private PixelPoint SnapPoint(Point point) => SamplePoint(ContentRect(), selectionSize, point);
+
     private PixelRect? Hit(Point point, bool commit = false) => CanSnap && ContentRect().Contains(point)
-        ? targets!.Hit(snapPixels!,Pixel(point),commit) : null;
+        ? targets!.Hit(snapPixels!,SnapPoint(point),commit) : null;
 
     private void Hover(Point point)
     {
@@ -85,7 +87,7 @@ internal sealed partial class RegionPicker : Decorator
         hasPointer = true;
         if (relocation != null) { PreviewRetake(); return; }
         if (CanSnap && targets is { } scene && ContentRect().Contains(point))
-            _ = scene.LoadControls(Pixel(point),() => {
+            _ = scene.LoadControls(SnapPoint(point),() => {
                 if (scene == targets && CanSnap && hasPointer && anchor == null && recalled == null && IsVisible)
                     Hover(cursor);
             });
@@ -189,7 +191,7 @@ internal sealed partial class RegionPicker : Decorator
     {
         if (monitorAreas.Length == 0) return area;
         var box = !byPointer && recalled is PixelRect selected
-            ? selected : new PixelRect(Pixel(cursor),new PixelSize(1,1));
+            ? selected : new PixelRect(SamplePoint(area,selectionSize),new PixelSize(1,1));
         var monitor = BestMonitor(monitorAreas,box);
         double sx = area.Width/selectionSize.Width, sy = area.Height/selectionSize.Height;
         return new Rect(area.X+monitor.X*sx,area.Y+monitor.Y*sy,monitor.Width*sx,monitor.Height*sy);
@@ -634,7 +636,7 @@ internal sealed partial class RegionPicker : Decorator
         {
             box = Hit(cursor,commit:true) ?? default;
             if (mode == CaptureShapeMode.Rectangle && box.Width >= 2 && box.Height >= 2)
-                snapHit = (Pixel(cursor),box);
+                snapHit = (SnapPoint(cursor),box);
         }
         hover = null;
         anchor = null;

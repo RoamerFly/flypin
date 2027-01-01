@@ -163,7 +163,7 @@ internal sealed partial class RegionPicker
         finally { owner.Close(); }
     }
 
-    internal static async Task CheckMouseRoutes()
+    internal static async Task CheckMouseRoutes(bool snapCenterOnly=false)
     {
         void Check(bool ok,string text) => ClassicDesktopCheck.Check(ok,text);
         var screen = new PixelRect(0,0,800,480);
@@ -201,6 +201,22 @@ internal sealed partial class RegionPicker
         try
         {
             await Task.Delay(150);
+            if (snapCenterOnly)
+            {
+                p.targets = new SnapTargets([new SnapBox(-1,screen),new SnapBox(0,target)],screen,screen.Size,true);
+                var last = new PixelPoint(target.Right-1,target.Bottom-1);
+                var at = Pt(last.X-1,last.Y);
+                p.RaiseEvent(new PointerEventArgs(PointerMovedEvent,p,pointer,host,at,0,
+                    new PointerPointProperties(0,PointerUpdateKind.Other),0));
+                p.NudgeCursor(Key.D);
+                Check(p.SamplePoint(p.ContentRect(),screen.Size)==last && p.hover==target,
+                    $"F01-14 last pixel {last} stays inside hovered control {p.hover}");
+                Down(at);
+                Up(at);
+                Check(p.recalled==target && p.snapHit?.Point==last && p.snapHit?.Box==target,
+                    $"F01-06 stationary click retains nudged control and source pixel {p.snapHit}");
+                return;
+            }
             Drag(632,351,634,353);
             Check(p.recalled==null && results.Count==0,"F01-05 empty gap ignores tiny drag");
             Drag(788,423,789,451);

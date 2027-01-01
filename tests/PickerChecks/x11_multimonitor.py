@@ -80,6 +80,22 @@ def main():
             assert int(xd("getwindowpid",active))==app.pid
             g=dict(s.split("=",1) for s in xd("getwindowgeometry","--shell",active).splitlines())
             assert tuple(int(g[k]) for k in ("X","Y","WIDTH","HEIGHT"))==(0,0,2048,768),g
+            if os.getenv("FLYPIN_SEAM_HINT")=="1":
+                xd("mousemove",1023,30)
+                settle(.5)
+                run("scrot",target/"hint.png")
+                screen=Image.open(target/"hint.png").convert("RGB")
+                def panel(left,right):
+                    return sum(rgb in ((243,248,246),(7,29,32))
+                               for rgb in screen.crop((left,56,right,83)).getdata())
+                visible,gap=panel(650,1024),panel(1024,1500)
+                expected="#%02X%02X%02X"%canvas.getpixel((1023,30))
+                print(f"::notice::hint visible={visible} gap={gap} expected={expected}")
+                assert visible>1800 and gap==0,(visible,gap)
+                xd("key","c")
+                wait(lambda:clip.wait_for_text()==expected,"edge pixel "+expected)
+                (target/"checks.txt").write_text(f"1023,30 visible={visible} gap={gap} clipboard={expected}")
+                return
             box=(751,109,1318,438)
             x,y,r,b=box
             start,end=((x,y),(r,b)) if seam=="left" else ((r,b),(x,y))

@@ -54,15 +54,16 @@ internal sealed partial class RegionPicker
 
     // Drag edges may round to a boundary. The colour, lens and keyboard
     // cursor must always use the pixel containing the pointer instead.
-    private PixelPoint SamplePoint(Rect area, PixelSize size)
+    private PixelPoint SamplePoint(Rect area, PixelSize size) => SamplePoint(area, size, cursor);
+    private static PixelPoint SamplePoint(Rect area, PixelSize size, Point point)
     {
         // At 125%, X11 reports 661 px as 528.8 DIP. Converting it back can
         // yield 660.9999999999999. Correct only floating-point roundoff,
         // keeping fractional positions in the pixel under the pointer.
         static int Index(double value, int length) =>
             Math.Clamp((int)Math.Floor(Math.BitIncrement(Math.BitIncrement(value))), 0, length - 1);
-        return new(Index((cursor.X - area.X) * size.Width / area.Width, size.Width),
-            Index((cursor.Y - area.Y) * size.Height / area.Height, size.Height));
+        return new(Index((point.X - area.X) * size.Width / area.Width, size.Width),
+            Index((point.Y - area.Y) * size.Height / area.Height, size.Height));
     }
     private string? CursorColor(bool rgb = false)
     {
@@ -103,8 +104,10 @@ internal sealed partial class RegionPicker
             (mode is CaptureShapeMode.Polygon or CaptureShapeMode.Blocks ? "  · Enter 完成" : "") +
             (color == null ? "" : "  ·  " + color);
         var text = Caption(label, InkForeground);
-        var tip = new Rect(Math.Clamp(cursor.X+14,0,Math.Max(0,Bounds.Width-text.Width-16)),
-            Math.Clamp(cursor.Y+22,0,Math.Max(0,Bounds.Height-34)),text.Width+16,28);
+        // A combined desktop can have empty space above a shorter display.
+        var limit = monitorAreas.Length > 1 ? MonitorBounds(ContentRect(),byPointer:true) : new Rect(Bounds.Size);
+        var tip = new Rect(Math.Clamp(cursor.X+14,limit.Left,Math.Max(limit.Left,limit.Right-text.Width-16)),
+            Math.Clamp(cursor.Y+22,limit.Top,Math.Max(limit.Top,limit.Bottom-34)),text.Width+16,28);
         dc.DrawRectangle(BarBackground,new Pen(Brush.Parse("#669AB9AE"),1),tip,5,5);
         dc.DrawText(text,new Point(tip.X+7,tip.Y+4));
     }
