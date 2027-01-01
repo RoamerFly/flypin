@@ -343,8 +343,12 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                 assert "grant Return "+mark in observed(),observed()
                 cx,cy,_=options(out,observed,snap,wait,settle)
                 check()
-                from wayland_monitor_input import check_monitor
-                detail=check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,wait,settle,snap,observed,xd)
+                if os.getenv("FLYPIN_SECONDARY_RESIZE")=="1":
+                    from wayland_resize_live import check_interruption
+                    detail=check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observed,None)
+                else:
+                    from wayland_monitor_input import check_monitor
+                    detail=check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,wait,settle,snap,observed,xd)
                 assert observer.poll() is None
                 wait(lambda:active_links(node)==0,"release monitor link")
                 assert cast==expected+["Close"] and requested==[True],(cast,requested)

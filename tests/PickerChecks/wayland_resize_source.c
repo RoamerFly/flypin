@@ -23,8 +23,13 @@ static struct pw_stream *stream;
 static struct spa_source *timer;
 static uint64_t serial;
 static int result;
+#ifdef SECONDARY_RESIZE
+static int width(int mode) { return mode==1 ? 1184 : 1280; }
+static int height(int mode) { return mode==3 ? 636 : 720; }
+#else
 static int width(int mode) { return mode==1 ? 704 : 800; }
 static int height(int mode) { return mode==3 ? 416 : 500; }
+#endif
 static void fail(const char *message)
 {
     fprintf(stderr,"resize source failed: %s\n",message);

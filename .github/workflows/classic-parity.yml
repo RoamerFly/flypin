@@ -714,6 +714,10 @@ jobs:
           trap 'echo "::error title=build or seat::line $LINENO $BASH_COMMAND"' ERR
           cc -std=gnu11 -O2 -pthread -fPIC -shared -Wl,-z,defs,-z,relro,-z,now -o "$dir/libflypin-portal.so" prototypes/Save/portal_video.c $(pkg-config --cflags --libs libpipewire-0.3)
           export FLYPIN_FOCUS_COMPOSITOR=gnome
+          if [[ "${{ contains(github.event.head_commit.message, '[secondary-resize]') }}" == true ]]; then
+            cc -std=gnu11 -O2 -DSECONDARY_RESIZE tests/PickerChecks/wayland_resize_source.c -o "$RUNNER_TEMP/flypin-resize-source" $(pkg-config --cflags --libs libpipewire-0.3)
+            export FLYPIN_SECONDARY_RESIZE=1
+          fi
           FLYPIN_GNOME_INK_SECONDARY=1 /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" record-gnome-ink
       - uses: actions/upload-artifact@v6
         if: always()

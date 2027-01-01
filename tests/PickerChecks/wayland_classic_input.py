@@ -145,7 +145,11 @@ def run_cases():
             if name=="record-encoder-live":
                 from wayland_resize_live import interrupt_private_encoder
                 interrupt_private_encoder(app,env)
-            if name in ("record-revoked-paused","record-resize-live","record-encoder-live"):
+            secondary_resize = name=="record-gnome-ink" and env.get("FLYPIN_SECONDARY_RESIZE")=="1"
+            if secondary_resize:
+                assert env.get("FLYPIN_GNOME_INK_SECONDARY")=="1"
+                env.update(FLYPIN_WAYLAND_REVOCATION="1",FLYPIN_WAYLAND_RESIZE_LIVE="1")
+            if secondary_resize or name in ("record-revoked-paused","record-resize-live","record-encoder-live"):
                 library=binary/"libflypin-portal.so"
                 assert library.is_file() and not library.is_symlink() and library.stat().st_size>0
                 shutil.copy2(library,app/"env/bin"/library.name)

@@ -274,7 +274,11 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
     else:
         press(bar,"resume")
         settle(1.4)
-        locate(out,"resized","wrong-size-retry",snap,settle)
+        retry=locate(out,"resized","wrong-size-retry",snap,settle)
+        if os.getenv("FLYPIN_SECONDARY_RESIZE")=="1":
+            for x,y in (bar,retry):
+                assert 1600<=x<=2434 and 0<=y<=528 and (x+446<=1920 or x>=2340 or y+192<=180 or y>=345), (x,y)
+            print(f"::notice title=GNOME F09-15::first pause {bar}, retry {retry}, 446x192 outside (1920,180,420,165)")
         assert len(lines("running "))==1 and list(session.glob("clip-*.mkv" if both else "*.mkv"))==[first]
         if both: check_fragments(1)
         mode(2)
@@ -319,6 +323,8 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
     story=("two live FFmpeg exits, intact fragments, manual resume then stop to editor" if encoder else
            "800x500 -> 704x500 retry refused -> 800x500 manually resumed -> 800x416 stop to editor")
     if both: story+=" with two concurrent FFmpeg exits"
+    if os.getenv("FLYPIN_SECONDARY_RESIZE")=="1":
+        story="GNOME secondary 1280x720 -> 1184x720 rejected -> 1280x720 resumed -> 1280x636 stop to editor"
     if camera: story+="; F1 then resize during camera warm-up, no new staging, red camera on all exported frames"
     if stall: story="static green over 15s, two suspended FFmpeg writers, automatic then F1 pause, manual resume and editor"
     return (f"F09-15 native PipeWire serial {identity}, Weston {story}. Original MKV bytes+mtime "
