@@ -82,6 +82,9 @@ def launch(binary,provider):
     with tempfile.TemporaryDirectory(prefix="pinned-",dir=os.environ["RUNNER_TEMP"]) as work:
         home=Path(work)
         shutil.copytree(binary,home,dirs_exist_ok=True,ignore=shutil.ignore_patterns("env"))
+        # copytree applies the public build folder's mode even to an existing directory.
+        home.chmod(0o700)
+        assert home.stat().st_mode & 0o777 == 0o700
         shutil.copytree(binary.parent.parent/"FlyPin.Recording/release",home/"env/recorder")
         (home/"env/bin").mkdir()
         shutil.copy2(binary/"libflypin-portal.so",home/"env/bin")
