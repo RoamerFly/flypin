@@ -14,7 +14,7 @@ from wayland_ink_input import locate,save_portal
 from wayland_record_input import active_links
 
 
-def verify(out,movie,expected,camera=False):
+def verify(out,movie,expected,camera=False,missing=0):
     path=shutil.copy2(movie,out/movie.name)
     info=json.loads(sp.check_output(["ffprobe","-v","error","-show_entries",
         "stream=codec_name,width,height","-of","json",path],timeout=8))
@@ -26,10 +26,17 @@ def verify(out,movie,expected,camera=False):
     frames=np.frombuffer(raw,np.uint8).reshape(-1,166,420,3)[:,:165]
     assert len(frames)>=8 and (expected is None or len(frames)==expected),(len(frames),expected)
     errors=np.abs(frames.astype(np.int16)-[0,255,0]).max(axis=3)
+    if missing:
+        assert camera and 0<missing<=len(frames)
+        assert errors[:missing].max()<=12,("camera present before reconnect",errors[:missing].max())
+        Image.fromarray(frames[missing-1]).save(out/f"{codec}-missing-last.png")
+        if missing==len(frames):
+            return f"silent {codec} {missing} all green frames without camera"
+        Image.fromarray(frames[missing]).save(out/f"{codec}-connected-first.png")
     if camera:
         # A red 4:3 camera is scaled into the lower-right 54x40 area.
         # Keep the 4:2:0 transition separate from the flat-colour probes.
-        red=frames[:,132:156,374:414].astype(np.int16)
+        red=frames[missing:,132:156,374:414].astype(np.int16)
         red_error=np.abs(red-[255,0,0]).max(axis=(1,2,3))
         assert red_error.max()<=12,("missing camera",red_error.tolist())
         assert frames[:,:,:,2].max()<80,"blue or magenta leaked into the approved take"
@@ -41,7 +48,7 @@ def verify(out,movie,expected,camera=False):
         prefix=codec+"-" if camera else ""
         Image.fromarray(frames[index]).save(out/f"{prefix}revoked-{index}.png")
     if camera:
-        return f"silent {codec} {len(frames)} frames, green peak error={errors.max()}, lower right camera peak error={red_error.max()}"
+        return f"silent {codec} {len(frames)} frames, green peak error={errors.max()}, lower right camera peak error={red_error.max()}, absent first {missing}"
     return f"silent H264 {len(frames)} green frames, peak RGB error={errors.max()}, no magenta"
 
 

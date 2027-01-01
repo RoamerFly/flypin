@@ -726,6 +726,9 @@ internal static class RecordingToolbar
 
         async Task Start(string? replacement = null)
         {
+            // A camera can finish warming up before the replacement screen
+            // grant is confirmed. Keep its state local until the take commits.
+            bool? pendingCameraLoss = null;
             int initialSizeGeneration = Volatile.Read(ref resizeGeneration);
             if (ShareEnded()) return;
             if (layoutLost || !SameLayout())
@@ -775,6 +778,8 @@ internal static class RecordingToolbar
 #if FLYPIN_WAYLAND_CAMERA_OBSERVER
                 if (replacement != null && Environment.GetEnvironmentVariable("FLYPIN_RETAKE_RACE")=="1")
                     info.Environment["FLYPIN_TEST_DELAY_REPLACEMENT"]="1";
+                if (replacement != null && Environment.GetEnvironmentVariable("FLYPIN_RETAKE_CAMERA")=="1")
+                    info.Environment["FLYPIN_TEST_CAMERA_MISSING"]="1";
 #endif
                 if (camera != null)
                 {
@@ -871,6 +876,11 @@ internal static class RecordingToolbar
                             Dispatcher.UIThread.Post(() => {
                                 if (!ReferenceEquals(sender, child)) return;
                                 bool lost = e.Data == "CAMERA_LOST";
+                                if (replacement != null && session != replacement)
+                                {
+                                    pendingCameraLoss = lost;
+                                    return;
+                                }
                                 cameraWarning.IsVisible = lost;
                                 UpdateCameraHint();
                             });
@@ -1012,8 +1022,7 @@ internal static class RecordingToolbar
                 ink.Retake(session);
                 ink.Timeline.Attach();
                 muted = pauseRequested = false;
-                // Camera warm-up can report loss before RECORDING. Only the
-                // active worker's CAMERA_CONNECTED confirms that it recovered.
+                if (pendingCameraLoss is bool lost) cameraWarning.IsVisible = lost;
                 AttachInline();
                 SetMode();
             }

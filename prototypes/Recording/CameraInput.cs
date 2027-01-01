@@ -93,6 +93,8 @@ internal sealed class CameraInput : IAsyncDisposable
                 if (OperatingSystem.IsLinux() && RecordingHost.Fixture && Environment.GetEnvironmentVariable("CLOCK_CAMERA") == "1")
                 {
                     await Task.Delay(700, token);
+                    if (Environment.GetEnvironmentVariable("FLYPIN_TEST_CAMERA_MISSING")=="1" &&
+                        Interlocked.Exchange(ref interruptedFixture,1)==0) return;
                     pattern = "color=red:size=320x240:rate=12";
                     if (Environment.GetEnvironmentVariable("CLOCK_CAMERA_DROP") == "1" &&
                         Interlocked.Exchange(ref interruptedFixture, 1) == 0)

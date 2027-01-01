@@ -391,15 +391,17 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                 check()
                 def pause():
                     wait(lambda:origin.is_active(),"GTK receiver ready for physical pause shortcut")
+                    before=actions.count("F1")
                     key("F1")
-                    wait(lambda:actions.count("F1")==2,"GTK sent F1 to the pause binding")
+                    wait(lambda:actions.count("F1")==before+1,"GTK sent F1 to the pause binding")
                 if name in ("record-resize-live","record-encoder-live"):
                     from wayland_resize_live import check_interruption
                     stall=os.getenv("FLYPIN_INTERRUPT_STALL")=="1"
                     manual=stall or os.getenv("CLOCK_CAMERA_UI")=="1"
                     detail=check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observed,source,
                                               pause if manual else None,key)
-                    assert cast==expected+["Close"] and actions==["CreateSession","BindShortcuts","F1"]+(["F1"] if manual else []),(cast,actions)
+                    pauses=3 if os.getenv("FLYPIN_RETAKE_CAMERA")=="1" else int(manual)
+                    assert cast==expected+["Close"] and actions==["CreateSession","BindShortcuts","F1"]+["F1"]*pauses,(cast,actions)
                     return detail
                 if name in ("record-revoked","record-revoked-quick","record-revoked-paused"):
                     from wayland_record_revoked import check_revoked

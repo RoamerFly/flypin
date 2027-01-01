@@ -74,7 +74,9 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
     stall=os.getenv("FLYPIN_INTERRUPT_STALL")=="1"
     camera=os.getenv("CLOCK_CAMERA_UI")=="1"
     retake_race=os.getenv("FLYPIN_RETAKE_RACE")=="1"
-    if retake_race:
+    retake_camera=os.getenv("FLYPIN_RETAKE_CAMERA")=="1"
+    if retake_race or retake_camera:
+        assert not (retake_race and retake_camera)
         assert camera and os.getenv("FLYPIN_RETAKE_GRANT")=="1"
         assert not (Path.home()/"retake-ready").exists()
     assert not stall or (encoder and not quick and not both and request_pause is not None)
@@ -236,10 +238,10 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
         assert not camera_sockets()
         original=first.read_bytes()
         stamp=first.stat().st_mtime_ns
-        print("::notice title=F09-15 camera original::"+verify(out,first,n,True))
-        if retake_race:
-            # Change the grant only after the replacement encoder is live,
-            # while the worker still owes its RECORDING acknowledgement.
+        original_out=out/"original" if retake_camera else out
+        if retake_camera: original_out.mkdir()
+        print("::notice title=F09-15 camera original::"+verify(original_out,first,n,True))
+        if retake_race or retake_camera:
             ready=Path.home()/"retake-ready"
             press(before,"retake")
             wait(lambda:lines("retake ready"),"retake confirmation")
@@ -247,6 +249,55 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
             dialog=locate(out,"retake","confirm-retake",snap,settle)
             assert not ready.exists() and first.read_bytes()==original and first.stat().st_mtime_ns==stamp
             press(dialog,"replace")
+        if retake_camera:
+            # The replacement worker misses its first camera open only. Keep
+            # the desktop grant alive across two real F1 pauses and compare
+            # the sealed segments with the exported movie at the exact cut.
+            def pause_camera(index,label):
+                wait(lambda:len(lines("running "))==index,"hidden recording "+label,12)
+                assert active_links(node)==1 and serial()==identity and cast[-1]=="OpenPipeWireRemote"
+                settle(1.6)
+                request_pause()
+                wait(lambda:len(lines("native paused "))==index,"F1 pause "+label,12)
+                move(1430,840)
+                settle(.3)
+                assert not camera_sockets() and not chooser and not movie.exists()
+                return locate(out,"sealed",label,snap,settle)
+
+            bar=pause_camera(2,"camera-missing")
+            previous=session
+            session,=directory.glob(".FlyPin-*")
+            assert previous!=session and not previous.exists() and not ready.exists()
+            first,n=sealed(0)
+            assert list(session.glob("*.mkv"))==[first]
+            original=first.read_bytes()
+            stamp=first.stat().st_mtime_ns
+            print("::notice title=F09-08 missing camera::"+verify(out,first,n,True,n))
+            press(bar,"continue")
+            bar=pause_camera(3,"camera-restored")
+            assert lines("camera pause ")==[
+                "revoked camera pause 1 warning=False",
+                "revoked camera pause 2 warning=True",
+                "revoked camera pause 3 warning=False"],lines("camera pause ")
+            second,m=sealed(1)
+            assert sorted(session.glob("*.mkv"))==[first,second]
+            assert first.read_bytes()==original and first.stat().st_mtime_ns==stamp
+            print("::notice title=F09-08 restored camera::"+verify(out,second,m,True))
+            press(bar,"stop")
+            wait(lambda:lines("editor ready"),"edit replacement and resumed clip",18)
+            editor=locate(out,"editor","camera-retake-editor",snap,settle)
+            press(editor,"export")
+            wait(lambda:lines("editor closed") and movie.exists() and "Close" in cast and not session.exists(),
+                 "export replacement and release grant",22)
+            assert chooser==["SaveFile"] and active_links(node)==0 and serial()==identity
+            assert not list(directory.glob(".FlyPin-*")) and len(lines("running "))==3
+            timestamps(movie,n+m)
+            result=verify(out,movie,n+m,True,n)
+            return (f"F09-08 Weston PipeWire serial {identity}, 3 F1 pauses, confirmed retake, "
+                    f"{n} camera absent + {m} camera restored, links 1/0, {result}")
+        if retake_race:
+            # Change the grant only after the replacement encoder is live,
+            # while the worker still owes its RECORDING acknowledgement.
             wait(ready.is_file,"replacement encoder started",12)
             candidate,=[p for p in directory.glob(".FlyPin-*") if p!=session]
             pending_clip,=candidate.glob("pending-*.part.mkv")

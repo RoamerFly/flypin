@@ -145,6 +145,8 @@ internal sealed partial class RegionPicker
                 { MainWindow: SaveWindow owner }) throw new IOException("Missing controller owner");
             string previous="";
             bool recoveryBound=false;
+            bool retakeCamera=Environment.GetEnvironmentVariable("FLYPIN_RETAKE_CAMERA")=="1";
+            int pauses=0;
             for (int i=0;i<800 && !closed;i++)
             {
                 await Task.Delay(70);
@@ -197,6 +199,8 @@ internal sealed partial class RegionPicker
                         using var sample=new RenderTargetBitmap(new PixelSize(446,192),new Vector(96,96));
                         sample.Render(window);
                         sample.Save(Path.Combine(AppContext.BaseDirectory,"ink-resized.png"),new PngBitmapEncoderOptions());
+                        if (retakeCamera && HasText("摄像头不可用"))
+                            throw new IOException("Rejected replacement changed the original camera warning");
                         Log((encoder ? "revoked encoder paused " : "revoked resize paused ")+state);
                         previous="resized";
                         continue;
@@ -215,7 +219,21 @@ internal sealed partial class RegionPicker
                         pausedImage.Save(Path.Combine(AppContext.BaseDirectory,"ink-sealed.png"),new PngBitmapEncoderOptions());
                         if (!HasText("点继续录制，或停止并剪辑") || HasText("重新打开 FlyPin 可暂停"))
                             throw new IOException("Paused monitor still offers a pause command");
-                        if (Environment.GetEnvironmentVariable("FLYPIN_RETAKE_GRANT")=="1")
+                        if (retakeCamera)
+                        {
+                            pauses++;
+                            var warning=controls.OfType<TextBlock>().Single(t=>t.Text=="摄像头不可用");
+                            if (warning.IsEffectivelyVisible!=(pauses==2) || pauses==2 &&
+                                (warning.Bounds.Width<=0 || warning.Bounds.Height<=0 ||
+                                 ToolTip.GetTip(warning) as string!="请检查摄像头权限和连接。点继续可重试原摄像头。"))
+                                throw new IOException($"Wrong camera state after pause {pauses}");
+                            if (pauses==1) ButtonState("retake",Caption("重录"));
+                            else if (pauses==2) ButtonState("continue",Caption("继续"));
+                            else if (pauses==3) ButtonState("stop",Caption("停止并剪辑"));
+                            else throw new IOException("Unexpected additional pause");
+                            Log($"revoked camera pause {pauses} warning={warning.IsEffectivelyVisible}");
+                        }
+                        else if (Environment.GetEnvironmentVariable("FLYPIN_RETAKE_GRANT")=="1")
                             ButtonState("retake",Caption("重录"));
                         else if (Environment.GetEnvironmentVariable("CLOCK_CAMERA_UI")=="1")
                             ButtonState("continue",Caption("继续"));
