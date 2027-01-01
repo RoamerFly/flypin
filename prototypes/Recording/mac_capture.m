@@ -219,7 +219,10 @@ int main(int argc, char **argv) {
         config.width=width;
         config.height=height;
         config.sourceRect=CGRectMake((double)l*w/pw,(double)t*h/ph,(double)width*w/pw,(double)height*h/ph);
-        config.minimumFrameInterval=CMTimeMake(1, fps);
+        // The audio clock and the display refresh independently. At equal
+        // rates a late refresh can miss a whole output interval. Allow an
+        // intermediate update for sound capture. The writer stays at 12 fps.
+        config.minimumFrameInterval=CMTimeMake(1, audio ? fps * 2 : fps);
         config.pixelFormat=kCVPixelFormatType_32BGRA;
         // The raw bgr0 pipe cannot carry the display ICC profile. Request
         // the same SDR color space for every display before encoding.
