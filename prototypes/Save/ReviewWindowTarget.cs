@@ -95,6 +95,15 @@ internal sealed partial class LivePinTarget
         }
     }
 
+    internal bool RevealWindowsRetake()
+    {
+        // Recheck the process epoch, window class and DPI immediately before
+        // asking Windows to activate the exact HWND. FocusSource separately
+        // verifies the PID, thread, visibility and raw window size.
+        return OperatingSystem.IsWindows() && proof!=null && WindowProof.Read(Window)==proof &&
+            DesktopCapture.FocusSource(new(Window.Handle,Window.Process,Window.Thread,Window.Width,Window.Height));
+    }
+
     internal LivePinTarget Moved(SnapWindow client, PixelTransform transform)
     {
         const string gone = "原窗口已关闭、隐藏或最小化，请恢复原窗口或重新定位复拍。";
@@ -200,12 +209,21 @@ internal sealed partial class ReviewCapture
         var scene = await SnapTargets.Read(desktop,anchor.Frame,token,false);
         LivePinTarget moved;
         try { moved = scene.FollowWindow(target,anchor); }
-        catch (SnapTargets.ObscuredWindow e) when (!after && anchor.Backend=="x11" && owner!=null && layout!=null)
+        catch (SnapTargets.ObscuredWindow e) when (!after && layout!=null &&
+            (anchor.Backend=="win" || anchor.Backend=="x11" && owner!=null))
         {
             // Only the pre-capture check may raise a covered window. Reject
             // scale changes first, then re-read the full stacking order once.
-            target.CheckX11Scale(e.Client,desktop,layout);
-            if (!await LocalWindowCast.RevealForRetake(owner,e.Client,token)) throw;
+            token.ThrowIfCancellationRequested();
+            if (anchor.Backend=="win")
+            {
+                if (!e.Client.RevealWindowsRetake()) throw;
+            }
+            else
+            {
+                target.CheckX11Scale(e.Client,desktop,layout);
+                if (!await LocalWindowCast.RevealForRetake(owner!,e.Client,token)) throw;
+            }
             await Task.Delay(180,token);
             scene = await SnapTargets.Read(desktop,anchor.Frame,token,false);
             moved = scene.FollowWindow(target,anchor);

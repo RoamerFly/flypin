@@ -11,6 +11,7 @@ internal static class WindowsReview
 {
     [DllImport("user32")] private static extern int GetSystemMetrics(int key);
     [DllImport("user32")] private static extern nint GetForegroundWindow();
+    [DllImport("user32")] private static extern uint GetDpiForWindow(nint window);
     [DllImport("user32")] private static extern bool SetProcessDpiAwarenessContext(nint mode);
 
     public static async Task<int> Main(string[] args)
@@ -75,6 +76,9 @@ internal static class WindowsReview
         Check(target.Window.Handle==source,"Bound wrong HWND");
         var anchor=new ReviewAnchor(display,display.Size,crop,"win"){ActiveWindow=target};
         var first=new ReviewCapture(null,anchor);
+        bool focus=Environment.GetEnvironmentVariable("FLYPIN_WIN_REVIEW_FOCUS")=="1";
+        (string?,PixelRect,double,bool,int)[]? layout=focus
+            ? [(null,display,GetDpiForWindow(source)/96d,true,0)] : null;
         async Task Capture(ReviewCapture shot,PixelRect expected,int pass)
         {
             var native=new Dictionary<int,SnapWindow>();
@@ -83,11 +87,11 @@ internal static class WindowsReview
                 native.Where(pair=>boxes[pair.Key].Rect.Intersects(expected) ||
                     pair.Value.Handle==source || pair.Value.Handle==peer)
                       .Take(7).Select(pair=>$"{pair.Value.Handle}@{boxes[pair.Key].Rect}")));
-            await shot.CheckWindow(Screens(),false,token);
+            await shot.CheckWindow(Screens(),false,token,layout);
             var actual=shot.Fixed!.Selection;
             Check(actual==expected,$"Expected {expected}, got {actual}");
             using var part=await DesktopCapture.Grab(actual,false,token) ?? throw new IOException("No GDI image");
-            await shot.CheckWindow(Screens(),true,token);
+            await shot.CheckWindow(Screens(),true,token,layout);
             Pixels(part,pass);
             shot.Capture(part,display,display.Size,actual);
         }
@@ -96,6 +100,52 @@ internal static class WindowsReview
         var before=File.ReadAllBytes(stored.Path);
         var seed=stored.Seed();
         var repeat=new ReviewCapture(seed,first.Anchor);
+        if (focus)
+        {
+            var stamp=File.GetLastWriteTimeUtc(stored.Path);
+            void Unchanged(ReviewAnchor? baseline,string phase)
+            {
+                Check(ReferenceEquals(baseline,repeat.Fixed) &&
+                    stamp==File.GetLastWriteTimeUtc(stored.Path) &&
+                    before.SequenceEqual(File.ReadAllBytes(stored.Path)),phase+" changed anchor or original");
+            }
+            await Step("ordinary");
+            var bound=repeat.Fixed;
+            try
+            {
+                // The same coverage during a post-check must never activate
+                // a client and pass off obstructed pixels as a valid retake.
+                await repeat.CheckWindow(Screens(),true,token,layout);
+                throw new IOException("Post-capture check accepted an obstruction");
+            }
+            catch (SnapTargets.ObscuredWindow) { }
+            Unchanged(bound,"post-check");
+            Check(GetForegroundWindow()==peer,"Post-check activated original");
+            await Capture(repeat,crop,1);
+            Check(GetForegroundWindow()==source && repeat.Fixed?.ActiveWindow?.Window==target.Window,
+                "The same-title cover did not yield to the original HWND");
+            Report("Ordinary cover: post-check kept focus; pre-check raised original HWND and captured 15200 exact pixels");
+            bound=repeat.Fixed;
+            await Step("top");
+            try
+            {
+                await repeat.CheckWindow(Screens(),false,token,layout);
+                throw new IOException("Topmost cover accepted");
+            }
+            catch (SnapTargets.ObscuredWindow e) { Report("Topmost cover refused: "+e.Message); }
+            Unchanged(bound,"topmost");
+            await Step("resize");
+            try
+            {
+                await repeat.CheckWindow(Screens(),false,token,layout);
+                throw new InvalidOperationException("Resized window accepted");
+            }
+            catch (IOException e) when (e.Message.Contains("尺寸")) { Report("Resize refused: "+e.Message); }
+            Unchanged(bound,"resize");
+            Check(GetForegroundWindow()==peer,"Resized source stole focus");
+            Report("Original archive and anchor unchanged; no activation on invalid geometry");
+            return;
+        }
         await Step("move");
         var moved=new PixelRect(540,310,190,80);
         await Capture(repeat,moved,1);

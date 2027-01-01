@@ -803,6 +803,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Private desktop manual-cues
         env:
+          FLYPIN_REVOKE_AUDIO_UI: ${{ contains(github.event.head_commit.message, '[revoke-audio-ui]') && '1' || '0' }}
           FLYPIN_PENDING_RING: ${{ contains(github.event.head_commit.message, '[pending-ring]') && '1' || '0' }}
           FLYPIN_RETAKE_GRANT: ${{ contains(github.event.head_commit.message, '[retake-grant]') && '1' || '0' }}
           FLYPIN_RETAKE_RACE: ${{ contains(github.event.head_commit.message, '[late-revoke]') && '1' || '0' }}
@@ -812,6 +813,9 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo timeout 100 apt-get -o Acquire::Retries=1 update -qq
           sudo env DEBIAN_FRONTEND=noninteractive timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends xdotool xauth x11-utils xvfb weston dbus-daemon scrot python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk dbus-x11 libgl1-mesa-dri libxtst6 python3-opencv wl-clipboard ffmpeg util-linux gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good pipewire-bin pipewire wireplumber libpipewire-0.3-dev libspa-0.2-dev
+          if [[ "$FLYPIN_REVOKE_AUDIO_UI" == 1 ]]; then
+            sudo env DEBIAN_FRONTEND=noninteractive timeout 100 apt-get -o Acquire::Retries=1 install -y --no-install-recommends pulseaudio pulseaudio-utils
+          fi
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandInputObserver.targets"
           dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false -p:FlyPinDiagnostics=${{ contains(github.event.head_commit.message, '[camera-ui]') && 'true' || 'false' }}
           dir="$PWD/artifacts/focus/bin/FlyPin.Save/release"
@@ -1470,6 +1474,7 @@ jobs:
       - name: Follow the original window across display changes
         shell: pwsh
         env:
+          FLYPIN_WIN_REVIEW_FOCUS: ${{ contains(github.event.head_commit.message, '[review-win-focus]') && '1' || '0' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable Windows only' }
@@ -2444,6 +2449,9 @@ jobs:
             export FLYPIN_DEFAULT_STREAM_LOSS=1
             if [[ "${{ contains(github.event.head_commit.message, '[default-monitor]') }}" == true ]]; then
               export FLYPIN_DEFAULT_MONITOR=1
+              if [[ "${{ contains(github.event.head_commit.message, '[retake-audio-race]') }}" == true ]]; then
+                export FLYPIN_RETAKE_DEFAULT=1
+              fi
             fi
             result=0
             for mode in loss quick-mix-loss; do

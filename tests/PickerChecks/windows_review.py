@@ -12,11 +12,16 @@ from windows_record_layout import u,require,preflight,change,restore
 
 app=Path(os.environ["RUNNER_TEMP"])/"flypin-review"
 exe=app/"FlyPin.Save.exe"
+focus_only=os.getenv("FLYPIN_WIN_REVIEW_FOCUS")=="1"
 
 
 def exercise():
     import tkinter as tk
-    original,expanded=preflight()
+    if focus_only:
+        require(u.GetSystemMetrics(80)==1 and (u.GetSystemMetrics(0),u.GetSystemMetrics(1))==(1024,768),
+                "Expected one isolated 1024x768 display")
+    else:
+        original,expanded=preflight()
     require(exe.is_file() and not (app/"reviews").exists(),"Fresh hosted review build required")
     root=tk.Tk()
     peer=tk.Toplevel(root)
@@ -67,6 +72,34 @@ def exercise():
         require(u.GetForegroundWindow()==other and handle(root)==source and handle(peer)==other,
                 "Unexpected identity or foreground")
 
+    def cover(cmd,child):
+        if cmd=="resize":
+            check_front(120,150,other)
+            root.geometry("352x220+100+120")
+        elif cmd=="ordinary":
+            root.configure(bg="#169c5b")
+        else:
+            require(u.GetForegroundWindow()==source,"Ordinary cover did not yield")
+            check_front(120,150,source)
+        peer.geometry("320x220+100+120")
+        settle(.25)
+        # Restore the source and the ordinary cover to the normal Z band.
+        # Only the second cover is deliberately above all normal windows.
+        for hwnd in (source,other):
+            band=-1 if hwnd==other and cmd!="ordinary" else -2
+            require(u.SetWindowPos(c.c_void_p(hwnd),c.c_void_p(band),0,0,0,0,0x13),"Cannot set cover band")
+        peer.lift()
+        peer.focus_force()
+        settle(.25)
+        require(handle(root)==source and handle(peer)==other and u.GetForegroundWindow()==other,
+                "Changed identity or inactive cover")
+        for hwnd in (source,other):
+            above=bool(u.GetWindowLongW(c.c_void_p(hwnd),-20)&8)
+            require(above==(hwnd==other and cmd!="ordinary"),"Unexpected WS_EX_TOPMOST")
+        check_front(120,150,other)
+        require(child.poll() is None and u.AllowSetForegroundWindow(w.DWORD(child.pid)),
+                "Could not delegate foreground to this disposable retake process")
+
     settle(.45)
     source,other=handle(root),handle(peer)
     require(source and other and source!=other,"Expected two source windows")
@@ -75,13 +108,18 @@ def exercise():
     child=sp.Popen([exe,str(source),str(other)],cwd=app)
     try:
         deadline=time.monotonic()+55
-        for cmd in ("move","cover","minimize","layout","restore"):
+        commands=("ordinary","top","resize") if focus_only else ("move","cover","minimize","layout","restore")
+        for cmd in commands:
             request=app/(cmd+".request")
             while not request.exists() and child.poll() is None:
                 require(time.monotonic()<deadline,"timeout awaiting "+cmd)
                 settle(.025)
             if not request.exists():
                 break
+            if focus_only:
+                cover(cmd,child)
+                (app/(cmd+".done")).touch()
+                continue
             if cmd=="move":
                 root.configure(bg="#169c5b")
                 root.geometry("320x220+520+280")
@@ -112,7 +150,7 @@ def exercise():
         if (app/"failure.txt").exists():
             message=(app/"failure.txt").read_text(encoding="utf8").replace("\n"," / ")[:850]
             print("::error title=Windows retake::"+message,flush=True)
-        require(child.returncode==0 and (app/"restore.done").exists(),f"Retake exit {child.returncode}")
+        require(child.returncode==0 and (app/(commands[-1]+".done")).exists(),f"Retake exit {child.returncode}")
     finally:
         if child.poll() is None:
             child.kill()
@@ -123,6 +161,9 @@ def exercise():
 if __name__=="__main__":
     if sys.argv[1:]==["--exercise"]:
         exercise()
+    elif focus_only:
+        sp.run([sys.executable,"-I","-B","-X","utf8",str(Path(__file__).resolve()),"--exercise"],
+               check=True,timeout=75)
     else:
         original,_=preflight()
         try:
