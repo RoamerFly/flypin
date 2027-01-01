@@ -171,6 +171,7 @@ internal sealed class ClassicDesktopCheck : Application
                     "sample-color" => RegionPicker.CheckSampleColor(app),
                     "ink-controls" => host.CheckInkControls(app),
                     "mac-fields" => host.CheckMacFields(app),
+                    "camera-rescan" => host.CheckCameraRescanMac(app),
                     "pin-edges" => host.CheckPinEdges(app),
                     "look-help" => host.CheckLookHelp(app),
                     "device-choice" => host.CheckDeviceChoice(app),

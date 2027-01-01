@@ -241,6 +241,7 @@ if display.startswith("osx-"):
     ink_x["capture-mac-missing-mic"] = ("mac-missing-mic","isolated")
     ink_x.update({"mac-repair-"+part:("mac-repair-rescan",part) for part in ("ocr","ffmpeg","worker")})
     ink_x["controls-ime-mac"] = ("ink-controls","mac-ime")
+    ink_x["camera-rescan-mac"] = ("camera-rescan","native")
     ink_x.update({"fields-mac-"+part:("mac-fields",part) for part in ("note","save","draft","result")})
     ink_x["ink-mac-cues"] = ("mac-cues","native")
     ink_x.update({"capture-mac-bar-"+mode:("mac-bar",mode) for mode in ("normal","full","narrow")})
@@ -348,6 +349,8 @@ for case in suites:
     peak = next((item for item in report if "export_peak_bytes=" in item), "")
     if case in ("capture-x11-encoder","capture-x11-layout","capture-x11-encoder-quick","capture-x11-layout-quick"):
         peak=" / ".join(s for s in report if s.startswith("F09-15 "))
+    if case=="camera-rescan-mac":
+        peak=" / ".join(s for s in report if s.startswith("F09-08 "))
     if case=="controls-ime-mac":
         peak=" / ".join(s for s in report if s.startswith("F02-09 "))
     if case.startswith("fields-mac-"):

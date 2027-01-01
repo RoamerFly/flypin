@@ -77,10 +77,28 @@ int main(int argc,char **argv) {
     @autoreleasepool {
         if (argc!=2) return 2;
         NSString *selection=[NSString stringWithUTF8String:argv[1]];
+        // Querying the list must not cause a TCC prompt. A denied camera
+        // cannot be treated as a successful scan with zero attached devices.
+        if ([selection isEqualToString:@"--list"]) {
+#ifdef FLYPIN_CAMERA_FIXTURE
+            NSString *mode=NSProcessInfo.processInfo.environment[@"FLYPIN_TEST_CAMERA_LIST"];
+            AVAuthorizationStatus status=AVAuthorizationStatusNotDetermined;
+            if ([mode isEqualToString:@"denied"]) status=AVAuthorizationStatusDenied;
+            if ([mode isEqualToString:@"restricted"]) status=AVAuthorizationStatusRestricted;
+            if ([mode isEqualToString:@"failure"]) return 3;
+            if ([mode isEqualToString:@"empty"]) { puts("{}"); return 0; }
+            if ([mode isEqualToString:@"malformed"]) { puts("{"); return 0; }
+#else
+            AVAuthorizationStatus status=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+#endif
+            if (status==AVAuthorizationStatusDenied) return 7;
+            if (status==AVAuthorizationStatusRestricted) return 8;
+        }
         NSMutableDictionary *names=[NSMutableDictionary dictionary];
 #ifdef FLYPIN_CAMERA_FIXTURE
         names[key(@"one")]=@"测试相机";
-        names[key(@"two")]=@"测试相机";
+        if (![NSProcessInfo.processInfo.environment[@"FLYPIN_TEST_CAMERA_LIST"] isEqualToString:@"unplug"])
+            names[key(@"two")]=@"测试相机";
 #else
         AVCaptureDevice *selected=nil;
         for (AVCaptureDevice *device in cameras()) {

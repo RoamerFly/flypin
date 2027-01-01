@@ -199,28 +199,33 @@ internal static class CameraDevices
 
     internal static async Task<Dictionary<string, string>> MacList(string helper)
     {
-        if (!File.Exists(helper)) return [];
+        const string failed = "摄像头列表读取失败，请刷新设备后重试。";
+        if (!File.Exists(helper)) throw new IOException("画中画组件不可用，请先修复组件。");
         try
         {
             using var process = Process.Start(new ProcessStartInfo(helper) {
                 RedirectStandardOutput = true, UseShellExecute = false,
                 StandardOutputEncoding = System.Text.Encoding.UTF8, ArgumentList = { "--list" }
-            });
-            if (process == null) return [];
+            }) ?? throw new IOException(failed);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             try
             {
                 var read = process.StandardOutput.ReadToEndAsync(deadline.Token);
                 await process.WaitForExitAsync(deadline.Token);
-                if (process.ExitCode != 0) return [];
-                var names = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string,string>>(await read);
-                return names?.Where(pair => IsSelection(pair.Key) && !string.IsNullOrWhiteSpace(pair.Value))
-                    .OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary() ?? [];
+                var payload = await read;
+                if (process.ExitCode == 7) throw new IOException("摄像头访问被拒绝，请在系统设置中允许后刷新设备。");
+                if (process.ExitCode == 8) throw new IOException("系统限制了摄像头访问，可关闭摄像头继续录屏。");
+                if (process.ExitCode != 0) throw new IOException(failed);
+                var names = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string,string>>(payload);
+                if (names == null || names.Any(pair => !IsSelection(pair.Key) || string.IsNullOrWhiteSpace(pair.Value)))
+                    throw new IOException(failed);
+                return names.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary();
             }
             finally { if (!process.HasExited) process.Kill(); }
         }
-        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or
-            OperationCanceledException or System.Text.Json.JsonException) { return []; }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or
+            OperationCanceledException or System.Text.Json.JsonException)
+        { throw new IOException(failed, e); }
     }
 
     private static bool Present(string path)

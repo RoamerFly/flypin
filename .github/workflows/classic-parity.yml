@@ -1792,8 +1792,8 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - { rid: osx-arm64, runner: macos-26, package: false, mac: 'fields-mac-note fields-mac-save fields-mac-draft fields-mac-result' }
-          - { rid: osx-x64, runner: macos-15-intel, package: false, mac: 'fields-mac-note fields-mac-save fields-mac-draft fields-mac-result' }
+          - { rid: osx-arm64, runner: macos-26, package: false, mac: 'camera-rescan-mac' }
+          - { rid: osx-x64, runner: macos-15-intel, package: false, mac: 'camera-rescan-mac' }
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
