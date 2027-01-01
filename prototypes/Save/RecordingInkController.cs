@@ -153,7 +153,11 @@ internal sealed class RecordingInkController : IDisposable
         refresh.Stop();
         revision++;
         board?.SetBoardCues(false);
-        board?.Hide();
+        if (board?.IsVisible == true)
+        {
+            board.CancelGesture();
+            board.Hide();
+        }
     }
 
     internal void Transition(bool busy, bool recording)

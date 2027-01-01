@@ -9,7 +9,7 @@ from PIL import Image
 from wayland_ink_input import locate,save_portal
 
 
-def verify_movie(out,movie,transitions):
+def verify_movie(out,movie,transitions,pending=False):
     target=shutil.copy2(movie,out/movie.name)
     video=sp.check_output(["ffmpeg","-nostdin","-v","error","-xerror","-i",target,
                            "-an","-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","-"],timeout=18)
@@ -26,7 +26,12 @@ def verify_movie(out,movie,transitions):
     # The only foreground below y=120 is the Ctrl+C keycap.
     roi=rgb[:,127:155,182:238,:]
     measured[(roi[:,:,:,1]<140).sum(axis=(1,2))>410]|=4
-    for i,flag in enumerate((1,2,4)):
+    if pending:
+        # A stale manual right-click would be gold at the very same position.
+        roi=rgb[:,58:95,50:87,:].astype(np.int16)
+        gold=(np.abs(roi-(255,215,0)).max(axis=3)<80).sum(axis=(1,2))
+        assert gold.max()<75,("stale right click",gold.tolist())
+    for i,flag in enumerate((1,) if pending else (1,2,4)):
         start,end=transitions[2*i+1:2*i+3]
         assert end-start==(6 if flag!=4 else 15),(flag,start,end)
         expected[start:end]=flag
@@ -60,6 +65,23 @@ def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,obs
     move(30,70)
     bar=locate(out,"bar","recording",snap,settle)
     paused=os.getenv("FLYPIN_PAUSED_CUES")=="1"
+    pending=os.getenv("FLYPIN_PENDING_RING")=="1"
+    if pending:
+        assert automatic and not paused
+        # Keep Pause accessible when the live board takes focus. Move only
+        # our verified private controller by its native draggable header.
+        move(bar[0]+115,bar[1]+14)
+        settle(.15)
+        xd("mousedown",1)
+        try:
+            settle(.15)
+            move(125,76)
+            settle(.2)
+        finally:
+            xd("mouseup",1)
+        move(30,720)
+        settle(.3)
+        bar=locate(out,"bar","pending-controller",snap,settle)
     if paused:
         from wayland_paused_cues import sealed_frames,insert_paused,verify_paused
         press(bar,"pause")
@@ -76,7 +98,36 @@ def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,obs
     left,top,right,bottom,w,h=map(float,canvas.split()[2:])
     assert (w,h)==(420,165)
     assert not layers()
-    if paused:
+    if pending:
+        from wayland_paused_cues import sealed_frames
+        press(board,"ink-arrow")
+        press(board,"ink-right")
+        wait(lambda:any(s.startswith("cue footer 单击画面插入右键圆环") for s in observed()),"armed right ring")
+        snap("armed-right")
+        assert not layers()
+        # Pause without closing the drawing board or cancelling the tool.
+        press(bar,"pause")
+        wait(lambda:"cue state 继续" in observed() and "ink board hidden" in observed(),"paused with ring armed",12)
+        assert "cue pending on hide False" in observed() and "cue pending on hide True" not in observed()
+        cut=sealed_frames(session,0)
+        assert not layers()
+        press(bar,"pause")
+        wait(lambda:"cue state 暂停" in observed(),"resume after incomplete cue",12)
+        settle(.65)
+        press(bar,"draw")
+        move(30,720)
+        settle(.65)
+        board=locate(out,"board","resumed-board",snap,settle)
+        assert not layers()
+        # A normal physical left click without a drag on the retained arrow
+        # brush must now emit a mint left ring, never the armed gold right one.
+        click(board[0]+round(left+68.5*(right-left)/w),board[1]+round(top+76.5*(bottom-top)/h))
+        wait(lambda:len(layers())==3,"fresh automatic left ring")
+        timeline=[int(p.stem[4:]) for p in layers()]
+        assert timeline[0]==0 and timeline[1]>=cut and timeline[2]==timeline[1]+6,timeline
+        snap("fresh-left")
+        settle(1.65)
+    elif paused:
         insert_paused(out,cut,board,(left,top,right,bottom),layers,press,click,key,wait,settle,snap,observed)
     else:
         if automatic:
@@ -123,7 +174,7 @@ def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,obs
         print(f"::notice title=F09-14 cues::board automatic={automatic}, fixed list, mint and gold rings and Ctrl+C on transparent layers {timeline}",flush=True)
     press(board,"ink-")
     wait(lambda:"ink board hidden" in observed(),"board dismissed")
-    if not paused:
+    if not paused and not pending:
         # An unrelated GTK window receives a normal click. Only the test page's
         # pointer count is checked. No desktop keyboard state is collected.
         receiver=origin.get_child()
@@ -146,13 +197,14 @@ def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,obs
         settle(.85)
         snap("paused")
         assert [int(p.stem[4:]) for p in layers()]==timeline
-    press(bar,"pause")
-    wait(lambda:"cue state 暂停" in observed(),"resumed",12)
-    settle(2.5 if paused else 1.3)
+    if not pending:
+        press(bar,"pause")
+        wait(lambda:"cue state 暂停" in observed(),"resumed",12)
+        settle(2.5 if paused else 1.3)
     assert "Close" not in cast
     press(bar,"stop")
     wait(lambda:"revoked editor ready" in observed(),"actual clip editor",20)
-    if paused:
+    if paused or pending:
         assert sealed_frames(session,0)==cut
         second=sealed_frames(session,1)
     move(1430,840)
@@ -166,6 +218,11 @@ def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,obs
     assert chooser==["SaveFile"],chooser
     if paused:
         return verify_paused(out,movie,cut,second)
+    if pending:
+        n,counts=verify_movie(out,movie,timeline,pending=True)
+        assert n==cut+second,(n,cut,second)
+        return (f"F09-14 pending right ring cleared on pause, resumed physical left only for 6 frames, "
+                f"no right or shortcut, MP4 {cut}+{second} frames, ring pixels {counts}")
     n,counts=verify_movie(out,movie,timeline)
     return (f"F09-14 board automatic={automatic}: real MP4 {n} frames, left/right 6+6 frames {counts} pixels, "
             "Ctrl+C 15 frames, GTK click no auto cue, pause/restart clean")

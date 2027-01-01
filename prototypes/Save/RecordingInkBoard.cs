@@ -122,7 +122,7 @@ internal sealed partial class RecordingInkBoard : Window
             else return;
             e.Handled = true;
         };
-        Closing += (_, _) => { SelectClick(null); ClearRing(); };
+        Closing += (_, _) => CancelGesture();
         Closed += (_, _) => { Replace(backdrop, null); Replace(layer, null); };
     }
 
@@ -217,6 +217,14 @@ internal sealed partial class RecordingInkBoard : Window
         if (secondary.HasValue) (secondary.Value ? rightCue : leftCue).Classes.Add("accent");
         else activeTool?.Classes.Add("accent");
         Refresh();
+    }
+
+    // Pausing hides and reuses the board without raising Closing. Drop
+    // unplaced cues and preview gestures, never marks or published cues.
+    internal void CancelGesture()
+    {
+        SelectClick(null);
+        ClearRing();
     }
 
     private void ClearRing()

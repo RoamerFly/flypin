@@ -389,7 +389,8 @@ internal sealed partial class RegionPicker
                         choices.Items.Count!=38 || choices.Items.Cast<string>().Any(s=>s.Length==1))
                         throw new IOException("Missing fixed cue choices");
                     Log("cue fixed Ctrl+C");
-                    if (Environment.GetEnvironmentVariable("FLYPIN_PAUSED_CUES")=="1")
+                    if (Environment.GetEnvironmentVariable("FLYPIN_PAUSED_CUES")=="1" ||
+                        Environment.GetEnvironmentVariable("FLYPIN_PENDING_RING")=="1")
                     {
                         var center=At(choices,new Point(choices.Bounds.Width/2,choices.Bounds.Height/2));
                         Log($"cue menu {Math.Round(center.X)} {Math.Round(center.Y)}");
@@ -402,7 +403,12 @@ internal sealed partial class RegionPicker
                 }
                 else window.AddHandler(KeyDownEvent,(_,e)=>Log($"ink key {e.Key}"),RoutingStrategies.Tunnel,true);
                 window.PropertyChanged += (_,e) => {
-                    if (e.Property==IsVisibleProperty && !window.IsVisible) Log("ink board hidden");
+                    if (e.Property==IsVisibleProperty && !window.IsVisible)
+                    {
+                        if (Environment.GetEnvironmentVariable("FLYPIN_PENDING_RING")=="1")
+                            Log($"cue pending on hide {((RecordingInkBoard)window).InsertingCue}");
+                        Log("ink board hidden");
+                    }
                 };
             }
             using var image = new RenderTargetBitmap(PixelSize.FromSize(window.ClientSize,1),new Vector(96,96));
