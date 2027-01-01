@@ -359,11 +359,11 @@ def seat(stack,out,loss,x11,output,manual,quick):
     if quick:
         restored={default_source:initial[default_source]}
         assert playback()==sinks and all(i in active for route in seen for i in route),("unexpected reroute",seen)
-        print(f"::notice title=Wayland F09-15 quick save::Mic {old}, output {monitor}, default {initial[default_source][0]}, "
+        print(f"::notice title={platform} F09-15 quick save::Mic {old}, output {monitor}, default {initial[default_source][0]}, "
               f"after unplug {seen}. Automatic MP4 and recovery notice in {elapsed} ms, both capture routes closed.")
         segments=tuple(map(int,Path("segments.txt").read_text().split()))
         report=decode(Path("named.mp4"),segments,quick=True)
-        print("::notice title=Wayland F09-15 MP4 before confirmation::"+report)
+        print(f"::notice title={platform} F09-15 MP4 before confirmation::"+report)
     elif stop_only:
         clip,=Path("env/temp").glob(".FlyPin-*/"+first)
         unchanged=watch_sealed(stack,clip)
@@ -463,7 +463,7 @@ def seat(stack,out,loss,x11,output,manual,quick):
     if quick:
         text=(f"Named mic and playback mixed, mic removed. Auto-save before one notice in {elapsed} ms, "
               f"no editor or retry, hash unchanged on OK, default 800 Hz control {control[0]}, {report}. "
-              "Routed UI controls, private Pulse, synthetic frames and private output path.")
+              f"Routed UI controls, private Pulse, {'X11 x11grab 320x128' if x11 else 'synthetic frames'} and private output path.")
     elif loss:
         assert all(index==old for route in seen for index in route),("stream moved after unplug",seen)
         frames="Xvfb 1600x1000 local x11grab, 320x128 actual crop" if x11 else "synthetic frames"
@@ -527,10 +527,10 @@ if __name__=="__main__":
     if not (__debug__ and sys.platform=="linux" and os.geteuid() and os.getenv("RUNNER_ENVIRONMENT")=="github-hosted"
             and os.getenv("GITHUB_ACTIONS")=="true"):
         sys.exit("Requires a disposable GitHub-hosted Linux runner")
-    x11=sys.argv[-1] in ("x11-loss","x11-output-stop")
+    x11=sys.argv[-1] in ("x11-loss","x11-output-stop","x11-quick-mix-loss")
     output=sys.argv[-1] in ("output-loss","x11-output-stop")
     manual=sys.argv[-1]=="paused-loss"
-    quick=sys.argv[-1]=="quick-mix-loss"
+    quick=sys.argv[-1] in ("quick-mix-loss","x11-quick-mix-loss")
     loss=x11 or output or manual or quick or sys.argv[-1]=="loss"
     try:
         if len(sys.argv)==2+int(loss):

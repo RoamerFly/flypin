@@ -1305,6 +1305,7 @@ jobs:
         env:
           RECORDING_CASE: >-
             ${{ contains(github.event.head_commit.message, '[quick-mix-loss]') && 'quick-mix-loss'
+            || contains(github.event.head_commit.message, '[x11-quick-mix-loss]') && 'x11-quick-mix-loss'
             || contains(github.event.head_commit.message, '[x11-output-stop]') && 'x11-output-stop'
             || 'paused-loss' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}

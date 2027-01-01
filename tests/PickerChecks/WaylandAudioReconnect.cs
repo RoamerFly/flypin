@@ -34,10 +34,10 @@ internal sealed class WaylandAudioReconnect : Application
     public static int Main(string[] args)
     {
         static string? Env(string key)=>Environment.GetEnvironmentVariable(key);
-        x11=args is ["x11-loss" or "x11-output-stop"];
+        x11=args is ["x11-loss" or "x11-output-stop" or "x11-quick-mix-loss"];
         output=args is ["output-loss" or "x11-output-stop"];
         manual=args is ["paused-loss"];
-        quick=args is ["quick-mix-loss"];
+        quick=args is ["quick-mix-loss" or "x11-quick-mix-loss"];
         pipewire=args is ["pipewire-mix-loss"];
         loss=x11 || output || manual || quick || pipewire || args is ["loss"];
         if (!OperatingSystem.IsLinux() || args.Length!=0 && !loss || Env("GITHUB_ACTIONS")!="true" ||
