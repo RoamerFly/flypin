@@ -16,7 +16,7 @@ internal sealed record ReviewAnchor(PixelRect Display, PixelSize Frame, PixelRec
 
     internal static string CurrentBackend => DesktopCapture.UsesPortal ? "portal" :
         OperatingSystem.IsMacOS() ? "mac" : OperatingSystem.IsWindows() ? "win" : "x11";
-    private const string Moved = "屏幕布局、缩放或截图来源已变化，请使用重新框选。";
+    internal sealed class LayoutChangedException() : IOException("屏幕布局、缩放或截图来源已变化，请使用重新框选。") { }
 
     // Screenshot returns an authorized image, not the desktop origin or a stable source ID.
     internal static PixelRect ImageArea(PixelRect display,PixelSize frame) =>
@@ -27,13 +27,13 @@ internal sealed record ReviewAnchor(PixelRect Display, PixelSize Frame, PixelRec
         if (NeedsWindow && ActiveWindow == null)
             throw new IOException("这条记录绑定了原窗口，重新打开后需重新定位复拍。");
         if (Backend == "window") throw new IOException("该记录来自窗口共享，请点“窗口复拍”重新选择窗口。");
-        if (Backend != CurrentBackend) throw new IOException(Moved);
+        if (Backend != CurrentBackend) throw new LayoutChangedException();
         if (Backend=="portal")
         {
             Region(Frame);
             return new PixelRect(Frame);
         }
-        if (displays.Length == 0) throw new IOException(Moved);
+        if (displays.Length == 0) throw new LayoutChangedException();
         if (displays.Contains(Display)) return Display;
         if (Backend == "mac" && MacPointer.CombinedFrame(displays) == Frame &&
             DesktopCapture.Combined(displays) == Display)
@@ -49,14 +49,14 @@ internal sealed record ReviewAnchor(PixelRect Display, PixelSize Frame, PixelRec
             var space = new RegionSpace(Display, Frame, displays, Backend);
             if (space.Local(space.Entry(Region(Frame))) != null) return Display;
         }
-        throw new IOException(Moved);
+        throw new LayoutChangedException();
     }
 
     internal PixelRect Region(PixelSize actual)
     {
         if (actual != Frame || Selection.X < 0 || Selection.Y < 0 || Selection.Width < 1 || Selection.Height < 1 ||
             Selection.X > Frame.Width - Selection.Width || Selection.Y > Frame.Height - Selection.Height)
-            throw new IOException(Moved);
+            throw new LayoutChangedException();
         return Selection;
     }
 

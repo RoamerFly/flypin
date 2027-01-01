@@ -12,8 +12,9 @@ import runpy
 from urllib.parse import unquote,urlparse
 
 env = os.environ
-real = env.get("FLYPIN_GNOME_REAL_SHOT")=="1"
-unplug = env.get("FLYPIN_GNOME_PIN_UNPLUG")=="1"
+retake = env.get("FLYPIN_GNOME_PIN_CASE")=="retake"
+real = retake or env.get("FLYPIN_GNOME_REAL_SHOT")=="1"
+unplug = retake or env.get("FLYPIN_GNOME_PIN_UNPLUG")=="1"
 private_arg = "--private-unplug" if unplug else "--private-screenshot"
 seat = (real or unplug) and sys.argv[1:]==[private_arg]
 if (env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "github-hosted" or
@@ -23,7 +24,7 @@ workspace = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
 case = env.get("FLYPIN_GNOME_PIN_CASE","order")
 no_file = real and env.get("FLYPIN_GNOME_NO_FILE")=="1"
 if real or unplug:
-    if sys.flags.optimize or real==unplug or case!=("second" if unplug else "select"):
+    if sys.flags.optimize or (retake and no_file) or (not retake and (real==unplug or case!=("second" if unplug else "select"))):
         raise SystemExit("Expected exactly one private desktop scenario")
     assert "xvfb-run." in env["XAUTHORITY"] and not env.get("GNOME_FIELD")
     if not seat:
@@ -47,11 +48,11 @@ if real or unplug:
     assert not sys.flags.optimize and Path.home().name.startswith("flypin-real-pin-")
     assert Path.home().parent==Path(env["RUNNER_TEMP"]) and env["WAYLAND_DISPLAY"]=="flypin-check"
     assert Path(env["XDG_RUNTIME_DIR"])==Path.home()/"run" and env.get("DBUS_SESSION_BUS_ADDRESS")
-assert case in ("order","batch","nudge","grip","second","select","ime")
-nudge = case in ("nudge","grip","second","select")
+assert case in ("order","batch","nudge","grip","second","select","ime","retake")
+nudge = case in ("nudge","grip","second","select","retake")
 batch = case=="batch"
 result = workspace / "artifacts/parity/gnome-order"
-if nudge: result=result/("select-real" if real else "unplug" if unplug else case)
+if nudge: result=result/("retake" if retake else "select-real" if real else "unplug" if unplug else case)
 field=env.get("GNOME_FIELD","")
 if field:
     assert field in ("note","save","draft","result","tray") and case=="ime"
@@ -160,17 +161,54 @@ def portal_events():
     return (result/"portal.log").read_text(errors="replace")
 
 
-def authorize(child):
+def authorize(child,index=1):
     for _ in range(130):
         events=portal_events()
-        match=re.search(r"sender=(:[\d.]+).*?interface=org\.freedesktop\.portal\.Screenshot; member=Screenshot",events)
-        if match and "interface=org.freedesktop.impl.portal.Screenshot; member=Screenshot" in events:
-            assert bus_pid(match[1])==child.pid and "boolean true" in events
-            (root/"private-request").touch()
+        matches=list(re.finditer(r"sender=(:[\d.]+).*?interface=org\.freedesktop\.portal\.Screenshot; member=Screenshot",events))
+        if len(matches)==index and events.count("interface=org.freedesktop.impl.portal.Screenshot; member=Screenshot")==index:
+            match=matches[-1]
+            assert bus_pid(match[1])==child.pid and "boolean true" in events[match.start():]
+            (root/("request-"+str(index) if retake else "private-request")).touch()
             return
         if child.poll() is not None: break
         time.sleep(.08)
     raise RuntimeError("No real FlyPin Screenshot request")
+
+
+def retake_unplug(child,output):
+    from PIL import Image
+    def focused(stage,monitors):
+        marker=root/stage
+        output.wait(lambda:child.poll() is not None or (marker.is_file() and
+                    (root/(stage+"-focus")).is_file()),stage+" Shell focus",13)
+        assert child.poll() is None and int(marker.read_text())==child.pid
+        assert (root/(stage+"-focus")).read_text()==f"{child.pid} {monitors}"
+    focused("baseline",2)
+    output.remove()
+    (root/"removed").touch()
+    authorize(child,2)
+    focused("restored",1)
+    assert output.state()==output.initial
+    events=portal_events()
+    assert events.count("interface=org.freedesktop.portal.Screenshot; member=Screenshot")==2
+    assert events.count("interface=org.freedesktop.impl.portal.Screenshot; member=Screenshot")==2
+    replies=re.findall(r'path=\S+/(flypin_[a-f0-9]{32}); interface=org\.freedesktop\.portal\.Request; member=Response\s+uint32 (\d+)(.*?)(?=\n(?:signal|method)|\Z)',events,re.S)
+    assert len(replies)==2 and replies[0][0]!=replies[1][0],[(k,c) for k,c,_ in replies]
+    for idx,(_,code,body) in enumerate(replies,1):
+        assert code=="0",code
+        uri,=re.findall(r'string "(file://[^"]+)"',body)
+        file=Path(unquote(urlparse(uri).path)).resolve(strict=True)
+        assert file.is_relative_to(Path.home())
+        width=2880 if idx==1 else 1600
+        assert (result/f"confirmed-{idx}").read_text()==f"0 0 {width} 1000"
+        with Image.open(file) as image:
+            assert image.size==(width,1000),image.size
+            if idx==1:
+                sample=image.crop((2520,230,2700,322)).convert("RGB")
+                assert len({sample.getpixel(p) for p in ((5,5),(35,45),(148,74))})==3
+                sample.save(result/"secondary-crop.png")
+    print("::notice title=GNOME retake::two real grants 2880x1000 to 1600x1000, Shell confirmed workbench focus before and after")
+    (root/"done").touch()
 
 
 def check_screenshot():
@@ -217,6 +255,7 @@ with (nullcontext(env["HOME"]) if real or unplug else tempfile.TemporaryDirector
     if nudge:
         script = "gnome_pin_select.js" if case=="select" else "gnome_pin_nudge_observer.js"
     if case=="ime": script="gnome_pin_ime.js"
+    if retake: script="gnome_retake.js"
     shutil.copyfile(Path(__file__).with_name(script), observe/"extension.js")
     # Neither a schema override nor an extension is installed into the login profile.
     schema = home / "schemas"
@@ -253,10 +292,11 @@ per-window=false
         isolated.pop("DISPLAY")
     removable=None
     if unplug:
+        isolated["FLYPIN_GNOME_PIN_UNPLUG"]="1"
         removable=runpy.run_path(str(Path(__file__).with_name("gnome_pin_unplug.py")))["VirtualOutput"](isolated,result,root)
     with (result/"compositor.log").open("wb") as log:
         mode=["--headless","--virtual-monitor=1600x1000@60","--virtual-monitor=1280x720@60"] if case in ("second","select","ime") else ["--nested"]
-        if unplug: mode.pop()
+        if unplug: mode=["--headless","--virtual-monitor=1600x1000@60"]
         options=sp.check_output(["gnome-shell","--help-all"],env=isolated,text=True,timeout=4)
         mode.extend(flag for flag in ("--wayland","--no-x11") if flag in options)
         if real and env.get("FLYPIN_GNOME_SLOW_CLOSE")=="1": mode.append("--force-animations")
@@ -276,7 +316,9 @@ per-window=false
             for name in ("org.gnome.Mutter.ScreenCast","org.gnome.Mutter.DisplayConfig"):
                 assert bus_pid(name)==shell.pid,name
             removable.attach()
-        if batch:
+        if retake:
+            client.update(FLYPIN_CHECK_INCREMENT="baseline-route",FLYPIN_BASELINE_ROUTE="portal-unplug")
+        elif batch:
             client.update(FLYPIN_CHECK_INCREMENT="pin-media",FLYPIN_PIN_MEDIA="open")
         else:
             client.update(FLYPIN_GNOME_ORDER="1",FLYPIN_CHECK_INCREMENT="pin-focus",FLYPIN_PIN_FOCUS="top")
@@ -294,7 +336,9 @@ per-window=false
             with sp.Popen(["dotnet",runner,root],env=client,stdout=sp.PIPE,stderr=sp.STDOUT) as child:
                 try:
                     if real: authorize(child)
-                    if no_file:
+                    if retake:
+                        retake_unplug(child,removable)
+                    elif no_file:
                         child.wait(timeout=35)
                     elif case in ("second","select"):
                         for _ in range(350 if real else 230):
@@ -333,6 +377,7 @@ per-window=false
         if nudge:
             passed=("GNOME secondary display" if case in ("second","select") else "GNOME physical grip and opposite edge" if case=="grip" else "GNOME physical arrow releases and lock state") in checks
         if unplug: passed="F04-07 GNOME unplug" in checks
+        if retake: passed="F05-18 GNOME unplug" in checks
         if case=="ime":
             passed=("F01-28" if field=="tray" else "F10-26" if field else "Wayland multiline edit applied once") in checks
             if field and not passed or test.returncode:
@@ -349,6 +394,9 @@ per-window=false
             assert re.findall(r"member=Response\s+uint32 (\d+)",events)==["2"]
             assert "GNOME secondary display failure" in checks
             print("::notice title=GNOME no file::Response 2, visible recovery guidance, no second request")
+        elif retake:
+            print("::notice title=GNOME F05-18::"+" / ".join(checks.splitlines()))
+            sys.exit(0)
         elif real: check_screenshot()
         print(("::notice title=GNOME F04-07::" if unplug else "::notice title=GNOME F01-28::" if field=="tray" else f"::notice title=GNOME F10-26 {field}::" if field else "::notice title=GNOME F02-09::" if case=="ime" else "::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-01::" if case in ("second","select") else "::notice title=GNOME F04-07::" if nudge else "::notice title=GNOME F04-05::")+
               " / ".join(checks.splitlines()))

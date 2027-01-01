@@ -80,10 +80,13 @@ class VirtualOutput:
         assert self.consumer.poll() is None
         self.extended=self.last
 
-    def detach(self,child):
+    def remove(self):
         assert self.consumer.poll() is None and self.state()==self.extended
         self.call(self.session,".Session","Stop")
         self.wait(lambda:self.state()==self.initial,"virtual connector destruction")
+
+    def detach(self,child):
+        self.remove()
         self.wait((self.root/"remaining").is_file,"Shell monitor removal")
         time.sleep(.45)
         def read(name): return tuple(map(int,(self.root/name).read_text().split()))

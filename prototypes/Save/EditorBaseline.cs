@@ -158,6 +158,10 @@ public partial class SaveWindow
             if (shot.Png == null) { Report("已取消复拍。"); return; }
             await ApplyWorkbenchRetake(previous,seed,marks,shot);
         }
+        catch (ReviewAnchor.LayoutChangedException) when (samePlace)
+        {
+            if (!closed) Report("复拍失败。屏幕布局、缩放或截图来源已变化，请使用“重新定位复拍”。");
+        }
         catch (OperationCanceledException) { if (!closed) Report("复拍已取消或超时。"); }
         catch (Exception error) { if (!closed) Report("复拍失败。" + error.Message); }
         finally { savingBaseline = false; }

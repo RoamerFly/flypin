@@ -33,7 +33,14 @@ public partial class SaveWindow
         bool reader=routes is ["slot-reader"];
         bool guard=routes is ["window-guard"] && DesktopCapture.UsesPortal &&
             string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"));
-        if (reader ? Path.GetFileName(Root)!="slot-reread" : !relink && !guard && routes.Except(all).Any())
+        bool unplug=routes is ["portal-unplug"] && DesktopCapture.UsesPortal &&
+            Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE")=="retake" &&
+            Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true" &&
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted" &&
+            Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")=="flypin-check" &&
+            string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")) &&
+            Root==Environment.GetEnvironmentVariable("FLYPIN_ORDER_ROOT");
+        if (reader ? Path.GetFileName(Root)!="slot-reread" : !relink && !guard && !unplug && routes.Except(all).Any())
             throw new IOException("Invalid baseline route");
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(28));
         var token=deadline.Token;
@@ -88,6 +95,67 @@ public partial class SaveWindow
         try
         {
             await Wait(()=>IsVisible && Bounds.Width>300,"workbench visible");
+            if (unplug)
+            {
+                var secondary=new PixelRect(1600,0,1280,720);
+                var desktop=new PixelSize(2880,1000);
+                var crop=new PixelRect(2520,230,w,h);
+                Check(HasWaylandWindow && Screens.All.Count==2 && Screens.All.Any(s=>s.Bounds==secondary) &&
+                    Screens.All.All(s=>s.Scaling==1),"F05-18 GNOME secondary output");
+                // The initial image and the retake both go through the real portal.
+                Hide();
+                await Task.Delay(420,token);
+                using var full=await CaptureFrame(new PixelRect(desktop),false,token)
+                    ?? throw new IOException("No two-output Screenshot grant");
+                Check(full.Width==desktop.Width && full.Height==desktop.Height,"F05-18 GNOME full grant");
+                using var pixels=new SKBitmap(w,h);
+                for(int y=0;y<h;y++) for(int x=0;x<w;x++) pixels.SetPixel(x,y,full.GetPixel(crop.X+x,crop.Y+y));
+                var before=new ReviewAnchor(new(desktop),desktop,crop,"portal");
+                Show();
+                Activate();
+                LoadSelection(pixels,null,[],null,before);
+                workbenchNote!.Text="副屏基准";
+                await Store();
+                await baselineWrites.WaitAsync(token);
+                var path=LegacyReview.BaselinePath;
+                var bytes=File.ReadAllBytes(path);
+                var modified=File.GetLastWriteTimeUtc(path);
+                var priorImage=source;
+                workbenchNote.Focus();
+                await Wait(()=>IsActive && workbenchNote.IsKeyboardFocusWithin,"note before unplug");
+                bool removed=false;
+                void Changed(object? sender,EventArgs args)=>removed|=Screens.All.Count==1;
+                Screens.Changed+=Changed;
+                try
+                {
+                    File.WriteAllText(Path.Combine(Root,"baseline"),Environment.ProcessId.ToString());
+                    await Wait(()=>removed && Screens.All.Count==1 && Screens.All[0].Bounds==new PixelRect(0,0,1600,1000) &&
+                        File.Exists(Path.Combine(Root,"removed")),"single output after physical list change");
+                }
+                finally { Screens.Changed-=Changed; }
+                Check(IsActive && workbenchNote.IsKeyboardFocusWithin && CurrentReviewAnchor()==before,
+                    "F05-18 GNOME note and selection before retake");
+                await Click("复拍原位置");
+                while (savingBaseline || capturing)
+                {
+                    if (Picker()!=null) throw new IOException("Unexpected region picker on a changed frame");
+                    await Task.Delay(32,token);
+                }
+                await Wait(()=>IsVisible && IsActive && workbenchNote.IsKeyboardFocusWithin,"note after retake");
+                await baselineWrites.WaitAsync(token);
+                Check(Message.IsEffectivelyVisible && Message.Bounds.Width>0 &&
+                    Message.Text=="复拍失败。屏幕布局、缩放或截图来源已变化，请使用“重新定位复拍”。" &&
+                    workbenchCommands["重新定位复拍"].IsEffectivelyEnabled && workbenchNote.Text=="副屏基准" &&
+                    source==priorImage && source!.Pixels.SequenceEqual(pixels.Pixels) && CurrentReviewAnchor()==before &&
+                    workbenchAfter==null && comparisonView==null && File.GetLastWriteTimeUtc(path)==modified &&
+                    File.ReadAllBytes(path).SequenceEqual(bytes) &&
+                    Directory.EnumerateFiles(Portable.Data,"*.flypin",SearchOption.AllDirectories).Single()==path,
+                    $"F05-18 GNOME unplug original archive, 16560 pixels, anchor and focus preserved, prompt={Message.Text}");
+                await Snap(this,"retake-refused");
+                File.WriteAllText(Path.Combine(Root,"restored"),Environment.ProcessId.ToString());
+                await Wait(()=>File.Exists(Path.Combine(Root,"done")),"Shell focus after refusal");
+                return;
+            }
             if (guard)
             {
                 if (!HasWaylandWindow) throw new IOException("Expected native Wayland workbench");
