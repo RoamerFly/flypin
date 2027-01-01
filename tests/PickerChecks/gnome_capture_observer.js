@@ -3,6 +3,7 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
+import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -52,6 +53,16 @@ export default class CaptureObserver extends Extension {
         this._keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         let log = '', previous = '', ready = false;
         const resident = GLib.path_get_basename(root).startsWith('resident-');
+        if (GLib.path_get_basename(root) === 'resident-conflict') {
+            // Private Shell only: emulate another desktop command owning F1.
+            this._taken = global.display.grab_accelerator('F1', Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
+            if (!this._taken) throw new Error('could not reserve F1');
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(this._taken), Shell.ActionMode.NORMAL);
+            let hits = 0;
+            global.display.connectObject('accelerator-activated', (_, id) => {
+                if (id === this._taken) GLib.file_set_contents(root + '/owner-hits', String(++hits));
+            }, this);
+        }
         const inline = GLib.path_get_basename(root) === 'record-gnome-ink';
         let owner = null;
         const observe = () => {
@@ -138,6 +149,10 @@ export default class CaptureObserver extends Extension {
                 ready = true;
             }
             observe();
+            if (this._taken && GLib.file_test(root + '/release-f1', GLib.FileTest.EXISTS)) {
+                this._releaseF1();
+                GLib.file_set_contents(root + '/released', 'done');
+            }
             const path = home + '/command';
             if (GLib.file_test(path, GLib.FileTest.EXISTS)) {
                 const command = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(path)[1]));
@@ -150,7 +165,15 @@ export default class CaptureObserver extends Extension {
         });
     }
 
+    _releaseF1() {
+        if (!this._taken) return;
+        global.display.ungrab_accelerator(this._taken);
+        Main.wm.allowKeybinding(Meta.external_binding_name_for_action(this._taken), Shell.ActionMode.NONE);
+        this._taken = null;
+    }
+
     disable() {
+        this._releaseF1();
         global.display.disconnectObject(this);
         if (this._timer) GLib.Source.remove(this._timer);
         this._pointer = null;

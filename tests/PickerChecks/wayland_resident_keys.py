@@ -9,9 +9,10 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
     gi.require_version("Atspi","2.0")
     from gi.repository import Atspi,GLib
     home=Path.home()
-    assert name in ("resident-keys","resident-fresh","resident-rebind") and os.environ["WAYLAND_DISPLAY"]=="flypin-test" and not os.getenv("DISPLAY")
+    assert name in ("resident-keys","resident-fresh","resident-rebind","resident-conflict") and os.environ["WAYLAND_DISPLAY"]=="flypin-test" and not os.getenv("DISPLAY")
+    conflict=name=="resident-conflict"
     rebind=name=="resident-rebind"
-    fresh=name!="resident-keys"
+    fresh=name in ("resident-fresh","resident-rebind")
     assert home.parent==Path(os.environ["RUNNER_TEMP"]) and Path.cwd()==home/"FlyPin"
     assert Path(os.environ["XDG_DATA_HOME"])==home/"data" and os.environ["GSETTINGS_BACKEND"]=="memory"
     desktop=home/"data/applications/flypin.desktop"
@@ -107,10 +108,28 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
         assert origin.is_active() and disabled() and set(states())=={"-"}
         assert before.tobytes()==snap("fresh" if fresh else "legacy").crop((120,198,1470,902)).tobytes()
         assert not menu()[2]["全屏时暂停快捷键"][1].get("enabled",True)
+        if conflict:
+            key("F1")
+            wait((out/"owner-hits").exists,"foreign F1 before grant")
+            assert (out/"owner-hits").read_text()=="1" and not events
         click(label)
         settle(4)
         snap("request")
         if disabled() and allow(): settle(1)
+        if conflict:
+            settle(1)
+            wait(origin.is_active,"previous owner after grant")
+            advertised=not disabled() and "截图    Press F1" in menu()[2]
+            key("F1")
+            settle(.6)
+            assert (out/"owner-hits").read_text()=="2" and not events
+            assert "member=Screenshot" not in log.read_text(errors="replace") and states()[-1]=="-"
+            note(("F1 retained by existing GNOME command, no FlyPin capture", "advertised",advertised,list(menu()[2])[:4]))
+            (out/"release-f1").touch()
+            wait((out/"released").exists,"release conflicting owner")
+            click("重新注册快捷键")
+            settle(4)
+            if disabled() and allow(): settle(1)
         wait(lambda:not disabled(),"system grant",7)
         assert "截图    Press F1" in menu()[2]
         assert "member=BindShortcuts" in log.read_text(errors="replace")
@@ -145,6 +164,10 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
             key("F1")
             assert events==["F1"],events
             assert activations==captures==1,"one native F1 must yield a single portal request"
+            if conflict:
+                assert (out/"owner-hits").read_text()=="2"
+                note("exclusive F1 recovered after releasing owner and retrying, exactly one capture")
+                assert not advertised,"GNOME reported F1 even while reserved by another command"
             assert any("picker" in s for s in states()),"no actual selection surface"
             assert not (data/"wayland-shortcuts-on-start").exists()
             if fresh:
@@ -192,6 +215,7 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
         wait(lambda:app.poll() is not None,"resident exit")
         assert app.returncode==0 and len(registrations)==1
         if rebind: return "GNOME re-registered all bindings, one F1, native Esc returned 2, warning closed by Esc, GTK refocused"
+        if conflict: return "GNOME conflict respected, shortcut restored after release and manual registration"
         if fresh: return "clean no-args startup, actual GNOME grant, one picker, F1 released to GTK"
         note("tray release returned F1 to GTK, legacy unchanged")
         return "legacy cold start, installed GNOME GlobalShortcuts grant via SNI, one F1 capture, disable returns F1 to GTK, XML unchanged"
