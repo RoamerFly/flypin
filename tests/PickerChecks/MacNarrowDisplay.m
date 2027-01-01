@@ -79,8 +79,15 @@ int main(void) {
                    NSStringFromRect(old).UTF8String,NSStringFromRect(rect).UTF8String,
                    CGDisplayIsActive(sid),CGDisplayIsInMirrorSet(sid));
             fflush(stdout);
-            if(main!=CGMainDisplayID() || !CGRectEqualToRect(old,CGDisplayBounds(main)) ||
-               !CGDisplayIsActive(sid) || CGDisplayIsInMirrorSet(sid) || CGRectIntersectsRect(old,rect) ||
+            // The hosted Apple Silicon desktop can negotiate a new primary
+            // resolution when it acquires the second output. Do not set a
+            // mode. Require a stable, nonmirrored layout before starting.
+            CGRect primary=CGDisplayBounds(main);
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.0]];
+            if(main!=CGMainDisplayID() || !CGRectEqualToRect(primary,CGDisplayBounds(main)) ||
+               !CGRectEqualToRect(rect,CGDisplayBounds(sid)) || primary.size.width<640 ||
+               !CGPointEqualToPoint(primary.origin,CGPointZero) ||
+               !CGDisplayIsActive(sid) || CGDisplayIsInMirrorSet(sid) || CGRectIntersectsRect(primary,rect) ||
                rect.size.width!=390 || rect.size.height!=840 || count!=2)
                 return fail(@"No separate 390x840 display");
             NSTask *child=[NSTask new];
