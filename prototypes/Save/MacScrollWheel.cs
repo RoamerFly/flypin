@@ -58,6 +58,22 @@ internal static partial class MacPointer
     [DllImport(CG)] private static extern void CGEventSetFlags(nint evt, ulong flags);
     [DllImport(CG)] private static extern void CGEventPostToPid(int pid, nint evt);
 
+    [DllImport("/usr/lib/libSystem.B.dylib")]
+    private static extern int proc_pidpath(int pid, [Out] byte[] path, uint length);
+
+    // Dock can publish a display-sized non-target surface even on an
+    // otherwise empty desktop. Never trust a display name or a layer alone.
+    private static bool IsDockSurface(int pid, Bounds frame)
+    {
+        if (!ActiveDisplays().Any(d => d.X==frame.Origin.X && d.Y==frame.Origin.Y &&
+            d.Width==frame.Size.X && d.Height==frame.Size.Y)) return false;
+        var path = new byte[4096];
+        int count = proc_pidpath(pid, path, (uint)path.Length);
+        return count > 0 && count < path.Length &&
+            System.Text.Encoding.UTF8.GetString(path,0,count).TrimEnd((char)0) ==
+                "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock";
+    }
+
     internal static (int Pid, uint Window, PixelRect Frame) ScrollTarget(PixelPoint center)
     {
         if (!CanReadControls() || CGPreflightPostEventAccess() == 0)
@@ -87,12 +103,14 @@ internal static partial class MacPointer
                 if (center.X < r.Origin.X || center.X >= r.Origin.X + r.Size.X ||
                     center.Y < r.Origin.Y || center.Y >= r.Origin.Y + r.Size.Y) continue;
 
-                // Use the first covering window in front-to-back order. Do not
-                // skip a floating panel, menu, or click-through overlay.
+                // Apart from the verified Dock surface below, keep the first
+                // covering window, including floating or click-through panels.
                 int pid = GetInteger(CFDictionaryGetValue(item, WindowKeys.Owner), integer);
                 uint id = (uint)GetInteger(CFDictionaryGetValue(item, WindowKeys.Number), integer);
                 var layer = CFDictionaryGetValue(item, WindowKeys.Layer);
                 if (pid == Environment.ProcessId) throw new IOException("选区中心被 FlyPin 遮挡，自动滚动已停止。");
+                if (pid > 0 && id != 0 && id != (uint)hit && layer != 0 &&
+                    GetInteger(layer,integer)==20 && IsDockSurface(pid,r)) continue;
                 if (pid <= 0 || id != (uint)hit || layer == 0 || GetInteger(layer, integer) != 0 ||
                     ScreenRect(r.Origin.X, r.Origin.Y, r.Size.X, r.Size.Y) is not PixelRect box)
                     throw new IOException(missing);
