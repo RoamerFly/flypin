@@ -416,7 +416,24 @@ def seat(stack,out,loss,x11,output,manual,quick):
             assert playback()==sinks and sources()==initial
             pending,=root.glob(".FlyPin-*/pending-*.part.mkv")
             expected_sink="tone1200"
+            # Only the two test players are pinned. Pulse can move playback
+            # clients too when the server default changes. Never touch the
+            # recorder's source-output or its independent witness here.
+            def players_by_pid():
+                return {int(item["properties"]["application.process.id"]):item
+                        for item in json.loads(ctl("-f","json","list","sink-inputs"))}
+            before=players_by_pid()
+            assert set(before)=={p.pid for p in players[-2:]}
             ctl("set-default-sink",expected_sink)
+            after=players_by_pid()
+            print("playback at switch",playback(),"expected",sinks,flush=True)
+            for child in players[-2:]:
+                old=before[child.pid]
+                now=after[child.pid]
+                assert child.poll() is None and now["index"]==old["index"]
+                if now["sink"]!=old["sink"]:
+                    ctl("move-sink-input",str(now["index"]),str(old["sink"]))
+            assert playback()==sinks,(playback(),sinks)
             active=[initial[selected_source][0]]
             wait(lambda:routes()==active,"default monitor migration",4)
             time.sleep(2.4)
@@ -424,7 +441,8 @@ def seat(stack,out,loss,x11,output,manual,quick):
             assert moved["index"]==original["index"] and moved["source"]==active[0]
             for key in ("application.process.id","media.name"):
                 assert moved["properties"][key]==original["properties"][key]
-            assert sources()==initial and playback()==sinks and pending.is_file()
+            assert sources()==initial and playback()==sinks and pending.is_file(),(
+                sources(),initial,playback(),sinks,pending.is_file())
             assert not list(root.glob(".FlyPin-*/clip-*.mkv")) and not Path("named.mp4").exists()
             print("same monitor stream",moved["index"],"migrated",original["source"],"to",moved["source"])
             Path("migrated").touch()
