@@ -9,6 +9,8 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi as A
 
 out = Path(sys.argv[1])
+if not __debug__:
+    raise SystemExit('Assertions required')
 assert os.environ['GITHUB_ACTIONS'] == 'true' and os.environ['RUNNER_ENVIRONMENT'] == 'github-hosted'
 assert os.environ['CUPS_SERVER'] == '/run/cups/cups.sock'
 def report(kind, error, tb):
@@ -93,7 +95,7 @@ def choose_page(entry):
             if match:
                 assert box.select_child(match.get_index_in_parent())
                 time.sleep(.45)
-                print('::notice::' + label + ' selected ' + str(box.get_name()))
+                print(label + ' selected ' + str(box.get_name()))
                 return
         raise AssertionError([(box.get_name(), [x.get_name() for x in tree(box)][:22]) for box in combos()])
 
@@ -101,11 +103,11 @@ def choose_page(entry):
     select('direction', ('Landscape' if entry == 'pin' else 'Portrait',))
 
 
-def run(entry, cancel):
+def run(entry, cancel, attempt=1):
     global dialog
     queues()
     before = jobs()
-    root = out / (entry + ('-cancel' if cancel else '-ok'))
+    root = out / (entry + ('-cancel' if cancel else '-ok') + str(attempt))
     env = dict(os.environ, FLYPIN_CHECK_INCREMENT='hosted-print', FLYPIN_PRINT_ENTRY=entry.split('-')[0],
                FLYPIN_PRINT_LOCAL='1')
     with root.with_suffix('.log').open('w') as log:
@@ -152,6 +154,10 @@ def run(entry, cancel):
             assert rgb == dict(selection=(0, 0, 255), board=(255, 0, 0), pin=(0, 255, 255))[entry]
         except Exception as ex:
             log.flush()
+            trace = (out / 'print.log').read_text()
+            print('::notice::portal last messages ' + ' '.join(
+                l.strip().split('member=')[-1] for l in trace.splitlines()
+                if 'member=' in l or 'uint32' in l)[-400:])
             print('::notice::' + sp.getoutput("lpstat -W all -o").replace('\n', ' ')[:400])
             print('::notice::' + sp.getoutput("sudo -n tail -n 6 /var/log/cups/error_log").replace('\n', ' ')[:500])
             try:
@@ -169,4 +175,5 @@ def run(entry, cancel):
                 p.wait()
 
 
-run('pin', False)
+for number in range(1, 4):
+    run('pin', False, number)
