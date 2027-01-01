@@ -67,8 +67,16 @@ internal static class RecordingToolbar
     internal static void CameraHint(TextBlock warning, Button toggle, bool recording, bool blocked)
     {
         // Quick MP4 has no pause action unless the compact controller is used.
-        const string check = "请检查摄像头权限和连接。";
-        string message = blocked || !toggle.IsEnabled ? check :
+        const string waiting = "正在连接摄像头";
+        const string restricted = "摄像头受限";
+        string check = warning.Text switch
+        {
+            waiting => "正在等待摄像头画面。若系统请求访问，请选择是否允许。连接前仅录制屏幕。",
+            "摄像头未授权" => "请在系统设置的“隐私与安全性”中允许 FlyPin 访问摄像头。",
+            restricted => "系统限制了摄像头访问。本次录制不含画中画。",
+            _ => "请检查摄像头权限和连接。"
+        };
+        string message = blocked || !toggle.IsEnabled || warning.Text is waiting or restricted ? check :
             !toggle.IsVisible ? recording ? check + "停止并保存后，可重新录制。" : check :
             recording ? check + "暂停后点继续，可重试原摄像头。" :
             check + "点继续可重试原摄像头。";
@@ -285,7 +293,7 @@ internal static class RecordingToolbar
             ToolTip.SetTip(sound, details.Count > 0 ? string.Join("\n", details) : labels[source]);
         }
         var status = new TextBlock { Name = "recordingStatus", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-        var cameraWarning = new TextBlock { Text = "摄像头不可用", VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
+        var cameraWarning = new TextBlock { Name = "recordingCamera", Text = "摄像头不可用", VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
         var close = new Button { Content = "×", Width = 30, Height = 28, Padding = new(0) };
         ToolTip.SetTip(close,"放弃本次录制");
         var grip = new Border { Background = Brushes.Transparent, Child = status };
@@ -520,6 +528,19 @@ internal static class RecordingToolbar
                 if (clock.SealedCount > 0) Display();
             }
         }
+        void ApplyCameraStatus(string state)
+        {
+            cameraWarning.Text = state switch
+            {
+                "CAMERA_WAITING" => "正在连接摄像头",
+                "CAMERA_DENIED" => "摄像头未授权",
+                "CAMERA_RESTRICTED" => "摄像头受限",
+                _ => "摄像头不可用"
+            };
+            cameraWarning.IsVisible = state != "CAMERA_CONNECTED";
+            UpdateCameraHint();
+        }
+
         void UpdateCameraHint()
         {
             if (cameraWarning.IsVisible)
@@ -728,7 +749,7 @@ internal static class RecordingToolbar
         {
             // A camera can finish warming up before the replacement screen
             // grant is confirmed. Keep its state local until the take commits.
-            bool? pendingCameraLoss = null;
+            string? pendingCameraState = null;
             int initialSizeGeneration = Volatile.Read(ref resizeGeneration);
             if (ShareEnded()) return;
             if (layoutLost || !SameLayout())
@@ -873,22 +894,20 @@ internal static class RecordingToolbar
                                 }
                             });
                         }
-                        if (e.Data is "CAMERA_LOST" or "CAMERA_CONNECTED")
+                        if (e.Data is "CAMERA_LOST" or "CAMERA_CONNECTED" or "CAMERA_WAITING" or "CAMERA_DENIED" or "CAMERA_RESTRICTED")
                             Dispatcher.UIThread.Post(() => {
                                 if (!ReferenceEquals(sender, child)) return;
-                                bool lost = e.Data == "CAMERA_LOST";
                                 if (replacement != null && session != replacement)
                                 {
-                                    pendingCameraLoss = lost;
+                                    pendingCameraState = e.Data;
 #if FLYPIN_WAYLAND_CAMERA_OBSERVER
                                     if (Environment.GetEnvironmentVariable("FLYPIN_RETAKE_CAMERA")=="1")
                                         File.AppendAllText(Path.Combine(AppContext.BaseDirectory,"wayland-input.txt"),
-                                            $"revoked candidate camera lost={lost} prior={cameraWarning.IsVisible}\n");
+                                            $"revoked candidate camera lost={e.Data == "CAMERA_LOST"} prior={cameraWarning.IsVisible}\n");
 #endif
                                     return;
                                 }
-                                cameraWarning.IsVisible = lost;
-                                UpdateCameraHint();
+                                ApplyCameraStatus(e.Data);
                             });
                     };
                     child.BeginErrorReadLine();
@@ -1028,7 +1047,7 @@ internal static class RecordingToolbar
                 ink.Retake(session);
                 ink.Timeline.Attach();
                 muted = pauseRequested = false;
-                if (pendingCameraLoss is bool lost) cameraWarning.IsVisible = lost;
+                if (pendingCameraState != null) ApplyCameraStatus(pendingCameraState);
                 AttachInline();
                 SetMode();
             }

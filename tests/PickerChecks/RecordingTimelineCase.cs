@@ -53,6 +53,15 @@ public partial class SaveWindow
             if (DesktopCapture.Displays(Screens,false).Areas.Single()!=area) throw new IOException("Unexpected X11 desktop");
         }
         string helper=Path.Combine(AppContext.BaseDirectory,"env","recorder","FlyPin.Capture");
+        bool cameraAuth=Env("FLYPIN_MAC_CAMERA_AUTH")=="1";
+        if (cameraAuth)
+        {
+            string cameraPath=Path.Combine(AppContext.BaseDirectory,"env","recorder","FlyPin.Camera");
+            if (!mac || operation!="capture-retake" || new FileInfo(cameraPath).LinkTarget!=null ||
+                File.ReadAllBytes(cameraPath).AsSpan().IndexOf("FLYPIN_TEST_CAMERA_OPEN"u8)<0 ||
+                Env("FLYPIN_TEST_CAMERA_LIST")!=null || Env("FLYPIN_TEST_DROP")!=null)
+                throw new IOException("Isolated Mac camera fixture required");
+        }
         if (mac && !pauses && (new FileInfo(helper).LinkTarget!=null || !File.ReadAllBytes(helper).SequenceEqual(
             File.ReadAllBytes(Path.Combine(workspace,"tests","PickerChecks","record_stop_frames.py")))))
             throw new IOException("Missing synthetic input");
@@ -94,7 +103,7 @@ public partial class SaveWindow
         async Task<string?> Run(bool cancel)
         {
             var running=RecordingToolbar.Run(this,area,screen?.Crop ?? new(40,40,320,180),1,output,cast,first,false,v=>codec=v);
-            var options=await ChooseRecordingFixture(app,running,audioMode,0,0,token);
+            var options=await ChooseRecordingFixture(app,running,audioMode,cameraAuth ? 1 : 0,0,token);
             options.ChooseQuickPath=()=>{
                 if (!options.IsVisible || Sessions().Length!=0 || File.Exists(movie))
                     throw new IOException("Output path requested after the worker started");
@@ -110,6 +119,14 @@ public partial class SaveWindow
                     Field<ComboBox>("microphoneDevice").IsEnabled==((audioMode&2)!=0),
                     "F09-06 toggles and devices match mode "+audioMode+(screen!=null ? ", system via screen sharing" : ""));
             Field<CheckBox>("quick").IsChecked=quick;
+            if (cameraAuth)
+            {
+                // Pick fixture one (red/magenta) regardless of JSON dictionary order.
+                if (options.Camera!="av:b25l") Field<ComboBox>("cameraDevice").SelectedIndex=2;
+                Check(options.Camera=="av:b25l" && options.Source==0,"F09-08 simulated camera one, silent");
+                Environment.SetEnvironmentVariable("FLYPIN_TEST_CAMERA_DELAY","1");
+                Environment.SetEnvironmentVariable("FLYPIN_TEST_CAMERA_OPEN","denied");
+            }
             screen?.CheckSource();
             Press(Field<Button>("start"));
             if (cancel) return await running.WaitAsync(token);
@@ -141,6 +158,47 @@ public partial class SaveWindow
                 screen?.CheckSource();
                 Check(!File.Exists(movie) && Directory.GetFiles(Sessions().Single(),"pending-*.part.mkv").Length==1+repaired,
                     stage+" pending segment, no output");
+            }
+            if (cameraAuth)
+            {
+                TextBlock? Notice()=>Bar()?.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Name=="recordingCamera");
+                bool Active()=>ButtonFor("暂停")!=null && ButtonFor(stop)!=null &&
+                    Bar()!.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Name=="recordingStatus" && t.Text?.StartsWith("录制中")==true);
+                async Task Observe(string? message,string label)
+                {
+                    await Wait(()=>Active() && Notice() is { } t && (message==null ? !t.IsEffectivelyVisible :
+                        t.IsEffectivelyVisible && t.Text==message && t.Bounds.Width>0 && t.Bounds.Height>0),label);
+                    await ClassicDesktopCheck.Snap(Bar()!,label);
+                    Check(Active(),"F09-08 "+label+" "+(message??"camera connected, warning hidden")+" pause and edit enabled");
+                }
+                async Task Replace(string? mode)
+                {
+                    Press(ButtonFor("暂停")!);
+                    await Wait(()=>ButtonFor("继续")!=null && ButtonFor("重录")!=null,"camera pause");
+                    var previous=Sessions().Single();
+                    Press(ButtonFor("重录")!);
+                    Window? Question()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="重新录制");
+                    await Wait(()=>Question()?.ClientSize.Width>0,"camera retake confirmation");
+                    Environment.SetEnvironmentVariable("FLYPIN_TEST_CAMERA_OPEN",mode);
+                    Press(Question()!.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="重录"));
+                    await Wait(()=>!Directory.Exists(previous) && Active(),"live replacement "+(mode??"restore"));
+                }
+                await Observe("正在连接摄像头","waiting");
+                await Observe("摄像头未授权","denied");
+                await Replace("restricted");
+                await Observe("摄像头受限","restricted");
+                await Source(37);
+                await Replace(null);
+                await Observe("正在连接摄像头","reconnecting");
+                await Observe(null,"connected");
+                await Task.Delay(1150,token);
+                Press(ButtonFor(stop)!);
+                await Wait(()=>app.Windows.OfType<VideoExportDialog>().Any(w=>w.IsVisible),"camera editor");
+                var editor=app.Windows.OfType<VideoExportDialog>().Single(w=>w.IsVisible);
+                await editor.ClipReady(token);
+                await editor.Export(movie).WaitAsync(token);
+                await Decode(movie,37);
+                return await running.WaitAsync(token);
             }
             await Live("start");
             if (interrupt)
@@ -368,6 +426,14 @@ public partial class SaveWindow
             var raw=data.GetBuffer();
             int frames=(int)data.Length/(320*180);
             Check(frames>=6 && frames*320*180==data.Length,"timeline frames="+frames);
+            if (cameraAuth)
+            {
+                // A bright source stripe at this inset becomes red or magenta
+                // only after the delayed fixture starts returning actual frames.
+                int[] levels=Enumerable.Range(0,frames).Select(n=>(int)raw[(n*180+155)*320+290]).ToArray();
+                Check(levels[0]>190 && levels.TakeLast(5).All(value=>value<150),
+                    $"F09-08 bottom right camera absent then visible, gray levels {string.Join(",",levels)}");
+            }
             if (wanted!=null && wanted.Length!=frames) throw new IOException("Frame count mismatch "+frames+" vs "+wanted.Length);
             for (int n=0;n<frames;n++)
             for (int bit=0;bit<6;bit++)
@@ -414,6 +480,11 @@ public partial class SaveWindow
         }
         finally
         {
+            if (cameraAuth)
+            {
+                Environment.SetEnvironmentVariable("FLYPIN_TEST_CAMERA_DELAY",null);
+                Environment.SetEnvironmentVariable("FLYPIN_TEST_CAMERA_OPEN",null);
+            }
             Hide();
             if (peer!=null && !peer.HasExited) { peer.StandardInput.Close(); await peer.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3)); }
         }

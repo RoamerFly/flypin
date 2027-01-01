@@ -3002,6 +3002,7 @@ jobs:
         include: >-
           ${{ fromJSON(
             contains(github.event.head_commit.message, '[device-rescan]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"device-choice"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"device-choice"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-choice","wayland":"device-choice"}]' ||
+            contains(github.event.head_commit.message, '[camera-open-mac]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[retake-arm15]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[mic-arm15]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-mac-missing-mic"}]' ||
             contains(github.event.head_commit.message, '[compact-mic]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-missing-mic"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-missing-mic"}]' ||
@@ -3204,6 +3205,12 @@ jobs:
           # Check the actual execution architecture before accepting UI results.
           [[ "$(uname -m)" == "${RID#osx-}" || ("$RID" == osx-x64 && "$(uname -m)" == x86_64) ]]
           test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          if [[ "${{ contains(github.event.head_commit.message, '[camera-open-mac]') }}" == true ]]; then
+            export FLYPIN_MAC_CAMERA_AUTH=1
+            camera="$PWD/artifacts/checks/bin/FlyPin.Save/release/env/recorder/FlyPin.Camera"
+            test ! -e "$camera"
+            xcrun clang -fobjc-arc -mmacosx-version-min=13.0 -DFLYPIN_CAMERA_FIXTURE -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreImage -framework CoreGraphics prototypes/Recording/mac_camera.m -o "$camera"
+          fi
           if [[ "$FLYPIN_COMPACT_MIC" == 1 ]]; then
             xcrun clang -fobjc-arc -DFLYPIN_MIC_FIXTURE -framework Foundation -framework AVFoundation -framework CoreMedia -framework AudioToolbox prototypes/Recording/mac_microphone.m -o "$RUNNER_TEMP/flypin-mic-fixture"
           fi

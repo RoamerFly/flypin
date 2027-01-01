@@ -24,7 +24,18 @@ internal sealed class CameraInput : IAsyncDisposable
 
     // Give a previously authorized camera time to start before the desktop.
     // A pending permission prompt must not indefinitely block screen capture.
-    internal Task WarmUp() => Task.WhenAny(firstFrame.Task, Task.Delay(1500, stop.Token));
+    internal async Task WarmUp()
+    {
+        await Task.WhenAny(firstFrame.Task, Task.Delay(1500, stop.Token));
+        if (!OperatingSystem.IsMacOS()) return;
+        // Serialize the timeout with both possible first-frame outcomes. A
+        // delayed continuation must not replace a connected or failed state.
+        lock (gate)
+        {
+            if (!firstFrame.Task.IsCompleted && !stop.IsCancellationRequested)
+                Console.Error.WriteLine("CAMERA_WAITING");
+        }
+    }
 
     // ScreenCaptureKit can deliver a burst after a scheduling delay. Take
     // each snapshot with its desktop frame, not when FFmpeg reads the socket.
@@ -73,6 +84,8 @@ internal sealed class CameraInput : IAsyncDisposable
 
     private async Task Read(string device, CancellationToken token)
     {
+        string failure = "CAMERA_LOST";
+        bool macHelper = false;
         try
         {
             var info = new ProcessStartInfo(RecorderProcess.Encoder)
@@ -107,6 +120,7 @@ internal sealed class CameraInput : IAsyncDisposable
 #endif
             if (OperatingSystem.IsMacOS())
             {
+                macHelper = true;
                 info = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "FlyPin.Camera")) {
                     RedirectStandardInput = true, RedirectStandardOutput = true,
                     UseShellExecute = false, ArgumentList = { device }
@@ -148,14 +162,30 @@ internal sealed class CameraInput : IAsyncDisposable
                     {
                         latest = frame;
                         (frame, spare) = (spare, frame);
-                    }
-                    if (first)
-                    {
-                        Console.Error.WriteLine("CAMERA_CONNECTED");
-                        firstFrame.TrySetResult();
+                        if (first)
+                        {
+                            Console.Error.WriteLine("CAMERA_CONNECTED");
+                            firstFrame.TrySetResult();
+                        }
                     }
                     first = false;
                 }
+            }
+            catch (EndOfStreamException) when (macHelper && !token.IsCancellationRequested)
+            {
+                // EOF may precede the exit notification. Killing the helper
+                // immediately would lose the native authorization result.
+                try
+                {
+                    await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(1), token);
+                    failure = process.ExitCode switch
+                    {
+                        7 => "CAMERA_DENIED",
+                        8 => "CAMERA_RESTRICTED",
+                        _ => "CAMERA_LOST"
+                    };
+                }
+                catch (TimeoutException) { }
             }
             finally
             {
@@ -166,9 +196,12 @@ internal sealed class CameraInput : IAsyncDisposable
         catch (Exception ex) when (ex is IOException or OperationCanceledException or System.ComponentModel.Win32Exception) { }
         finally
         {
-            lock (gate) latest = null;
-            firstFrame.TrySetResult();
-            if (!token.IsCancellationRequested) Console.Error.WriteLine("CAMERA_LOST");
+            lock (gate)
+            {
+                latest = null;
+                firstFrame.TrySetResult();
+                if (!token.IsCancellationRequested) Console.Error.WriteLine(failure);
+            }
         }
     }
 

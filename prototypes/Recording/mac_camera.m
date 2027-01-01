@@ -8,6 +8,17 @@ static NSString *key(NSString *device) {
         base64EncodedStringWithOptions:0]];
 }
 
+static int permissionCode(AVAuthorizationStatus status) {
+    if (status==AVAuthorizationStatusDenied) return 7;
+    if (status==AVAuthorizationStatusRestricted) return 8;
+    return 0;
+}
+
+static int openFailure(void) {
+    int code=permissionCode([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo]);
+    return code ? code : 2;
+}
+
 #ifndef FLYPIN_CAMERA_FIXTURE
 static NSArray<AVCaptureDevice *> *cameras(void) {
     AVCaptureDeviceType external = AVCaptureDeviceTypeExternalUnknown;
@@ -58,7 +69,7 @@ static NSArray<AVCaptureDevice *> *cameras(void) {
 - (void)open:(AVCaptureDevice *)device {
     AVCaptureDeviceInput *input=[AVCaptureDeviceInput deviceInputWithDevice:device error:NULL];
     self.session=[AVCaptureSession new];
-    if (!input || ![self.session canAddInput:input]) _exit(2);
+    if (!input || ![self.session canAddInput:input]) _exit(openFailure());
     [self.session addInput:input];
     if ([self.session canSetSessionPreset:AVCaptureSessionPreset640x480])
         self.session.sessionPreset=AVCaptureSessionPreset640x480;
@@ -66,10 +77,10 @@ static NSArray<AVCaptureDevice *> *cameras(void) {
     output.alwaysDiscardsLateVideoFrames=YES;
     output.videoSettings=@{(NSString *)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA)};
     [output setSampleBufferDelegate:self queue:dispatch_queue_create("flypin.camera",DISPATCH_QUEUE_SERIAL)];
-    if (![self.session canAddOutput:output]) _exit(2);
+    if (![self.session canAddOutput:output]) _exit(openFailure());
     [self.session addOutput:output];
     [self.session startRunning];
-    if (!self.session.running) _exit(2);
+    if (!self.session.running) _exit(openFailure());
 }
 @end
 
@@ -79,8 +90,8 @@ int main(int argc,char **argv) {
         NSString *selection=[NSString stringWithUTF8String:argv[1]];
         // Querying the list must not cause a TCC prompt. A denied camera
         // cannot be treated as a successful scan with zero attached devices.
-        if ([selection isEqualToString:@"--list"]) {
 #ifdef FLYPIN_CAMERA_FIXTURE
+        if ([selection isEqualToString:@"--list"]) {
             NSString *mode=NSProcessInfo.processInfo.environment[@"FLYPIN_TEST_CAMERA_LIST"];
             AVAuthorizationStatus status=AVAuthorizationStatusNotDetermined;
             if ([mode isEqualToString:@"denied"]) status=AVAuthorizationStatusDenied;
@@ -88,12 +99,15 @@ int main(int argc,char **argv) {
             if ([mode isEqualToString:@"failure"]) return 3;
             if ([mode isEqualToString:@"empty"]) { puts("{}"); return 0; }
             if ([mode isEqualToString:@"malformed"]) { puts("{"); return 0; }
-#else
-            AVAuthorizationStatus status=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
-#endif
-            if (status==AVAuthorizationStatusDenied) return 7;
-            if (status==AVAuthorizationStatusRestricted) return 8;
+            int code=permissionCode(status);
+            if (code) return code;
         }
+#else
+        // Permission may have changed since the picker listed the device.
+        // Check before discovery, which can also return an empty list.
+        int code=permissionCode([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo]);
+        if (code) return code;
+#endif
         NSMutableDictionary *names=[NSMutableDictionary dictionary];
 #ifdef FLYPIN_CAMERA_FIXTURE
         names[key(@"one")]=@"测试相机";
@@ -119,6 +133,13 @@ int main(int argc,char **argv) {
         });
         __attribute__((objc_precise_lifetime)) Camera *camera=[Camera new];
 #ifdef FLYPIN_CAMERA_FIXTURE
+        // The diagnostic opener never requests camera permission. A delayed
+        // result exercises warm-up independently of the successful list scan.
+        NSDictionary *env=NSProcessInfo.processInfo.environment;
+        if ([env[@"FLYPIN_TEST_CAMERA_DELAY"] isEqualToString:@"1"]) sleep(3);
+        NSString *mode=env[@"FLYPIN_TEST_CAMERA_OPEN"];
+        if ([mode isEqualToString:@"denied"]) return permissionCode(AVAuthorizationStatusDenied);
+        if ([mode isEqualToString:@"restricted"]) return permissionCode(AVAuthorizationStatusRestricted);
         NSString *drop=NSProcessInfo.processInfo.environment[@"FLYPIN_TEST_DROP"];
         BOOL second=[selection isEqualToString:key(@"two")];
         dispatch_source_t timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
@@ -134,7 +155,10 @@ int main(int argc,char **argv) {
         dispatch_resume(timer);
 #else
         [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted) {
-            if (!granted) _exit(2);
+            if (!granted) {
+                AVAuthorizationStatus status=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+                _exit(status==AVAuthorizationStatusRestricted ? 8 : 7);
+            }
             [camera open:selected];
         }];
 #endif
