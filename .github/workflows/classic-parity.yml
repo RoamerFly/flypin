@@ -2099,6 +2099,7 @@ jobs:
           fi
           if [[ "${{ contains(github.event.head_commit.message, '[review-mixed]') }}" == true ]]; then
             export FLYPIN_RETAKE_MIXED=1 AVALONIA_SCREEN_SCALE_FACTORS='1.25;1.5'
+            export FLYPIN_RETAKE_DRAG="${{ contains(github.event.head_commit.message, '[review-x11-drag]') && '1' || '0' }}"
             target=X11Review
           fi
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/dual" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/$target.targets"

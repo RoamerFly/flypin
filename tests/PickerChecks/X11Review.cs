@@ -2,6 +2,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Avalonia.Interactivity;
 using SkiaSharp;
 using System.Xml.Linq;
 
@@ -158,6 +160,8 @@ internal static class X11Review
         if (env("FLYPIN_RETAKE_MIXED")=="1")
         {
             if (args.Length!=0 || env("AVALONIA_SCREEN_SCALE_FACTORS")!="1.25;1.5") return 2;
+            if (X11MixedRetake.Drag)
+                Portable.Data=Directory.CreateDirectory(Path.Combine(home,"FlyPin","env","data")).FullName;
             return AppBuilder.Configure<X11MixedRetake>().UsePlatformDetect().StartWithClassicDesktopLifetime([]);
         }
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -221,19 +225,26 @@ internal static class X11Review
 // millimetres alone cannot demonstrate the rendering scale of a real window.
 internal sealed class X11MixedRetake : Application
 {
+    internal static bool Drag=>Environment.GetEnvironmentVariable("FLYPIN_RETAKE_DRAG")=="1";
+
+    public override void Initialize()
+    {
+        if (Drag) Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
+    }
+
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime app) throw new InvalidOperationException("Desktop required");
         app.ShutdownMode=ShutdownMode.OnExplicitShutdown;
         Dispatcher.UIThread.Post(async ()=>
         {
-            try { await Run(); app.Shutdown(); }
+            try { await Run(app); app.Shutdown(); }
             catch (Exception error) { Console.Error.WriteLine(error); app.Shutdown(1); }
         });
         base.OnFrameworkInitializationCompleted();
     }
 
-    private static async Task Run()
+    private async Task Run(IClassicDesktopStyleApplicationLifetime app)
     {
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(42));
         var token=limit.Token;
@@ -269,6 +280,16 @@ internal sealed class X11MixedRetake : Application
             var desktop=DesktopCapture.Combined(screens);
             var crop=new PixelRect(1220,211,190,80);
             var ids=File.ReadAllText("gtk-window").Split(' ');
+            if (Drag)
+            {
+                DesktopTheme.Initialize(this);
+                var editor=new SaveWindow();
+                editor.ConfigureWorkbench();
+                app.MainWindow=editor;
+                await editor.CheckX11DragRetake(app,desktop,uint.Parse(ids[0]),(nint)long.Parse(ids[1]),Step,token);
+                Console.WriteLine($"::notice title=F05-18 X11::X11 drag retake PASS GTK {ids[1]} right scale {factors[1]}, X11 pointer +150,+90, 15200 exact pixels before and after");
+                return;
+            }
             async Task<LivePinTarget> At(PixelRect box)
             {
                 var scene=await SnapTargets.Read(desktop,desktop.Size,token,false);
@@ -316,5 +337,54 @@ internal sealed class X11MixedRetake : Application
                 $"{factors[1]} -> {factors[0]} rejected, original archive unchanged, returned {factors[1]} exact 15200 pixels");
         }
         finally { probe.Close(); }
+    }
+}
+
+internal sealed partial class RegionPicker
+{
+    internal void SendX11DragToWorkbench(PixelRect expected)
+    {
+        if (recalled!=expected || snapHit!=null)
+            throw new IOException($"Expected free drag {expected}, got {recalled}, snap={snapHit}, content={ContentRect()}");
+        var button=toolButtons[RegionAction.Edit];
+        if (!button.IsEffectivelyVisible || !button.IsEffectivelyEnabled) throw new IOException("Inactive workbench action");
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+}
+
+public partial class SaveWindow
+{
+    internal async Task CheckX11DragRetake(IClassicDesktopStyleApplicationLifetime app,PixelRect desktop,
+        uint pid,nint xid,Func<string,Task> step,CancellationToken token)
+    {
+        void CheckFrame(PixelRect expected,SKBitmap? image,SKColor color)
+        {
+            var anchor=CurrentReviewAnchor();
+            var target=anchor?.ActiveWindow;
+            if (anchor?.Display!=desktop || anchor.Selection!=expected || target==null ||
+                target.Window.Handle!=xid || target.Window.Process!=pid)
+                throw new IOException($"Expected GTK {pid}/{xid} {expected}, got {target?.Window} {anchor?.Selection} / {Message.Text}");
+            if (image==null || image.Width!=expected.Width || image.Height!=expected.Height ||
+                image.Pixels.Any(p=>p!=color)) throw new IOException($"Wrong pixels at {expected}");
+        }
+        var crop=new PixelRect(1260,240,190,80);
+        var capture=Capture(cancel:token);
+        RegionPicker? picker;
+        while ((picker=app.Windows.Where(w=>w.IsVisible).SelectMany(w=>w.GetVisualDescendants())
+            .OfType<RegionPicker>().SingleOrDefault(p=>p.Bounds.Width>0 && p.Bounds.Height>0))==null)
+        {
+            if (capture.IsCompleted) { await capture; throw new IOException("No X11 picker"); }
+            await Task.Delay(25,token);
+        }
+        await Task.Delay(450,token);
+        await step("drag");
+        picker.SendX11DragToWorkbench(crop);
+        await capture.WaitAsync(token);
+        CheckFrame(crop,source,new SKColor(255,119,51));
+        await step("return");
+        workbenchCommands["复拍原位置"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        while (savingBaseline) await Task.Delay(25,token);
+        using var after=workbenchAfter==null ? null : SKBitmap.Decode(workbenchAfter);
+        CheckFrame(new PixelRect(crop.X+150,crop.Y+90,crop.Width,crop.Height),after,new SKColor(19,111,213));
     }
 }
