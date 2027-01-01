@@ -61,6 +61,8 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
     chooser=save_portal(bus,root,movie,quick=quick)
     camera=os.getenv("CLOCK_CAMERA_UI")=="1"
     retake=os.getenv("FLYPIN_RETAKE_GRANT")=="1"
+    late=os.getenv("FLYPIN_RETAKE_RACE")=="1"
+    if late: assert retake and not (Path.home()/"retake-ready").exists()
     if retake: assert camera and pause and not quick
     def camera_sockets():
         return [p for p in Path.home().glob("flypin-camera-*/v") if p.is_socket()]
@@ -149,9 +151,18 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
             wait(camera_sockets,"second camera warming on new take",6)
             second_socket,=camera_sockets()
             assert second_socket!=first_socket
-            # The diagnostic camera delays its first frame by 700 ms.
-            age=(time.time_ns()-second_socket.stat().st_ctime_ns)/1_000_000
-            assert 0<=age<700,("missed warm-up",age)
+            if late:
+                marker=Path.home()/"retake-ready"
+                wait(marker.is_file,"replacement encoder frame",12)
+                candidate,=[d for d in directory.glob(".FlyPin-*") if d!=session]
+                assert len(list(candidate.glob("pending-*.part.mkv")))==1
+                assert sealed.read_bytes()==original and sealed.stat().st_mtime_ns==modified
+                age=(time.time_ns()-marker.stat().st_mtime_ns)/1_000_000
+                assert 0<=age<2500,("missed acknowledgement delay",age)
+            else:
+                # The diagnostic camera delays its first frame by 700 ms.
+                age=(time.time_ns()-second_socket.stat().st_ctime_ns)/1_000_000
+                assert 0<=age<700,("missed warm-up",age)
     # The source stays alive. Session.Closed must end the active take or
     # leave the existing, paused take intact and prevent another segment.
     revoke()
@@ -221,6 +232,7 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
         assert np.max(np.abs(pts-timestamps(movie,count)))<.001
         phase="while F1 paused, native libflypin-portal.so + serial, original bytes, mtime and PTS preserved"
     if camera:
-        phase=f"during camera warm-up ({age:.1f} ms after socket), one sealed clip unchanged, {original_result}"
+        moment="after first encoded frame" if late else "during camera warm-up"
+        phase=f"{moment} (+{age:.1f} ms), one sealed clip unchanged, {original_result}"
     return (f"F09-15 private Weston Session.Closed {phase}, {result}, {verify(out,movie,expected,camera)}, "
             f"links {linked}/0/0, provider writes after revoke={source.sent}, grant released")

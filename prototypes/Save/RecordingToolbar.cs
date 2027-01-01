@@ -359,10 +359,16 @@ internal static class RecordingToolbar
         bool busy = false, recording = false, pauseRequested = false;
         bool closeDuringCameraStart = false;
         bool resized = false;
+        int resizeGeneration = 0;
         Action? resizeCallback = null;
         WindowRecording? feed = null;
         await using var feedLifetime = cast == null ? null : new WindowRecording(cast, frame, region, Failed,
-            () => Dispatcher.UIThread.Post(() => resizeCallback?.Invoke()));
+            () => {
+                // The feed thread may detect a new size before its UI post
+                // runs. Do not commit a retake based on the frozen old crop.
+                Interlocked.Increment(ref resizeGeneration);
+                Dispatcher.UIThread.Post(() => resizeCallback?.Invoke());
+            });
         feed = feedLifetime;
         var reference = recordingAnchor?.ActiveWindow == null ? null : owner.RecordingReference(recordingAnchor);
         using var ink = new RecordingInkController(owner, session, clock, feed, monitor,
@@ -720,6 +726,7 @@ internal static class RecordingToolbar
 
         async Task Start(string? replacement = null)
         {
+            int initialSizeGeneration = Volatile.Read(ref resizeGeneration);
             if (ShareEnded()) return;
             if (layoutLost || !SameLayout())
             {
@@ -986,6 +993,15 @@ internal static class RecordingToolbar
             }
             if (replacement != null)
             {
+                // The first encoder frame can arrive after a grant has
+                // ended, or contain cached pixels from before a resize.
+                if (initialSizeGeneration != Volatile.Read(ref resizeGeneration)) resized = true;
+                if (resized || ShareEnded() || layoutInterrupted || layoutLost || completed.Task.IsCompleted)
+                {
+                    Volatile.Write(ref audioSegment,null);
+                    windowsControls?.ReleaseProtection(bar);
+                    return;
+                }
                 // Commit only after the new worker acknowledged RECORDING.
                 // Until then the clock, annotations and sealed clips still
                 // describe the paused take and can go straight to the editor.
@@ -1101,12 +1117,20 @@ internal static class RecordingToolbar
             Display();
         }
 
-        async Task QuitWorker()
+        Task QuitWorker() => CloseWorker(false);
+
+        async Task CloseWorker(bool abandoning)
         {
             if (child == null) return;
-            await child.StandardInput.WriteLineAsync("quit");
+            // Revocation also closes the feed socket. The temporary worker
+            // may exit before the toolbar can send its quit command.
+            try
+            {
+                if (!child.HasExited) await child.StandardInput.WriteLineAsync("quit");
+            }
+            catch (IOException) when (abandoning) { }
             await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
-            if (child.ExitCode != 0) throw new IOException("录制组件未正常退出，已有片段可从保存目录恢复。");
+            if (!abandoning && child.ExitCode != 0) throw new IOException("录制组件未正常退出，已有片段可从保存目录恢复。");
             child.Dispose();
             child = null;
             windowsJob?.Dispose();
@@ -1163,14 +1187,23 @@ internal static class RecordingToolbar
             pausedForInput = true;
             encoderLost = lossPending = false;
             try { await Start(replacement); }
+            catch (IOException) when (session != replacement && ShareEnded())
+            {
+                // The shared source can close before the worker replies.
+                // Handle will expose Stop and edit for the previous take.
+            }
             finally
             {
                 if (session != replacement && !completed.Task.IsCompleted)
                 {
                     // A retry cancelled by a resize, revoked share or failed
                     // input must not leave a worker bound to the empty take.
-                    await QuitWorker();
-                    RecordingDraft.RemoveEmptySession(replacement);
+                    await CloseWorker(true);
+                    RecordingDraft.RemoveUncommittedTake(replacement);
+                    owner.PauseSharedScreen = null;
+                    pauseRequested = false;
+                    pauseKey?.Dispose();
+                    pauseKey = null;
                     if (!bar.IsVisible) await ShowController(true);
                 }
             }
