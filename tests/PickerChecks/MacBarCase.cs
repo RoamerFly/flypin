@@ -24,6 +24,7 @@ public partial class SaveWindow
         // Like 1.0.1 CaptureTools.cs:286, reserve a full toolbar on the
         // other monitor when recording the narrow secondary display.
         if (portrait) compact=false;
+        bool encoder=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="encoderchange";
         bool disconnect=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="recordchange";
         bool wholeSide=portrait && Env("FLYPIN_PORTRAIT_FULL")=="1";
         var native=MacPointer.ActiveDisplays();
@@ -252,7 +253,7 @@ public partial class SaveWindow
                     var bounds=portrait && host!=dialog ? controlsWork : narrow ? work : screen;
                     if ((!compact && !portrait) || recordingPause!=null || !tool.IsEffectivelyVisible || !tool.IsEffectivelyEnabled ||
                         (host==dialog ? !narrow || tool!=Field<Button>("start") :
-                            host!=bar || !State().StartsWith(caption=="暂停" ? "录制中" : disconnect && caption=="停止并剪辑" ? "屏幕布局已变化" : "已暂停") || ButtonFor(caption)!=tool) ||
+                            host!=bar || !State().StartsWith(caption=="暂停" ? "录制中" : encoder ? "编码器中断" : disconnect && caption=="停止并剪辑" ? "屏幕布局已变化" : "已暂停") || ButtonFor(caption)!=tool) ||
                         TopLevel.GetTopLevel(tool)!=host || !bounds.Contains(at) ||
                         !new Rect(tool.Bounds.Size).Contains(tool.PointToClient(at)) ||
                         !MacPointer.MacBarTarget(host,at))
@@ -321,6 +322,21 @@ public partial class SaveWindow
                 else
                 {
                     Geometry("暂停");
+                    if (encoder)
+                    {
+                        await Until(()=>State().StartsWith("编码器中断·重连后") &&
+                            ButtonFor("继续")!=null && ButtonFor("停止并剪辑")!=null,"encoder loss "+pass);
+                        Check(Directory.GetFiles(Root,"armed-*.part.mkv").Length==pass+1,
+                            "F09-15 timer armed on live encoder "+pass);
+                        bar!.Activate();
+                        await Until(()=>bar.IsActive,"interrupted controls");
+                        if (pass==1) break;
+                        page.Background=Brushes.Magenta;
+                        await Task.Delay(450,token);
+                        page.Background=Brushes.Lime;
+                        await Task.Delay(300,token);
+                        continue;
+                    }
                     if (disconnect && pass==1)
                     {
                         Trace("removing side display");
@@ -380,7 +396,8 @@ public partial class SaveWindow
             try
             {
                 await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
-                if (disconnect) Console.WriteLine($"::notice title=Mac F09-15::disconnected {area}, auto paused, primary {controlsWork}, stop and edit, complete blue and green MP4");
+                if (encoder) Console.WriteLine("::notice title=Mac F09-15::two real encoder exits, resume then stop and edit, all MP4 pixels checked");
+                else if (disconnect) Console.WriteLine($"::notice title=Mac F09-15::disconnected {area}, auto paused, primary {controlsWork}, stop and edit, complete blue and green MP4");
                 else if (portrait) Console.WriteLine($"::notice title=Portrait F09-09::source={area}, options on {work}, toolbar 446x192 within {controlsWork}, native start/pause/resume/stop, ink={!wholeSide}, all MP4 pixels checked");
             }
             catch (IOException error) when ((full || wholeSide) && error.Message.Contains("contamination frame"))
