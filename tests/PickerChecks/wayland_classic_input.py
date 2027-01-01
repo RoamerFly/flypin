@@ -38,7 +38,7 @@ REFRESH_SCENARIOS = ("refresh-source", "refresh-button", "refresh-denied", "refr
                      "refresh-missing", "refresh-focus", "refresh-late")
 QUESTION_SCENARIOS = ("question-web","question-chat","question-copy","question-copy-gnome",
                       "question-copy-weston","question-copy-hold","question-overlap","question-fullscreen")
-RESIDENT_SCENARIOS = ("resident-duplicate","resident-image","resident-delay")
+RESIDENT_SCENARIOS = ("resident-duplicate","resident-image","resident-delay","resident-keys")
 REUSE_SCENARIOS = ("record-reuse","record-moved","record-gone","record-size","record-stale","record-redraw",
                    "record-dry","record-still")
 REVOKE_SCENARIOS = ("record-encoder-live","record-resize-live","record-revoked","record-revoked-quick","record-revoked-paused")
@@ -108,6 +108,9 @@ def run_cases():
                 env.pop(key, None)
             if name in FOCUS_SCENARIOS or name in NESTED_SCENARIOS:
                 env["FLYPIN_WAYLAND_OBSERVE"] = "1"
+            if name=="resident-keys":
+                env.pop("NO_AT_BRIDGE",None)
+                env.update(GSETTINGS_BACKEND="memory",GTK_A11Y="atspi")
             if name in QUESTION_SCENARIOS:
                 env["FLYPIN_WAYLAND_QUESTION"] = "1"
                 env["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
@@ -265,6 +268,9 @@ def seat(name, out):
                 if (Path.home()/socket).is_socket() and (out/"shell-ready").is_file():
                     os.environ.pop("DISPLAY")
                     os.environ["WAYLAND_DISPLAY"] = socket
+                    if name=="resident-keys":
+                        sp.run(["dbus-update-activation-environment","XDG_CURRENT_DESKTOP",
+                                "WAYLAND_DISPLAY","DISPLAY=","GDK_BACKEND","GTK_A11Y"],check=True)
                     exercise(name,out,{},None)
                     return
                 time.sleep(.1)
@@ -1593,7 +1599,10 @@ def exercise(name, out, host, win):
                 settle(.35)
         wait(origin.is_active,"GTK focus before startup")
         if handoff:
-            import wayland_resident_input as resident_input
+            if name=="resident-keys":
+                import wayland_resident_keys as resident_input
+            else:
+                import wayland_resident_input as resident_input
             detail = resident_input.run(name,out,origin,registrations,events,call,key,wait,settle,snap)
             (out/"checks.txt").write_text(detail+"\n",encoding="utf-8")
             print(f"::notice title=wayland {name}::MEASURED {detail}")

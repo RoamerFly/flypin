@@ -97,10 +97,23 @@ internal sealed class ShortcutPortal : IAsyncDisposable
         Type = MessageType.Signal, Sender = service, Interface = contract, Member = member, Path = path
     };
 
+    private MessageBuffer RegisterDesktop()
+    {
+        using var writer = connection.GetMessageWriter();
+        writer.WriteMethodCallHeader(Bus,Root,"org.freedesktop.host.portal.Registry","Register","sa{sv}");
+        writer.WriteString("flypin"); // Linux package: applications/flypin.desktop
+        writer.WriteDictionary(new Dictionary<string, VariantValue>());
+        return writer.CreateMessage();
+    }
+
     private async Task Start(Window owner, Action<string> activated,
         Action<IReadOnlyDictionary<string, string>> changed, CancellationToken cancel)
     {
         await connection.ConnectAsync().AsTask().WaitAsync(cancel);
+        // A direct host launch may lack a systemd app scope. GNOME needs a
+        // desktop ID to present the request. This is not a shortcut grant.
+        try { await connection.CallMethodAsync(RegisterDesktop()).WaitAsync(cancel); }
+        catch (DBusErrorReplyException) { } // Older portals and sandboxed peers identify clients themselves.
         string token = Token();
         var created = await Ask(token, null, cancel);
         if (!created.TryGetValue("session_handle", out var handle) || handle.GetString() != PathFor("session", token))
