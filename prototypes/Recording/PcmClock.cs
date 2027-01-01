@@ -62,6 +62,14 @@ internal sealed class PcmClock(int capacity)
             Count -= advance;
         }
         if (Count == 0) phase = 0;
-        if (!mix) output[i..].Clear();
+        FillSilence(output[i..], mix);
+    }
+
+    // Silence is a zero-valued microphone, not a change of mix weights.
+    // Keep the system track at the same gain across mute and input underruns.
+    internal static void FillSilence(Span<short> output, bool mix)
+    {
+        if (!mix) output.Clear();
+        else for (int i = 0; i < output.Length; i++) output[i] /= 2;
     }
 }

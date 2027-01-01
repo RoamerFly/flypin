@@ -2,6 +2,7 @@ internal static class PcmTests
 {
     internal static void Run()
     {
+        CheckMixGain();
         foreach (int block in new[] { 960, 4000 })
         {
             // A delayed delivery after sustained backlog can leave exactly
@@ -20,6 +21,29 @@ internal static class PcmTests
             CheckTone(block);
             foreach (int ppm in new[] { 200, -200, 0 }) Measure(block, ppm);
         }
+    }
+
+    internal static void CheckMixGain()
+    {
+        short[] system = [10000, -10000, 32767, -32768, 1, -1];
+        short[] expected = [5000, -5000, 16383, -16384, 0, 0];
+        var clock = new PcmClock(16);
+        foreach (int count in new[] { system.Length, 2, 0 })
+        {
+            clock.Push(new short[count]);
+            var mixed = system.ToArray();
+            clock.Read(mixed, true);
+            if (!mixed.SequenceEqual(expected)) throw new Exception($"Mix gain changed with {count} microphone samples");
+        }
+        var muted = system.ToArray();
+        PcmClock.FillSilence(muted, true);
+        if (!muted.SequenceEqual(expected)) throw new Exception("Mute changed system gain");
+        PcmClock.FillSilence(muted, false);
+        if (muted.Any(s => s != 0)) throw new Exception("Muted microphone-only recording was not silent");
+        clock.Push([2000, 2000]);
+        clock.Read(system, true);
+        if (!system.SequenceEqual(new short[] { 6000, -4000, 16383, -16384, 0, 0 }))
+            throw new Exception("Mixed period did not preserve gain at the microphone boundary");
     }
 
     // Reproduce the 200 ms tone measurement used by verify_resume.py.

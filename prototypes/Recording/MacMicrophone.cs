@@ -128,8 +128,12 @@ internal sealed class MacMicrophone : IAsyncDisposable
         }
         lock (queue)
         {
-            if (muted) return;
             var samples = MemoryMarshal.Cast<byte, short>(pcm.AsSpan());
+            if (muted)
+            {
+                PcmClock.FillSilence(samples, system);
+                return;
+            }
             // Discard time spent opening the display. Leave one period for callback jitter.
             if (!started)
             {

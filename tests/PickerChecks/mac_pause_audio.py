@@ -6,6 +6,7 @@ import hashlib
 import math
 import os
 import platform
+from statistics import median
 import subprocess as sp
 import sys
 import tempfile
@@ -25,7 +26,8 @@ capture = tools / "FlyPin.Capture"
 microphone = tools / "FlyPin.Microphone"
 stamp = tools / "mac-pause-fixtures.txt"
 origin = tools / "mac-record-origin"
-modes = {"capture-pauses": 1, "capture-pauses-mic": 2, "capture-pauses-both": 3, "capture-pauses-silent": 0}
+modes = {"capture-pauses": 1, "capture-pauses-mic": 2, "capture-pauses-both": 3, "capture-pauses-silent": 0,
+         "capture-pauses-switch": 3}
 if tools.resolve(strict=True) != tools or not (tools / "FlyPin.Recording").is_file():
     raise SystemExit("Expected a private native recording build")
 
@@ -152,7 +154,7 @@ def stage():
     print(f"::notice title={rid} pause inputs::ScreenCaptureKit preflight only, virtual microphone, no camera")
 
 
-def inspect(output, mode):
+def inspect(output, mode, switching):
     segments = [int(value) for value in (output / "segments.txt").read_text().split()]
     if len(segments) != 3 or min(segments) < 6:
         raise RuntimeError(f"Unexpected pause segments {segments}")
@@ -178,6 +180,7 @@ def inspect(output, mode):
         gaps.append(longest)
         offsets.append(at)
     levels = []
+    spans = []
     for hz in (800, 1200):
         reference = [cmath.exp(-1j*math.tau*hz*i/48000) for i in range(3600)]
         peaks = []
@@ -185,14 +188,33 @@ def inspect(output, mode):
             at = 4000*i+200
             peaks.append(int(abs(sum(x*y for x,y in zip(reference, samples[at:at+3600])))/1800))
         levels.append((min(peaks), max(peaks)))
+        if switching:
+            # peaks[0] is frame 1. Exclude each segment's first and last
+            # frame from gain estimates to keep AAC cut transients separate.
+            start = 0
+            parts = []
+            for length in segments:
+                part = peaks[start:start+length-2]
+                parts.append((min(part), median(part), max(part)))
+                start += length
+            spans.append(parts)
     report = (f"F09-10 mode {mode}, {segments} frames, 48 kHz {len(samples)} samples, "
               f"system 800 / virtual mic 1200 Hz {levels}, quiet ms {gaps}")
     report += " / " + (output / "pulse.txt").read_text().strip().replace("\n", " / ")
     report += f" / starts at ms {offsets}"
+    if switching:
+        system, mic = spans
+        gains = [mid for _, mid, _ in system]
+        report += f" / mic on-off-on, min/median/max system {system}, mic {mic}"
+        # The middle segment must be muted without doubling the system track.
+        failed = (levels[0][0] < 1000 or max(gains) > 1.10 * min(gains) or
+                  mic[0][0] < 1000 or mic[1][2] >= 300 or mic[2][0] < 1000)
+    else:
+        failed = any((low<1000 if mode & bit else high>=300) for bit,(low,high) in zip((1,2), levels))
     if (output / "input.txt").is_file():
         report += (output / "input.txt").read_text()[:200]
     (output / "sound.txt").write_text(report)
-    if max(gaps)>10 or any((low<1000 if mode & bit else high>=300) for bit,(low,high) in zip((1,2), levels)):
+    if max(gaps)>10 or failed:
         raise RuntimeError(report)
     print(f"::notice title={rid} audio cuts::{report}")
 
@@ -231,7 +253,7 @@ def run():
             finally:
                 if player.poll() is None:
                     player.terminate()
-    inspect(output, modes[case])
+    inspect(output, modes[case], case == "capture-pauses-switch")
 
 
 try:
