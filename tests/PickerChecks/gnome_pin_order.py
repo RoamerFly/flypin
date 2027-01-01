@@ -1,6 +1,7 @@
 """Observe the pin adapter inside an isolated GNOME 46 nested session."""
 from pathlib import Path
 import os
+import re
 import shutil
 import subprocess as sp
 import tempfile
@@ -12,13 +13,57 @@ if (env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "git
     raise SystemExit("Private Xvfb on a hosted Linux runner required")
 workspace = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
 case = env.get("FLYPIN_GNOME_PIN_CASE","order")
-assert case in ("order","batch")
+assert case in ("order","batch","nudge")
+nudge = case=="nudge"
 batch = case=="batch"
 result = workspace / "artifacts/parity/gnome-order"
 result.mkdir(parents=True)
 root = result / "pin"
 runner = workspace / "artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll"
 assert runner.is_file()
+
+def drive_nudge(client):
+    assert env["DISPLAY"].startswith(":") and "xvfb-run." in env["XAUTHORITY"]
+    tree=sp.check_output(["xwininfo","-root","-tree"],timeout=3,text=True)
+    stage,=re.findall(r"^\s*(0x[0-9a-fA-F]+) .*?\s1600x1000[+-]",tree,re.M)
+    def xd(*args):
+        sp.run(["xdotool",*args],check=True,timeout=3)
+    xd("windowfocus",stage)
+    def wait(check,label,seconds=3):
+        deadline=time.monotonic()+seconds
+        while not check():
+            if client.poll() is not None or time.monotonic()>deadline:
+                raise RuntimeError((label,client.poll()))
+            time.sleep(.04)
+    def frame():
+        return tuple(map(int,(root/"rect").read_text().split()))
+    wait(lambda:(root/"rect").exists(),"focused pin",10)
+    time.sleep(.45)
+    serial,active,x,y,w,h=frame()
+    assert active and w>0 and h>0,frame()
+    start=(x,y,w,h)
+    print(f"::notice title=GNOME pin start::{start}")
+    arrows=[("Right",1,0),("Down",0,1),("Left",-1,0),("Up",0,-1)]
+    sequence=arrows+[("l",0,0)]+[(k,0,0) for k,_,_ in arrows]+[("l",0,0),arrows[0],arrows[2]]
+    for i,(key,dx,dy) in enumerate(sequence):
+        assert frame()[1:]==(1,x,y,w,h),(key,frame())
+        xd("key","--delay","90",key)
+        received=root/"received"
+        wait(lambda:received.is_file() and len(received.read_text().splitlines())>i,"released "+key)
+        event=received.read_text().splitlines()[i]
+        assert event==key.capitalize()+" "+str(int(4<=i<=8)),(event,i)
+        x+=dx
+        y+=dy
+        # Demand several fresh compositor observations after client key-up.
+        serial=frame()[0]
+        wait(lambda:frame()[0]>=serial+6,"fresh rect "+key)
+        actual=frame()[1:]
+        assert actual==(1,x,y,w,h),(event,"Mutter",actual,"expected",(1,x,y,w,h))
+        print(f"::notice title=GNOME pin {i}::{event} rect={actual[1:]}")
+    assert (x,y,w,h)==start
+    (root/"done").touch()
+
+
 with tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"]) as temp:
     home = Path(temp)
     runtime = home / "run"
@@ -31,6 +76,8 @@ with tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"]) as temp:
     observe.mkdir()
     (observe/"metadata.json").write_text('{"uuid":"observe@flypin","name":"Order check","description":"Private overlap fixture","shell-version":["46"]}')
     script = "gnome_pin_batch_observer.js" if batch else "gnome_pin_observer.js"
+    if nudge:
+        script = "gnome_pin_nudge_observer.js"
     shutil.copyfile(Path(__file__).with_name(script), observe/"extension.js")
     # Neither a schema override nor an extension is installed into the login profile.
     schema = home / "schemas"
@@ -68,13 +115,28 @@ lock-enabled=false
         else:
             client.update(FLYPIN_GNOME_ORDER="1",FLYPIN_CHECK_INCREMENT="pin-focus",FLYPIN_PIN_FOCUS="top")
         client.pop("DISPLAY")
-        test=sp.run(["dotnet",runner,root],env=client,stdout=sp.PIPE,stderr=sp.STDOUT,timeout=42)
+        if nudge:
+            with sp.Popen(["dotnet",runner,root],env=client,stdout=sp.PIPE,stderr=sp.STDOUT) as child:
+                try:
+                    drive_nudge(child)
+                    output,_=child.communicate(timeout=5)
+                    test=sp.CompletedProcess(child.args,child.returncode,output)
+                except Exception as exc:
+                    if child.poll() is None:
+                        child.kill()
+                    output,_=child.communicate()
+                    print(f"::error title=GNOME nudge::{exc} "+output.decode(errors="replace")[-390:].replace("\n"," / "))
+                    raise
+        else:
+            test=sp.run(["dotnet",runner,root],env=client,stdout=sp.PIPE,stderr=sp.STDOUT,timeout=42)
         checks=(root/"checks.txt").read_text() if (root/"checks.txt").is_file() else ""
         passed = checks.count("GNOME real offset")==2 if batch else checks.count("GNOME real stacking")==4
+        if nudge:
+            passed="GNOME physical arrow releases and lock state" in checks
         if test.returncode or checks.splitlines()[-1:]!=["PASS"] or not passed:
             print("::notice title=GNOME case::"+test.stdout.decode(errors="replace")[:430].replace("\n"," "))
             raise RuntimeError("Incomplete native order checks")
-        print(("::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-05::")+
+        print(("::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-07::" if nudge else "::notice title=GNOME F04-05::")+
               " / ".join(checks.splitlines()))
     finally:
         if shell.poll() is None:

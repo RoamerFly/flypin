@@ -68,6 +68,11 @@ public partial class SaveWindow
         raw.Erase(SKColors.CadetBlue);
         var pin=new PinWindow(CopyPreview(raw),Report);
         AddPin(pin);
+        if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE")=="nudge")
+        {
+            await pin.ObserveGnomeKeys();
+            return;
+        }
         var other=new Window { Width=244,Height=140,CanResize=false,WindowDecorations=WindowDecorations.None,
             WindowStartupLocation=WindowStartupLocation.Manual,Title="FlyPin overlap fixture",
             Content=new Border { Background=Brushes.Firebrick } };
@@ -218,6 +223,33 @@ internal sealed partial class PinWindow
 {
     internal bool StoredTop(bool expected) => persisted && automatic && Topmost==expected &&
         topItem.IsChecked==expected && JsonSerializer.Deserialize<Layout>(File.ReadAllBytes(FileName(".json")))?.TopMost==expected;
+
+    internal async Task ObserveGnomeKeys()
+    {
+        if (!OperatingSystem.IsLinux() || !DesktopCapture.UsesPortal ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+            Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
+            Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")!="flypin-check" ||
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")) ||
+            Root!=Environment.GetEnvironmentVariable("FLYPIN_ORDER_ROOT"))
+            throw new IOException("Private Wayland session required");
+        await UntilText(()=>IsVisible && Bounds.Width>0,"GNOME visible pin");
+        Check(RenderScaling==1 && !locked && StoredTop(true),"F04-07 scale 1 and unlocked");
+        var observed=new List<string>();
+        AddHandler(KeyUpEvent,(_,e)=>{
+            if (e.Key is not (Key.Left or Key.Right or Key.Up or Key.Down or Key.L)) return;
+            string item=$"{e.Key} {(locked?1:0)}";
+            observed.Add(item);
+            File.AppendAllText(Path.Combine(Root,"received"),item+"\n");
+        },Avalonia.Interactivity.RoutingStrategies.Tunnel,true);
+        File.WriteAllText(Path.Combine(Root,"expect.tmp"),JsonSerializer.Serialize(new {pid=Environment.ProcessId,title=Title}));
+        File.Move(Path.Combine(Root,"expect.tmp"),Path.Combine(Root,"expect"));
+        for (int i=0;i<500 && !File.Exists(Path.Combine(Root,"done"));i++) await Task.Delay(50);
+        string[] expected=["Right 0","Down 0","Left 0","Up 0","L 1",
+            "Right 1","Down 1","Left 1","Up 1","L 0","Right 0","Left 0"];
+        Check(File.Exists(Path.Combine(Root,"done")) && observed.SequenceEqual(expected) && !locked &&
+            StoredTop(true) && IsVisible,"F04-07 GNOME physical arrow releases and lock state");
+    }
 
     internal async Task CheckOutsideUndo()
     {

@@ -1,5 +1,7 @@
 import { FullscreenLayer } from './fullscreen.js';
 import GLib from 'gi://GLib';
+import Gio from 'gi://Gio';
+import Meta from 'gi://Meta';
 import { RecordingLayer } from './recording.js';
 import { ScrollLayer } from './scroll.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -92,6 +94,33 @@ export default class PinAbove extends Extension {
             this._batchTimers.set(window, GLib.timeout_add(GLib.PRIORITY_DEFAULT, 40, place));
     }
 
+    NudgeAsync([id,dx,dy], invocation) {
+        const finish = ok => invocation.return_value(new GLib.Variant('(b)', [ok]));
+        const pin = global.display.focus_window;
+        if (!this._pins.has(pin) || !/^[a-f0-9]{12}$/.test(id) || Math.abs(dx)+Math.abs(dy) !== 1 ||
+            pin.get_client_type() !== Meta.WindowClientType.WAYLAND ||
+            !pin.get_title()?.startsWith('FlyPin 贴图 · ' + id)) {
+            finish(false);
+            return;
+        }
+        Gio.DBus.session.call('org.freedesktop.DBus', '/org/freedesktop/DBus',
+            'org.freedesktop.DBus', 'GetConnectionUnixProcessID',
+            new GLib.Variant('(s)', [invocation.get_sender()]), new GLib.VariantType('(u)'),
+            Gio.DBusCallFlags.NONE, 500, null, (bus, result) => {
+                let moved = false;
+                try {
+                    const [pid] = bus.call_finish(result).deepUnpack();
+                    if (pid > 0 && this._pinBus && this._pins.has(pin) && global.display.focus_window === pin &&
+                        pin.get_pid() === pid && pin.get_title()?.startsWith('FlyPin 贴图 · ' + id)) {
+                        const rect = pin.get_frame_rect();
+                        pin.move_frame(false, rect.x+dx, rect.y+dy);
+                        moved = true;
+                    }
+                } catch (error) { console.warn('FlyPin nudge: ' + error.message); }
+                finish(moved);
+            });
+    }
+
     enable() {
         this._pins = new Map();
         this._positions = new Map();
@@ -148,6 +177,11 @@ export default class PinAbove extends Extension {
         };
         this._mapping = global.window_manager.connect('map', (_, actor) => apply(actor.meta_window, true));
         for (const actor of global.get_window_actors()) apply(actor.meta_window);
+        this._pinBus = Gio.DBusExportedObject.wrapJSObject(`<node><interface name="org.flypin.Pin">
+            <method name="Nudge"><arg type="s" direction="in"/><arg type="i" direction="in"/>
+                <arg type="i" direction="in"/><arg type="b" direction="out"/></method>
+            </interface></node>`, this);
+        this._pinBus.export(Gio.DBus.session, '/org/flypin/Pin');
         this._fullscreen = new FullscreenLayer();
         this._questionLayer = new QuestionLayer();
         this._recording = new RecordingLayer();
@@ -155,6 +189,8 @@ export default class PinAbove extends Extension {
     }
 
     disable() {
+        this._pinBus?.unexport();
+        this._pinBus = null;
         this._recording?.destroy();
         this._scroll?.destroy();
         this._fullscreen.destroy();

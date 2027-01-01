@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Tmds.DBus.Protocol;
 
 namespace FlyPin.Desktop;
 
@@ -214,9 +215,44 @@ internal sealed partial class PinWindow
     private long lastPositionRequest;
     private bool positionQueued;
 
+    // Wayland has no global client-side Position. Send relative steps in
+    // order, only for our focused native pin. Never replay after a timeout.
+    private readonly Queue<Key> pinSteps = new();
+    private bool sendingSteps;
+
+    private MessageBuffer NudgeMessage(DBusConnection connection, Key key)
+    {
+        using var writer = connection.GetMessageWriter();
+        writer.WriteMethodCallHeader("org.gnome.Shell","/org/flypin/Pin","org.flypin.Pin","Nudge","sii");
+        writer.WriteString(id.ToString("N")[..12]);
+        writer.WriteInt32(key==Key.Left ? -1 : key==Key.Right ? 1 : 0);
+        writer.WriteInt32(key==Key.Up ? -1 : key==Key.Down ? 1 : 0);
+        return writer.CreateMessage();
+    }
+
+    private async Task NudgeGnome(Key key)
+    {
+        if (DBusAddress.Session is not { } address || pinSteps.Count>=64) return;
+        pinSteps.Enqueue(key);
+        if (sendingSteps) return;
+        sendingSteps=true;
+        try
+        {
+            using var bus=new DBusConnection(address);
+            var limit=TimeSpan.FromMilliseconds(700);
+            await bus.ConnectAsync().AsTask().WaitAsync(limit);
+            while (IsActive && !locked && IsVisible && pinSteps.TryDequeue(out var step))
+                if (!await bus.CallMethodAsync(NudgeMessage(bus,step),static (reply,_)=>reply.GetBodyReader().ReadBool())
+                    .WaitAsync(limit)) break;
+        }
+        catch (Exception) { /* Missing, disabled or older optional extension. */ }
+        finally { pinSteps.Clear(); sendingSteps=false; }
+    }
+
     private void MoveOnePixel(Key key)
     {
         long now = Environment.TickCount64;
+        if (PinInput.IsGnomeWayland(this)) { _ = NudgeGnome(key); return; }
         bool x11 = OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal;
         // A queued move has not been sent to X11 yet, regardless of the
         // elapsed time (e.g. while the UI thread was busy).
