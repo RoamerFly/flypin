@@ -309,9 +309,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, rid: osx-arm64, route: nudge2x }
-          - { runner: macos-15-intel, rid: osx-x64, route: edgekey }
-          - { runner: macos-15, rid: osx-arm64, route: edgekey }
+          - { runner: macos-15, rid: osx-arm64, route: retakechange }
+          - { runner: macos-15-intel, rid: osx-x64, route: retakechange }
+          - { runner: macos-15, rid: osx-arm64, route: pinchange }
+          - { runner: macos-15-intel, rid: osx-x64, route: pinchange }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:

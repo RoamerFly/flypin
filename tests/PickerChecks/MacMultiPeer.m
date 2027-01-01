@@ -17,6 +17,7 @@
 static NSWindow *target, *cover, *backdrop;
 static NSRect initial, moved;
 static NSInteger number;
+static BOOL retakeChange;
 
 static NSWindow *make(NSRect frame, BOOL decorated) {
     NSWindowStyleMask style = decorated ? NSWindowStyleMaskTitled | NSWindowStyleMaskMiniaturizable :
@@ -39,6 +40,10 @@ static void change(NSString *command) {
         backdrop = make(initial,NO);
         target = make(initial,YES);
         number = target.windowNumber;
+    } else if (retakeChange && ([command isEqual:@"main"] || [command isEqual:@"return"])) {
+        [target setFrame:[command isEqual:@"main"] ? moved : initial display:YES animate:NO];
+        [target orderFrontRegardless];
+        [target display];
     } else if ([command isEqual:@"move"]) {
         [target setFrame:moved display:YES animate:NO];
         ((MultiSwatch *)target.contentView).moved = YES;
@@ -61,8 +66,11 @@ static void change(NSString *command) {
     } else exit(5);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ([command isEqual:@"minimize"] ? 900 : 220)*NSEC_PER_MSEC),
                    dispatch_get_main_queue(), ^{
-        printf("%s %ld %ld %ld %d\n",command.UTF8String,(long)number,(long)target.windowNumber,
-               (long)(cover ? cover.windowNumber : 0),target.isMiniaturized);
+        if (retakeChange)
+            printf("%s %ld %ld %.0f\n",command.UTF8String,(long)number,(long)target.windowNumber,target.backingScaleFactor);
+        else
+            printf("%s %ld %ld %ld %d\n",command.UTF8String,(long)number,(long)target.windowNumber,
+                   (long)(cover ? cover.windowNumber : 0),target.isMiniaturized);
         fflush(stdout);
     });
 }
@@ -70,9 +78,11 @@ static void change(NSString *command) {
 int main(void) {
     @autoreleasepool {
         NSDictionary *env = NSProcessInfo.processInfo.environment;
+        retakeChange=[env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"retakechange"];
         if (geteuid()==0 || ![env[@"GITHUB_ACTIONS"] isEqual:@"true"] ||
             ![env[@"RUNNER_ENVIRONMENT"] isEqual:@"github-hosted"] ||
-            ![env[@"FLYPIN_NATIVE_PORTRAIT"] isEqual:@"1"] || ![env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"retake"] ||
+            ![env[@"FLYPIN_NATIVE_PORTRAIT"] isEqual:@"1"] ||
+            !(retakeChange || [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"retake"]) ||
             ![[env[@"HOME"] lastPathComponent] hasPrefix:@"flypin-multi-"] ||
             ![env[@"HOME"] isEqual:NSFileManager.defaultManager.currentDirectoryPath]) return 2;
         [NSApplication sharedApplication];
@@ -80,10 +90,12 @@ int main(void) {
         if (NSScreen.screens.count!=2) return 3;
         NSScreen *portrait = nil;
         for (NSScreen *screen in NSScreen.screens)
-            if (NSEqualSizes(screen.frame.size,NSMakeSize(390,840))) portrait=screen;
+            if (retakeChange ? screen.backingScaleFactor==2 :
+                NSEqualSizes(screen.frame.size,NSMakeSize(390,840))) portrait=screen;
         if (!portrait) return 4;
         initial = NSMakeRect(NSMinX(portrait.frame)+38,NSMaxY(portrait.frame)-300,256,190);
         moved = NSMakeRect(NSMinX(portrait.frame)+72,NSMaxY(portrait.frame)-615,256,190);
+        if (retakeChange) moved = NSMakeRect(76,NSMaxY(NSScreen.screens.firstObject.frame)-300,256,190);
         dispatch_async(dispatch_get_main_queue(),^{ change(@"ready"); });
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
             char line[24];

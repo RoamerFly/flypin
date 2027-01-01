@@ -4,8 +4,11 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
     <Compile Include="$(MSBuildThisFileDirectory)MacMulti.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacDisconnect.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacMultiRetake.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacMultiNudge.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacScrollEdge.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacPinChange.cs" Condition="Exists('$(MSBuildThisFileDirectory)MacPinChange.cs')" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacRetakeChange.cs" Condition="Exists('$(MSBuildThisFileDirectory)MacRetakeChange.cs')" />
   </ItemGroup>
 </Project>

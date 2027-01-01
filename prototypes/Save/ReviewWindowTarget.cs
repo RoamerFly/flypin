@@ -52,15 +52,44 @@ internal sealed partial class LivePinTarget
     }
 }
 
+internal static partial class MacPointer
+{
+    // The original transform is in capture pixels. Once a window moves to
+    // another display its point size alone cannot prove the backing scale.
+    internal static bool ChangedRetakeScale(PixelRect window, ReviewAnchor anchor)
+    {
+        if (anchor.Display.Intersects(window)) return false;
+        var ids = new uint[64];
+        if (CGGetActiveDisplayList((uint)ids.Length,ids,out var count)!=0) return false;
+        foreach (var id in ids.Take((int)count))
+        {
+            var b=CGDisplayBounds(id);
+            var display=new PixelRect((int)b.Origin.X,(int)b.Origin.Y,(int)b.Size.X,(int)b.Size.Y);
+            if (!display.Contains(window)) continue;
+            var mode=CGDisplayCopyDisplayMode(id);
+            if (mode==0) return false;
+            try
+            {
+                return (long)CGDisplayModeGetPixelWidth(mode)*anchor.Display.Width != (long)anchor.Frame.Width*display.Width ||
+                       (long)CGDisplayModeGetPixelHeight(mode)*anchor.Display.Height != (long)anchor.Frame.Height*display.Height;
+            }
+            finally { CFRelease(mode); }
+        }
+        return false;
+    }
+}
+
 internal sealed partial class SnapTargets
 {
     // The ordered native tree is sampled before and after reading the desktop.
     // A matching coordinate without the same client is never sufficient.
-    internal LivePinTarget FollowWindow(LivePinTarget target)
+    internal LivePinTarget FollowWindow(LivePinTarget target, ReviewAnchor? retake = null)
     {
         foreach (var (index,window) in windows)
         {
             if (window.Handle != target.Window.Handle || window.ProcessId != target.Window.Process) continue;
+            if (OperatingSystem.IsMacOS() && retake!=null && MacPointer.ChangedRetakeScale(window.Bounds,retake))
+                throw new IOException("原窗口已移到缩放比例不同的屏幕，请移回原屏幕或重新定位复拍。");
             var moved = target.Moved(window,map);
             if (index >= boxes.Count || boxes[index].Rect.Intersect(moved.Selected) != moved.Selected)
                 throw new IOException("原选区已超出屏幕，请移动原窗口后再试。");
@@ -86,7 +115,7 @@ internal sealed partial class ReviewCapture
         if (Fixed is not { ActiveWindow: { } target } anchor) return;
         var desktop = anchor.Resolve(displays);
         var scene = await SnapTargets.Read(desktop,anchor.Frame,token,false);
-        var moved = scene.FollowWindow(target);
+        var moved = scene.FollowWindow(target,anchor);
         if (after && moved.Selected != anchor.Selection)
             throw new IOException("复拍时原窗口移动了，请重新复拍。");
         var position = anchor with { ActiveWindow = moved, Selection = moved.Selected };
