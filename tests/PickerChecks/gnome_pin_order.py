@@ -33,8 +33,8 @@ fraction=env.get("FLYPIN_GNOME_FRACTION")=="1"
 if fraction and (pixel or not mixed): raise SystemExit("Expected a fractional mixed pin selection")
 left=env.get("FLYPIN_GNOME_LEFT","")
 if left=="0": left=""
-if left and (left not in ("seam","edge") or not fraction):
-    raise SystemExit("Expected a 125% secondary display on the left, seam or edge")
+if left and (left not in ("seam","edge","selector") or not fraction):
+    raise SystemExit("Expected a 125% secondary display on the left, seam, edge or selector")
 secondary=(1600,900,1.25) if fraction or (pixel and pixel_scale=="125") else (2560,1440,2.)
 if mixed and (not real or case!="select" or env.get("FLYPIN_GNOME_SEAM")!="1" or no_file):
     raise SystemExit("Expected private cross-display selection")
@@ -296,6 +296,16 @@ def check_screenshot():
         bounds=(1080,248,1440,428) if left=="seam" else (36,248,396,428)
         assert bounds[0]<1280 and (bounds[2]>1280)==(left=="seam")
         assert (root/"selection.png").is_file()
+        if left=="selector":
+            trace=json.loads((result/"selector.json").read_text())
+            assert [event["step"] for event in trace]==list(range(10)),trace
+            assert all(event["frame"]==[0,0,1280,720] and event["monitor"]!=event["primary"] and
+                       0<=event["x"]<1280 and 0<=event["y"]<720 for event in trace),trace
+            # Pointer before press, during drag and immediately before release.
+            points=[(trace[i]["x"],trace[i]["y"]) for i in (1,3,4)]
+            assert points==[(16,248),(96,288),(176,328)],points
+            assert "native screenshot Ctrl+T opens only one pin" in (root/"checks.txt").read_text()
+            print(f"::notice title=GNOME left selector::picker on 125% secondary, actual drag {points}, Ctrl+T")
     factor=1.25 if fraction else 2 if mixed else 1
     bounds=tuple(round(v*factor) for v in bounds)
     crop_size=(bounds[2]-bounds[0],bounds[3]-bounds[1])

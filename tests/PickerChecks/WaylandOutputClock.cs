@@ -59,7 +59,9 @@ internal sealed class WaylandOutputClock : Application
         if (!cast.CanPollMonitor || initial==null || initial.Width!=(large?3840:320) || initial.Height!=(large?2160:200) || !cast.HideRecordingControls)
             throw new IOException("Unexpected monitor geometry or polling unavailable");
         var fault=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var feed=new WindowRecording(cast,initial,new PixelRect(0,36,320,128),
+        var crop=Environment.GetEnvironmentVariable("CLOCK_SMALL_PIP")=="1"
+            ? new PixelRect(120,80,60,44) : new PixelRect(0,36,320,128);
+        await using var feed=new WindowRecording(cast,initial,crop,
             error=>fault.TrySetResult(error),()=>fault.TrySetResult("size changed"));
         await feed.PrepareClip(false);
         File.WriteAllText("socket.tmp",feed.Address);
@@ -80,7 +82,7 @@ internal sealed class WaylandOutputClock : Application
             await Task.Delay(50,cancel);
         }
         using var preview=feed.Preview();
-        if (preview.Width!=320 || preview.Height!=128 ||
+        if (preview.Width!=crop.Width || preview.Height!=crop.Height ||
             !Opaque(preview)) throw new IOException("Invalid recorded crop alpha");
         if (fault.Task.IsCompleted) throw new IOException(await fault.Task);
         if (cast.Revoked.IsCancellationRequested!=expectRevoke || expectRevoke && !File.Exists("revoked"))

@@ -532,13 +532,14 @@ jobs:
         env:
           CLOCK_REVOKE_AUDIO: ${{ contains(github.event.head_commit.message, '[revoke-audio-ready]') && '1' || '0' }}
           CLOCK_CAMERA_REVOKE: ${{ contains(github.event.head_commit.message, '[camera-revoke]') && '1' || '0' }}
+          CLOCK_SMALL_PIP: ${{ contains(github.event.head_commit.message, '[tiny-linux]') && '1' || '0' }}
           CLOCK_CAMERA_DROP: ${{ contains(github.event.head_commit.message, '[camera-interrupt]') && '1' || '0' }}
           CLOCK_CAMERA: ${{ contains(github.event.head_commit.message, '[clock-camera]') && '1' || '0' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo timeout 100 apt-get -o Acquire::Retries=1 update -qq
-          sudo env DEBIAN_FRONTEND=noninteractive timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends xdotool xauth x11-utils xvfb weston pulseaudio pulseaudio-utils dbus-daemon scrot python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk dbus-x11 libgl1-mesa-dri libxtst6 python3-opencv wl-clipboard ffmpeg util-linux gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good pipewire-bin pipewire wireplumber libpipewire-0.3-dev libspa-0.2-dev
+          sudo env DEBIAN_FRONTEND=noninteractive timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends xdotool xauth x11-utils x11-xserver-utils xvfb weston pulseaudio pulseaudio-utils dbus-daemon scrot python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk dbus-x11 libgl1-mesa-dri libxtst6 python3-opencv wl-clipboard ffmpeg util-linux gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good pipewire-bin pipewire wireplumber libpipewire-0.3-dev libspa-0.2-dev
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandOutputClock.targets"
           dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false -p:FlyPinDiagnostics=${{ contains(github.event.head_commit.message, '[clock-camera]') && 'true' || 'false' }}
           dir="$PWD/artifacts/focus/bin/FlyPin.Save/release"
@@ -553,6 +554,9 @@ jobs:
               CLOCK_CORNER="$corner" /usr/bin/python3 -Bu tests/PickerChecks/wayland_output_clock.py "$dir" "$RUNNER_TEMP/clock-source" || failed=1
             done
             exit "$failed"
+          fi
+          if [[ "$CLOCK_SMALL_PIP" == 1 ]]; then
+            xvfb-run -a -s '-screen 0 800x600x24 -dpi 96 -noreset -nolisten tcp' /usr/bin/python3 -IBu tests/PickerChecks/small_x11_pip.py
           fi
           CLOCK_PAUSE=1 CLOCK_4K=${{ contains(github.event.head_commit.message, '[clock-4k]') && '1' || '0' }} /usr/bin/python3 -Bu tests/PickerChecks/wayland_output_clock.py "$dir" "$RUNNER_TEMP/clock-source"
       - uses: actions/upload-artifact@v6
@@ -1016,6 +1020,60 @@ jobs:
         with:
           name: classic-mac-stall-${{ matrix.rid }}
           path: artifacts/parity/${{ matrix.rid }}/mac-stall-*/
+          retention-days: 7
+  small-mac-pip:
+    if: contains(github.event.head_commit.message, '[small-mac-pip]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: osx-arm64, runner: macos-26 }
+          - { rid: osx-x64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      RID: ${{ matrix.rid }}
+
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: F09-08 small ScreenCaptureKit crops with controlled camera
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          here="$PWD/artifacts/checks/bin/FlyPin.Save/release"
+          dotnet publish prototypes/Recording/FlyPin.Recording.csproj -c Release -r "$RID" --self-contained false -p:NuGetAudit=false -o "$here/env/recorder"
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import os, sys, zipfile
+          sys.path.insert(0, 'scripts/ci')
+          from fetch_desktop import encoder, ENCODERS, verify
+          rid = os.environ['RID']
+          _, arch, _, expected = ENCODERS[rid]
+          dest = Path('artifacts/cleanup-input')
+          encoder(rid, dest)
+          tool = Path('artifacts/checks/bin/FlyPin.Save/release/env/bin/ffmpeg')
+          tool.parent.mkdir(exist_ok=True, parents=True)
+          with zipfile.ZipFile(next(dest.glob('*.whl'))) as archive, tool.open('xb') as output:
+              output.write(archive.read('imageio_ffmpeg/binaries/ffmpeg-macos-' + arch))
+          verify(tool, expected)
+          tool.chmod(0o755)
+          PY
+          python3 -I -B -u tests/PickerChecks/mac_pause_audio.py --stage "$RID" "$here"
+          python3 -I -B -u tests/PickerChecks/small_mac_pip.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-small-mac-pip-${{ matrix.rid }}
+          path: artifacts/parity/${{ matrix.rid }}/small-mac-pip/
           retention-days: 7
   mac-clock:
     if: contains(github.event.head_commit.message, '[mac-clock-mix]')
@@ -2000,7 +2058,7 @@ jobs:
           FLYPIN_GNOME_MIXED: ${{ contains(github.event.head_commit.message, '[gnome-mixed]') && '1' || '0' }}
           FLYPIN_GNOME_FRACTION: ${{ contains(github.event.head_commit.message, '[gnome-fraction]') && '1' || '0' }}
           FLYPIN_GNOME_SEAM_GRIP: ${{ contains(github.event.head_commit.message, '[gnome-seam-grip]') && '1' || '0' }}
-          PIN_LAYOUTS: ${{ contains(github.event.head_commit.message, '[gnome-left]') && 'seam edge' || contains(github.event.head_commit.message, '[gnome-three]') && 'right seam edge' || 'right' }}
+          PIN_LAYOUTS: ${{ contains(github.event.head_commit.message, '[gnome-left-selector]') && 'selector' || contains(github.event.head_commit.message, '[gnome-left]') && 'seam edge' || contains(github.event.head_commit.message, '[gnome-three]') && 'right seam edge' || 'right' }}
           FLYPIN_GNOME_PIXEL: ${{ contains(github.event.head_commit.message, '[gnome-pixel]') && '1' || '0' }}
           PIXEL_SCALES: ${{ contains(github.event.head_commit.message, '[only-125]') && '125' || contains(github.event.head_commit.message, '[only-200]') && '200' || '125 200' }}
         run: |

@@ -100,6 +100,7 @@ class Monitor:
         import numpy as np
         # Both segments open a new diagnostic camera. Check actual FFV1
         # fragments and the exported cut, including the first frame of each.
+        small=os.getenv("CLOCK_SMALL_PIP")=="1"
         dropped=os.getenv("CLOCK_CAMERA_DROP")=="1"
         revoke=os.getenv("CLOCK_CAMERA_REVOKE")=="1"
         audio_ready=os.getenv("CLOCK_REVOKE_AUDIO")=="1"
@@ -156,9 +157,9 @@ class Monitor:
                 assert self.app.returncode==0 and self.calls==self.expected+["Close"],self.calls
                 revoked=dict(phase="audio ready" if audio_ready else "camera warm-up",sha256=original[2],calls=self.calls)
                 break
-            if revoke:
+            if revoke or small:
                 assert reply("start-camera","CAMERA_READY")=="CAMERA_READY"
-                assert not routes() and not list(folder.glob("*.mkv"))
+                assert not routes() and len(list(folder.glob("*.mkv")))==take-1
                 reply("commit","AUDIO_READY")
                 reply("encode","RECORDING")
             else:
@@ -204,16 +205,21 @@ class Monitor:
             def decode(*args):
                 return sp.check_output(["ffmpeg","-nostdin","-v","error","-i",movie,*args,"pipe:1"],timeout=12)
             raw=decode("-map","0:v:0","-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo")
-            frames=np.frombuffer(raw,np.uint8).reshape(n,128,320,3)
+            h,w=(44,60) if small else (128,320)
+            frames=np.frombuffer(raw,np.uint8).reshape(n,h,w,3)
             # Windows order: lower right, lower left, upper right, upper left.
             # Stay inside the 42x32 camera and clear of the desktop timestamps.
-            samples=[frames[:,y:y+18,x:x+26].mean(axis=(1,2))
-                     for y in (102,8) for x in (286,8)]
+            if small:
+                samples=[frames[:,y:y+6,x:x+8].mean(axis=(1,2))
+                         for y in (36,2) for x in (50,2)]
+            else:
+                samples=[frames[:,y:y+18,x:x+26].mean(axis=(1,2))
+                         for y in (102,8) for x in (286,8)]
             for index,other in enumerate(samples):
                 if index!=corner:
                     assert np.all((other[:,2]>200)&(other[:,0]<50)&(other[:,1]<90)),(movie.name,index,other)
             pip=samples[corner]
-            desk=frames[:,48:80,128:192].mean(axis=(1,2))
+            desk=(frames[:,14:30,20:40] if small else frames[:,48:80,128:192]).mean(axis=(1,2))
             red=(pip[:,0]>220)&(pip[:,1]<30)&(pip[:,2]<30)
             if dropped and source!=sources[1]:
                 blue=(pip[:,2]>200)&(pip[:,0]<50)&(pip[:,1]<90)

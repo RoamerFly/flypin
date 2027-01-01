@@ -170,9 +170,10 @@ def seat(stack,out,portal=None):
             events=stack.enter_context((out/"pulse-events.txt").open("wb"))
             portal.audio_watch=start("pulse-watch","stdbuf","-oL","pactl","subscribe",
                                      stdout=events,env=dict(os.environ,LC_ALL="C"))
+    size=["60","44"] if camera and os.getenv("CLOCK_SMALL_PIP")=="1" else ["320","128"]
     pip=["--pip",os.getenv("CLOCK_CORNER","0"),"--camera","fixture"] if camera else []
     worker=start("worker",home/"env/recorder/FlyPin.Recording",folder,"False","--selected-audio",
-                 *source,"--monitor",*pip,"--region",origin,origin,"320","128",stdin=sp.PIPE,stdout=sp.PIPE,
+                 *source,"--monitor",*pip,"--region",origin,origin,*size,stdin=sp.PIPE,stdout=sp.PIPE,
                  text=True,env=worker_env)
     def reply(cmd,expected,timeout=12):
         if cmd: print(cmd,file=worker.stdin,flush=True)

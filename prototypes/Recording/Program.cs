@@ -487,10 +487,10 @@ try
                 "(PTS-N/SR/TB-ld(0))*min(1,NB_SAMPLES/SR/30)))'," +
                 "aresample=48000:async=48:min_comp=0:flags=res:min_hard_comp=1000000:comp_duration=4," +
                 "asetpts=N/SR/TB";
-            // Reopen only the explicitly selected camera on each portal take.
+            // Reopen only the explicitly selected camera on each Linux take.
             // Warm it before Pulse starts accumulating samples. A failed or slow
             // camera must still allow the shared desktop to record.
-            if (window != null && device != null)
+            if (OperatingSystem.IsLinux() && device != null)
             {
                 camera = new CameraInput(device);
                 await camera.WarmUp();

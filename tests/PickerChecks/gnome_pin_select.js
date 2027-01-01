@@ -22,7 +22,9 @@ export default class Selection extends Extension {
         const grip=fractional && seam && GLib.getenv('FLYPIN_GNOME_SEAM_GRIP')==='1';
         let motion=0;
         const layout=GLib.getenv('FLYPIN_GNOME_LEFT');
-        const reversed=fractional && (layout==='seam' || layout==='edge');
+        const secondary=fractional && layout==='selector';
+        const reversed=fractional && (layout==='seam' || layout==='edge' || secondary);
+        const trace=[];
         const primaryX=reversed?1280:0;
         const left=reversed?(layout==='seam'?1070:26):fractional?1430:seam?1412:2510;
         const dragStart=primaryX+(layout==='edge'?20:600);
@@ -56,7 +58,7 @@ export default class Selection extends Extension {
                 const primary=global.display.get_primary_monitor();
                 if (primary<0 || (reversed?global.display.get_monitor_geometry(primary).x!==primaryX:primary!==0))
                     return GLib.SOURCE_CONTINUE;
-                pointer.notify_absolute_motion(GLib.get_monotonic_time(),primaryX+300,450);
+                pointer.notify_absolute_motion(GLib.get_monotonic_time(),(secondary?0:primaryX)+300,450);
                 if (real) {
                     if (!this.landmarks) {
                         this.landmarks=new St.Widget({x:pixel?2420:left,y:top,width,height:200,
@@ -113,6 +115,12 @@ export default class Selection extends Extension {
                     case 7: pointer.notify_absolute_motion(now,reversed?1559:1320,575); break;
                     case 8: pointer.notify_absolute_motion(now,reversed?2879:0,999); break;
                     case 9: pointer.notify_button(now,1,Clutter.ButtonState.RELEASED); break;
+                    case 10:
+                        // The full portal selection must end on the taller primary.
+                        // Return the pointer to the left screen before confirming.
+                        // Do not move FlyPin's window or change its monitor.
+                        if (secondary) pointer.notify_absolute_motion(now,600,360);
+                        break;
                     case 12: {
                         const bounds=ui._areaSelector?.getGeometry?.();
                         if (!ui._selectionButton?.checked || bounds?.join(' ')!=='0 0 2880 1000') {
@@ -151,7 +159,10 @@ export default class Selection extends Extension {
                 GLib.file_set_contents(parent+'/order.txt',log);
             }
             const now=GLib.get_monotonic_time();
-            if (w.get_title()==='选择截图区域' && r.x===primaryX && r.y===0 && r.width===1600 && r.height===1000) {
+            const picker=secondary ? r.x===0 && r.width===1280 && r.height===720 &&
+                w.get_monitor()!==global.display.get_primary_monitor() :
+                r.x===primaryX && r.width===1600 && r.height===1000;
+            if (w.get_title()==='选择截图区域' && r.y===0 && picker) {
                 if (++settled<6) return GLib.SOURCE_CONTINUE;
                 const key=(v,d)=>keyboard.notify_keyval(now,v,d?Clutter.KeyState.PRESSED:Clutter.KeyState.RELEASED);
                 if (pixel) {
@@ -177,6 +188,25 @@ export default class Selection extends Extension {
                 }
                 if (reversed && step===8 && !GLib.file_test(root+'/selection.png',GLib.FileTest.EXISTS))
                     return GLib.SOURCE_CONTINUE;
+                if (secondary && step<=9) {
+                    // 3600×1250 portal pixels letterboxed in a 1280×720 output.
+                    // Observe the actual pointer on the next tick, before sending
+                    // the next event. This does not infer location from the pin.
+                    const [x,y]=global.get_pointer();
+                    trace.push({step,x,y,frame:[r.x,r.y,r.width,r.height],monitor:w.get_monitor(),
+                        primary:global.display.get_primary_monitor()});
+                    GLib.file_set_contents(parent+'/selector.json',JSON.stringify(trace));
+                    if (x<0 || x>=1280 || y<0 || y>=720) {
+                        note('pointer left secondary display at step '+step);
+                        return GLib.SOURCE_CONTINUE;
+                    }
+                    if (step===0 || step===2 || step===3) {
+                        const [a,b]=step===0?[16,248]:step===2?[96,288]:[176,328];
+                        pointer.notify_absolute_motion(now,a,b);
+                        step++;
+                        return GLib.SOURCE_CONTINUE;
+                    }
+                }
                 switch (step++) {
                     case 0: pointer.notify_absolute_motion(now,reversed?dragStart:fractional?800:seam?790:1400,fractional?360:350); break;
                     case 1: pointer.notify_button(now,1,Clutter.ButtonState.PRESSED); break;
