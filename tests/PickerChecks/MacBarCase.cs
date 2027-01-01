@@ -24,6 +24,7 @@ public partial class SaveWindow
         // Like 1.0.1 CaptureTools.cs:286, reserve a full toolbar on the
         // other monitor when recording the narrow secondary display.
         if (portrait) compact=false;
+        bool wholeSide=portrait && Env("FLYPIN_PORTRAIT_FULL")=="1";
         var native=MacPointer.ActiveDisplays();
         var monitor=Screens.All.SingleOrDefault(m=>portrait
             ? m.Bounds.Width==390 && m.Bounds.Height==840 : m.Bounds.Position==default);
@@ -66,12 +67,12 @@ public partial class SaveWindow
             Console.WriteLine($"::notice title=Mac F09-09 work::screen={screen} actual={monitor.WorkingArea} "+
                 $"effective={work} simulated={simulated} {MacPointer.MacModeSummary()}");
         }
-        var area=full ? screen : narrow ? new PixelRect(work.X+(work.Width-260)/2,work.Bottom-240,260,128)
+        var area=full || wholeSide ? screen : narrow ? new PixelRect(work.X+(work.Width-260)/2,work.Bottom-240,260,128)
             : new PixelRect(work.X+52,work.Y+65,320,128);
         var pixels=new PixelRect((area.X-screen.X)*scale,(area.Y-screen.Y)*scale,area.Width*scale,area.Height*scale);
         var size=new PixelSize(screen.Width*scale,screen.Height*scale);
         var layout=RecordingToolbar.Layout(screen,size,pixels,1);
-        if ((!full && !work.Contains(area)) || layout.Actual!=area || !narrow && (layout.Placement==null)!=full ||
+        if ((!full && !wholeSide && !work.Contains(area)) || layout.Actual!=area || !narrow && (layout.Placement==null)!=full ||
             (pixels.Width&1)!=0 || (pixels.Height&1)!=0)
             throw new IOException($"Mac recording geometry {screen} work={work} area={area} layout={layout}");
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(32));
@@ -138,7 +139,7 @@ public partial class SaveWindow
         page.Show();
         try
         {
-            if (full) MacPointer.MacBarBackdrop(page,screen,true);
+            if (full || wholeSide) MacPointer.MacBarBackdrop(page,screen,true);
             else page.Position=area.Position;
             await Task.Delay(450,token);
             Trace("source");
@@ -154,11 +155,11 @@ public partial class SaveWindow
                 if (c.Blue<240 || c.Red>15 || c.Green>15)
                     throw new IOException($"Mac recording source edge not covered at {x},{y} {c}");
             }
-            if (full) MacPointer.MacBarBackdrop(page,screen,false);
+            if (full || wholeSide) MacPointer.MacBarBackdrop(page,screen,false);
             // RecordingToolbar expects a full-size preview. Only the owned
             // window is captured for the ordinary rectangle.
-            using var frame=full ? preview : new SkiaSharp.SKBitmap(size.Width,size.Height);
-            if (!full)
+            using var frame=full || wholeSide ? preview : new SkiaSharp.SKBitmap(size.Width,size.Height);
+            if (!full && !wholeSide)
             {
                 frame.Erase(SkiaSharp.SKColors.Black);
                 using var canvas=new SkiaSharp.SKCanvas(frame);
@@ -188,6 +189,8 @@ public partial class SaveWindow
             T? Visible<T>() where T:Window=>app.Windows.OfType<T>().SingleOrDefault(w=>w.IsVisible);
             await Until(()=>Visible<RecordingOptions>()?.ClientSize.Width>0,"options");
             var dialog=Visible<RecordingOptions>()!;
+            if (wholeSide)
+                dialog.Closed+=(_,_)=>MacPointer.MacBarBackdrop(page,screen,true,activate:false);
             dialog.UpdateLayout();
             T Field<T>(string name) where T:Control=>dialog.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
             Field<CheckBox>("quick").IsChecked=false;
@@ -324,7 +327,8 @@ public partial class SaveWindow
                 await Task.Delay(190,token);
                 Geometry("继续");
                 if (pass==1) break;
-                if (compact || portrait)
+                if (wholeSide) MacPointer.MacBarBackdrop(page,screen,false);
+                if ((compact || portrait) && !wholeSide)
                 {
                     await ClickTool("画笔");
                     var sample=narrow ? new PixelRect(area.X+80,area.Y+12,16,16)
@@ -344,8 +348,10 @@ public partial class SaveWindow
                 page.Background=Brushes.Magenta;
                 await Task.Delay(460,token);
                 page.Background=Brushes.Lime;
+                if (wholeSide) MacPointer.MacBarBackdrop(page,screen,true,activate:false);
                 await Task.Delay(320,token);
             }
+            if (wholeSide) MacPointer.MacBarBackdrop(page,screen,false);
             if (narrow) await ClickNative(bar!,ButtonFor("停止并剪辑")!,"停止并剪辑",false);
             else Press("停止并剪辑");
             await Until(()=>Visible<VideoExportDialog>()!=null,"editor");
@@ -359,7 +365,7 @@ public partial class SaveWindow
             try
             {
                 await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
-                if (portrait) Console.WriteLine($"::notice title=Portrait F09-09::source={area}, options on {work}, toolbar 446x192 within {controlsWork}, native start/pause/pen/arrow/desktop/resume/stop, all MP4 pixels checked");
+                if (portrait) Console.WriteLine($"::notice title=Portrait F09-09::source={area}, options on {work}, toolbar 446x192 within {controlsWork}, native start/pause/resume/stop, ink={!wholeSide}, all MP4 pixels checked");
             }
             catch (IOException error) when (full && error.Message.Contains("contamination frame"))
             {
@@ -589,7 +595,7 @@ internal static partial class MacPointer
 
     // Cover the menu and Dock only with our own temporary test image while
     // the recorder is already hidden. Never change the controller or OS UI.
-    internal static void MacBarBackdrop(Window page,PixelRect screen,bool cover)
+    internal static void MacBarBackdrop(Window page,PixelRect screen,bool cover,bool activate=true)
     {
         var window=NativeWindow(page);
         if (window==0 || !page.IsVisible || GetInteger(Send(objc_getClass("NSRunningApplication"),
@@ -598,7 +604,7 @@ internal static partial class MacPointer
         SetWindowInteger(window,sel_registerName("setLevel:"),cover ? CGWindowLevelForKey(8)+2 : 0);
         if (!cover) return;
         CoverDisplay(page,screen);
-        page.Activate();
+        if (activate) page.Activate();
     }
 
     [DllImport(CG,EntryPoint="CGEventGetFlags")] private static extern ulong BarEventFlags(nint evt);
