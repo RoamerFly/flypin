@@ -13,7 +13,8 @@ from linux_missing_encoder import visible_window
 
 def exercise(app,pulse,running,out):
     root=Path.cwd()
-    assert root.name=="editor" and root.parent.name.startswith("flypin-offline-")
+    assert root.name in {"editor","mix"} and root.parent.name.startswith("flypin-offline-")
+    mixed=root.name=="mix"
     assert os.getenv("RUNNER_ENVIRONMENT")=="github-hosted" and os.geteuid()!=0
     assert app.resolve(strict=True)==root/"中文 空格便携版/flypin" and not (app/"env/data").exists()
     assert Path(os.environ["XDG_RUNTIME_DIR"])==root/"runtime" and not os.getenv("WAYLAND_DISPLAY")
@@ -81,11 +82,11 @@ def exercise(app,pulse,running,out):
         return sp.check_output([tools,"-v","error","-nostdin","-xerror",*args],env=env,timeout=18)
 
     def observe_recording():
-        streams=wait(lambda:pulse.list("source-outputs"),"live system audio",12)
+        streams=wait(pulse.recording_streams,"live audio",12)
         pid=int(streams[0]["properties"]["application.process.id"])
         assert Path(f"/proc/{pid}/exe").resolve()==app/"env/recorder/FlyPin.Recording"
         args=Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-        assert all(arg in args for arg in (b"--selected-audio",b"--monitor",b"--x11")),args
+        assert all(arg in args for arg in (b"--selected-audio",b"--mix" if mixed else b"--monitor",b"--x11")),args
         pending,=wait(lambda:list(scratch.glob(".FlyPin-*/pending-*.part.mkv")),"live FFV1")
         time.sleep(2.1)
         pulse.verify_route(pid)
@@ -104,6 +105,10 @@ def exercise(app,pulse,running,out):
         click(opts,44,68)               # System audio label
         click(opts,315,68)              # Default output -> selected virtual sink
         key("Down","Return")
+        if mixed:
+            click(opts,44,111)          # Microphone label
+            click(opts,315,111)
+            key("Down","Return")
         stage("03-selected")
         pulse.play(600)
         click(opts,360,365)

@@ -13,7 +13,7 @@ SINK = "flypin_test"
 
 
 def level(pcm, frequency):
-    # All three tones have an integer number of periods every 80 samples.
+    # Test tones have an integer number of periods every 80 samples.
     basis = [complex(math.cos(i*math.tau*frequency/48000),math.sin(i*math.tau*frequency/48000))
              for i in range(80)]
     return round(2*abs(sum(sum(pcm[i::80])*v for i,v in enumerate(basis)))/len(pcm),2)
@@ -34,14 +34,20 @@ class Monitor:
     def list(self, kind):
         return json.loads(sp.check_output(["/usr/bin/pactl","-f","json","list",kind],env=self.env,timeout=4))
 
-    def play(self, frequency):
+    def recording_streams(self):
+        return self.list("source-outputs")
+
+    def start_player(self, sink, frequency):
         data = Path.cwd()/f"{frequency}.pcm"
         cycle = array("h",(round(8400*math.sin(i*math.tau*frequency/48000)) for i in range(80)))
         data.write_bytes(cycle.tobytes()*600*30)
         stream = self.playback.enter_context(data.open("rb"))
-        self.player = self.playback.enter_context(self.running(
+        return self.playback.enter_context(self.running(
             ["/usr/bin/pacat","--playback","--raw","--format=s16le","--rate=48000","--channels=1",
-             "--device="+SINK,"--latency-msec=60","--process-time-msec=15"],stdin=stream,env=self.env))
+             "--device="+sink,"--latency-msec=60","--process-time-msec=15"],stdin=stream,env=self.env))
+
+    def play(self, frequency):
+        self.player = self.start_player(SINK,frequency)
         self.frequency = frequency
         time.sleep(.85)
         self.verify_player()
@@ -98,7 +104,7 @@ class Monitor:
 
 
 @contextmanager
-def private_monitor(env, running):
+def private_monitor(env, running, mix=False):
     root = Path.cwd()
     assert env["XDG_SESSION_TYPE"]=="x11" and not env["PATH"] and not os.geteuid()==0
     assert Path(env["XDG_RUNTIME_DIR"])==root/"runtime" and not env.get("PULSE_SERVER")
@@ -111,8 +117,9 @@ def private_monitor(env, running):
     client = dict(server,PULSE_SERVER="unix:"+str(runtime/"native"),PATH=str(tools),FLYPIN_RECORD_OUTPUT_ID=SINK)
     # -n prevents default.pa, device discovery and any connection to a real
     # output. The socket is in a fresh 0700 directory in the offline seat.
+    label = " sink_properties=device.description=ASpeaker" if mix else ""
     with running(["/usr/bin/pulseaudio","-n","--daemonize=no","--use-pid-file=no","--exit-idle-time=-1",
-                  "--log-target=stderr","--load=module-null-sink sink_name="+SINK+" rate=48000 channels=1 channel_map=mono",
+                  "--log-target=stderr","--load=module-null-sink sink_name="+SINK+" rate=48000 channels=1 channel_map=mono"+label,
                   "--load=module-native-protocol-unix"],env=server) as daemon:
         for _ in range(70):
             assert daemon.poll() is None,daemon.returncode
@@ -122,7 +129,11 @@ def private_monitor(env, running):
             time.sleep(.1)
         else:
             raise TimeoutError("Private PulseAudio socket")
-        monitor = Monitor(client,running)
+        if mix:
+            from linux_portable_mix import MixedMonitor
+            monitor = MixedMonitor(client,running)
+        else:
+            monitor = Monitor(client,running)
         try:
             yield monitor
         finally:

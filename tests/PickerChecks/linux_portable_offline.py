@@ -36,7 +36,7 @@ def launch(products, version):
         root = Path(tmp)
         failed = []
         seats = sys.argv[3:] or ["x11","wayland","missing"]
-        assert set(seats) <= {"x11","wayland","missing","audio","editor"}
+        assert set(seats) <= {"x11","wayland","missing","audio","editor","mix"}
         if set(seats) & {"x11","audio"}:
             sp.run(["dotnet","publish",Path(__file__).with_name("LinuxPortableTrim"),"-r","linux-x64",
                     "-c","Release","--self-contained","true","-p:NuGetAudit=false","--artifacts-path",
@@ -251,10 +251,10 @@ def run(seat, outer, uid, archive, output, commit, sha):
     report=dict(seat=seat,commit=commit,archive=sha,uid=int(uid),hostNamespace=outer,namespace=namespace(),links=links,flags=flags,routes=routes)
     result=Path(output)/(seat+".json")
     log=Path.cwd()/"weston.log"
-    if seat=="editor":
+    if seat in {"editor","mix"}:
         from linux_portable_audio import private_monitor
         from linux_portable_editor import exercise
-        with private_monitor(env,running) as pulse:
+        with private_monitor(env,running,mix=seat=="mix") as pulse:
             report["editor"]=exercise(app,pulse,running,Path(output))
             report["pulse"]=pulse.report
     elif seat=="audio":

@@ -1,0 +1,113 @@
+"""Two selected PulseAudio devices and two deliberately different defaults."""
+from array import array
+from pathlib import Path
+import subprocess as sp
+import time
+
+from linux_portable_audio import Monitor, SINK, level
+
+
+VOICE = "flypin_voice"
+MIC = "flypin_mic"
+OTHER = "flypin_other"
+OTHER_VOICE = "flypin_other_voice"
+OTHER_MIC = "flypin_other_mic"
+ACTIVE = ((600,1800),(1200,3000))
+PAUSED = (2400,3600)
+DEFAULTS = (4200,4800)
+
+
+class MixedMonitor(Monitor):
+    def __init__(self, env, running):
+        assert Path.cwd().name=="mix" and env["PULSE_SERVER"]=="unix:"+str(Path.cwd()/"runtime/pulse/native")
+        super().__init__(env,running)
+        for sink,label in [(VOICE,"BVoice"),(OTHER,"COther"),(OTHER_VOICE,"DOtherVoice")]:
+            self.command("load-module","module-null-sink","sink_name="+sink,"rate=48000","channels=1",
+                         "channel_map=mono","sink_properties=device.description="+label)
+        # Remapped sources are selectable microphones. Their backing monitors
+        # remain hidden by the product's normal device enumeration.
+        for master,mic,label in [(VOICE,MIC,"AMicrophone"),(OTHER_VOICE,OTHER_MIC,"BOtherMic")]:
+            self.command("load-module","module-remap-source","master="+master+".monitor","source_name="+mic,
+                         "source_properties=device.description="+label)
+        self.command("set-default-sink",OTHER)
+        self.command("set-default-source",OTHER_MIC)
+        sinks=self.list("sinks")
+        sources=self.list("sources")
+        self.sinks={s["name"]:int(s["index"]) for s in sinks}
+        self.sources={s["name"]:int(s["index"]) for s in sources}
+        # Both choices are the first explicit item after 'follow default'.
+        assert min(sinks,key=lambda s:s["description"])["name"]==SINK,sinks
+        microphones=[s for s in sources if not s["name"].endswith(".monitor")]
+        assert min(microphones,key=lambda s:s["description"])["name"]==MIC,microphones
+        remaps=self.list("source-outputs")
+        assert sorted(int(s["source"]) for s in remaps)==sorted(
+            self.sources[name+".monitor"] for name in (VOICE,OTHER_VOICE)),remaps
+        self.remaps={s["index"] for s in remaps}
+        self.report.update(microphone=MIC,defaults=[OTHER,OTHER_MIC],sources=self.sources,
+                           sinks=self.sinks,defaultHz=DEFAULTS,pausedHz=PAUSED)
+        print("Private mix devices",self.report,flush=True)
+
+    def command(self,*args):
+        return sp.check_output(["/usr/bin/pactl",*args],env=self.env,text=True,timeout=5).strip()
+
+    def recording_streams(self):
+        return [s for s in self.list("source-outputs") if s["index"] not in self.remaps]
+
+    def play(self,frequency):
+        pair=next(pair for pair in (*ACTIVE,PAUSED) if pair[0]==frequency)
+        self.tones=dict(zip((SINK,VOICE,OTHER,OTHER_VOICE),pair+DEFAULTS))
+        self.players={name:self.start_player(name,hz) for name,hz in self.tones.items()}
+        time.sleep(.85)
+        self.verify_player()
+
+    def verify_player(self):
+        assert self.command("get-default-sink")==OTHER and self.command("get-default-source")==OTHER_MIC
+        streams=self.list("sink-inputs")
+        assert len(streams)==4 and all(p.poll() is None for p in self.players.values()),streams
+        assert {int(s["sink"]):int(s["properties"]["application.process.id"]) for s in streams}=={
+            self.sinks[name]:p.pid for name,p in self.players.items()},streams
+        return {name:dict(pid=p.pid,hz=self.tones[name]) for name,p in self.players.items()}
+
+    def check_paused(self):
+        assert not self.recording_streams(),"Capture streams still open during pause"
+        self.report["pause"]=dict(playback=self.verify_player(),recorderStreams=0)
+        self.stop()
+
+    def verify_route(self,pid):
+        streams=self.recording_streams()
+        assert len(streams)==2 and {int(s["source"]) for s in streams}=={self.source,self.sources[MIC]},streams
+        assert all(int(s["properties"]["application.process.id"])==pid for s in streams),streams
+        assert "libpulse.so.0" in Path(f"/proc/{pid}/maps").read_text()
+        self.report["routes"].append(dict(playback=self.verify_player(),recorderPid=pid,
+                                          sourceOutputs={s["index"]:s["source"] for s in streams}))
+        print("Active mix",self.report["routes"][-1],flush=True)
+
+    @staticmethod
+    def carriers(samples,phase):
+        levels={hz:level(samples,hz) for pair in ACTIVE for hz in pair}
+        assert min(levels[hz] for hz in ACTIVE[phase])>1000,(phase,levels)
+        assert max(levels[hz] for hz in ACTIVE[1-phase])<300,(phase,levels)
+        return levels
+
+    @staticmethod
+    def reject_leaks(pcm):
+        # Half-overlapping 50 ms probes, including the final partial stride.
+        ends=[*range(2400,len(pcm),1200),len(pcm)]
+        peaks={hz:max(level(pcm[end-2400:end],hz) for end in ends) for hz in PAUSED+DEFAULTS}
+        assert max(peaks.values())<300,("paused or default playback leaked",peaks)
+        return peaks
+
+    def verify_clips(self,clips,counts,ff):
+        assert not self.recording_streams() and not self.list("sink-inputs")
+        for i,path in enumerate(clips):
+            pcm=array("h",ff("-i",path,"-map","0:a:0","-c:a","pcm_s16le","-f","s16le","pipe:1"))
+            assert len(pcm)==counts[i]*4000,(path,len(pcm),counts[i])
+            mid=len(pcm)//2
+            self.report["clips"].append(dict(samples=len(pcm),levels=self.carriers(pcm[mid-12000:mid+12000],i),
+                                             leakMax=self.reject_leaks(pcm)))
+
+    def verify_export(self,pcm,cut):
+        boundary=cut*4000
+        self.report["export"]=dict(boundary=boundary,before=self.carriers(pcm[boundary-12000:boundary-4800],0),
+                                   after=self.carriers(pcm[boundary+4800:boundary+12000],1),
+                                   leakMax=self.reject_leaks(pcm))
