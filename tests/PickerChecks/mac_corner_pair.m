@@ -6,7 +6,14 @@
 #include <unistd.h>
 #include <math.h>
 
-enum { W=1024,H=768,CW=64,CH=48,phases=5 };
+#if defined(__x86_64__)
+enum { W=1920,H=1080,expectedMajor=15 };
+static NSString *const architecture=@"osx-x64";
+#else
+enum { W=1024,H=768,expectedMajor=26 };
+static NSString *const architecture=@"osx-arm64";
+#endif
+enum { CW=64,CH=48,phases=5 };
 static const int rgb[phases][3]={{0,0,0},{255,255,255},{128,128,128},{0,0,255},{0,255,0}};
 static const char *names[phases]={"black","white","gray","blue","green"};
 static NSWindow *source;
@@ -247,8 +254,8 @@ int main(void) {
         setbuf(stdout,NULL);
         NSDictionary *env=NSProcessInfo.processInfo.environment;
         requirePair([env[@"GITHUB_ACTIONS"] isEqual:@"true"] && [env[@"RUNNER_ENVIRONMENT"] isEqual:@"github-hosted"] &&
-            [env[@"RUNNER_OS"] isEqual:@"macOS"] && [env[@"RID"] isEqual:@"osx-arm64"] &&
-            NSProcessInfo.processInfo.operatingSystemVersion.majorVersion==26 && geteuid()!=0,"isolated Apple Silicon runner only");
+            [env[@"RUNNER_OS"] isEqual:@"macOS"] && [env[@"RID"] isEqual:architecture] &&
+            NSProcessInfo.processInfo.operatingSystemVersion.majorVersion==expectedMajor && geteuid()!=0,"unexpected hosted desktop");
         mach_timebase_info_data_t timebase;
         mach_timebase_info(&timebase);
         milliseconds=timebase.numer/(double)timebase.denom/1e6;
