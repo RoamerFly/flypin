@@ -653,7 +653,7 @@ jobs:
           using System;
           using System.Windows.Forms;
           using System.Runtime.InteropServices;
-          [ComImport, Guid("71C6E74E-0F28-11D8-A82A-00065B84435C"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+          [ComImport, Guid("71C6E74C-0F28-11D8-A82A-00065B84435C"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
           interface IProfiles {
               [PreserveSig] int ActivateProfile(uint type, ushort language, ref Guid clsid, ref Guid profile, IntPtr keyboard, uint flags);
           }
