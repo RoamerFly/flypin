@@ -19,7 +19,7 @@ internal sealed class PortalMonitor : IDisposable
     }
     private delegate int TakeCursor(nint capture, out nint pixels, out int width, out int height, out NativeCursor cursor);
     private delegate void Release(nint value);
-    private sealed record Api(Open Connect, Take Next, Release Close, Release Free, Open? ConnectCursor, TakeCursor? NextCursor, Open? ConnectStill, Open? ConnectWindow);
+    private sealed record Api(Open Connect, Take Next, Release Close, Release Free, Open? ConnectCursor, TakeCursor? NextCursor, Open? ConnectStill, Open? ConnectWindow, Take? Latest);
     private static readonly Lazy<Api?> Reader = new(Load);
     private readonly Api api;
     private readonly object gate = new();
@@ -39,7 +39,7 @@ internal sealed class PortalMonitor : IDisposable
             NativeLibrary.TryGetExport(library, "flypin_pw_" + name, out var entry)
                 ? Marshal.GetDelegateForFunctionPointer<T>(entry) : null;
         try { return new(Symbol<Open>("open"), Symbol<Take>("take"), Symbol<Release>("close"), Symbol<Release>("free"),
-            Optional<Open>("open_cursor"),Optional<TakeCursor>("take_cursor"),Optional<Open>("open_still"),Optional<Open>("open_window")); }
+            Optional<Open>("open_cursor"),Optional<TakeCursor>("take_cursor"),Optional<Open>("open_still"),Optional<Open>("open_window"),Optional<Take>("take_latest")); }
         catch (EntryPointNotFoundException) { NativeLibrary.Free(library); return null; }
     }
 
@@ -61,7 +61,8 @@ internal sealed class PortalMonitor : IDisposable
         if (capture == 0) throw new IOException(windowStream ? "无法连接共享窗口。" : "无法连接共享显示器。");
     }
 
-    internal SKBitmap? Read(bool first, CancellationToken cancel)
+    internal bool CanPoll => !ReadsCursor && !windowStream && api.Latest != null;
+    internal SKBitmap? Read(bool first, CancellationToken cancel, bool poll=false)
     {
         CursorOnly = false;
         var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -74,7 +75,8 @@ internal sealed class PortalMonitor : IDisposable
             lock (gate)
             {
                 if (capture == 0) throw new ObjectDisposedException(nameof(PortalMonitor));
-                if (!ReadsCursor) status = api.Next(capture, out pixels, out width, out height);
+                if (poll) status = api.Latest!(capture,out pixels,out width,out height);
+                else if (!ReadsCursor) status = api.Next(capture, out pixels, out width, out height);
                 else
                 {
                     status = api.NextCursor!(capture, out pixels, out width, out height, out var next);

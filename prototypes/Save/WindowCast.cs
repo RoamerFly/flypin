@@ -288,7 +288,11 @@ internal sealed partial class WindowCast : IRecordingCast
         video = await Task.Run(() => new PipeWireVideo(remote!,node,streamSerial),cancel);
     }
 
-    public async Task<SKBitmap?> Read(bool first, CancellationToken cancel)
+    internal bool CanPollMonitor => monitorReader?.CanPoll == true;
+    public Task<SKBitmap?> Read(bool first, CancellationToken cancel) => ReadFrame(first,cancel,false);
+    internal Task<SKBitmap?> PollMonitor(CancellationToken cancel) => ReadFrame(false,cancel,true);
+
+    private async Task<SKBitmap?> ReadFrame(bool first,CancellationToken cancel,bool poll)
     {
         using var until = CancellationTokenSource.CreateLinkedTokenSource(cancel,Revoked,closing.Token);
         try
@@ -297,7 +301,9 @@ internal sealed partial class WindowCast : IRecordingCast
             try
             {
                 until.Token.ThrowIfCancellationRequested();
-                var frame = await ReadCore(first,until.Token).ConfigureAwait(false);
+                var frame = poll && monitorReader is { CanPoll:true } monitor
+                    ? monitor.Read(false,until.Token,poll:true)
+                    : await ReadCore(first,until.Token).ConfigureAwait(false);
                 if (!until.IsCancellationRequested) return frame;
                 frame?.Dispose();
                 throw new OperationCanceledException(until.Token);

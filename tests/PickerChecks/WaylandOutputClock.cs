@@ -47,7 +47,7 @@ internal sealed class WaylandOutputClock : Application
         var cancel=timeout.Token;
         await using var cast=await WindowCast.Open(cancel,allowMonitor:true) ?? throw new IOException("Missing grant");
         using var initial=await cast.Read(true,cancel);
-        if (initial==null || initial.Width!=320 || initial.Height!=200 || !cast.HideRecordingControls)
+        if (!cast.CanPollMonitor || initial==null || initial.Width!=320 || initial.Height!=200 || !cast.HideRecordingControls)
             throw new IOException("Expected 320x200 monitor");
         var fault=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var feed=new WindowRecording(cast,initial,new PixelRect(0,36,320,128),

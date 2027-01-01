@@ -293,10 +293,10 @@ struct capture *flypin_pw_open_still(int fd, uint32_t node, uint64_t serial) {
 
 // Transfer a private copy to the caller. The video and its cursor snapshot
 // are taken under one lock. Status 2 is a cursor-only update, never a frame.
-int flypin_pw_take_cursor(struct capture *c, void **pixels, int *width, int *height,
-                          struct cursor_image *sprite) {
+static int take_frame(struct capture *c, void **pixels, int *width, int *height,
+                      struct cursor_image *sprite, bool wait) {
     pw_thread_loop_lock(c->loop);
-    if (!c->latest && !c->failed && !(sprite && c->sprite.changed)) {
+    if (wait && !c->latest && !c->failed && !(sprite && c->sprite.changed)) {
         struct timespec deadline;
         pw_thread_loop_get_time(c->loop, &deadline, 100000000);
         pw_thread_loop_timed_wait_full(c->loop, &deadline);
@@ -314,6 +314,15 @@ int flypin_pw_take_cursor(struct capture *c, void **pixels, int *width, int *hei
     }
     pw_thread_loop_unlock(c->loop);
     return result;
+}
+
+int flypin_pw_take_cursor(struct capture *c, void **pixels, int *width, int *height,
+                          struct cursor_image *sprite) {
+    return take_frame(c, pixels, width, height, sprite, true);
+}
+
+int flypin_pw_take_latest(struct capture *c, void **pixels, int *width, int *height) {
+    return take_frame(c, pixels, width, height, NULL, false);
 }
 
 int flypin_pw_take(struct capture *c, void **pixels, int *width, int *height) {

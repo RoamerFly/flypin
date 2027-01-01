@@ -129,10 +129,14 @@ internal sealed class WindowRecording : IAsyncDisposable
             var clock = System.Diagnostics.Stopwatch.StartNew();
             long count = 0;
             bool frozen = false;
+            // Native PipeWire already keeps the latest frame. Taking it one
+            // tick early delays every picture by a full frame relative to PCM.
+            var monitor = cast is WindowCast { CanPollMonitor:true } portal ? portal : null;
             while (true)
             {
                 cancel.ThrowIfCancellationRequested();
-                if (next?.IsCompleted == true)
+                if (!frozen && monitor!=null) next=monitor.PollMonitor(pending.Token);
+                if (next!=null && (monitor!=null || next.IsCompleted))
                 {
                     using var frame = await next;
                     next = null;
@@ -146,7 +150,7 @@ internal sealed class WindowRecording : IAsyncDisposable
                     }
                     else if (frame != null) Copy(frame, pixels);
                 }
-                if (!frozen) next ??= cast.Read(false, pending.Token);
+                if (!frozen && monitor==null) next ??= cast.Read(false, pending.Token);
                 try { await stream.WriteAsync(pixels, cancel); }
                 catch (IOException) { return; } // Each pause closes one encoder connection.
                 long delay = ++count * 1000 / RecordingExport.Fps - clock.ElapsedMilliseconds;
