@@ -471,9 +471,8 @@ internal static class RecordingToolbar
                 if (!busy) Handle(false);
                 return;
             }
-            // ScreenCaptureKit can end the stream before AppKit reports
-            // removal. Preserve both causes when that ordering occurs.
-            if (lost && encoderLost && OperatingSystem.IsMacOS()) layoutInterrupted=true;
+            // The encoder may exit before the display change reaches the UI.
+            if (lost && encoderLost) layoutInterrupted=true;
             if (!recording && (lost || previous))
             {
                 windowsControls.RecoverPosition(bar,lost);
@@ -486,7 +485,7 @@ internal static class RecordingToolbar
             status.Text = !recording && ShareEnded() && fastPath == null ? "共享已结束，可停止并剪辑已录片段。" :
                 !recording && resized && CanWaitForSize() ? "共享尺寸已改变 · 已暂停" :
                 !recording && layoutLost ? "屏幕布局已变化 · 恢复原布局后可继续，也可停止并剪辑" :
-                !recording && encoderLost && layoutInterrupted && OperatingSystem.IsMacOS() && fastPath==null
+                !recording && encoderLost && layoutInterrupted && fastPath==null
                     ? "屏幕布局已恢复 · 编码器已中断，点继续重试或停止并剪辑" :
                 !recording && encoderLost ? (fastPath == null ? encoderNotice : "编码器中断 · 已恢复可保存的片段") :
                 !recording && layoutInterrupted ? "屏幕布局已恢复 · 点继续录制，或停止并剪辑" :

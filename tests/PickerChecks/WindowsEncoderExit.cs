@@ -18,7 +18,7 @@ internal static class WindowsEncoderExit
         static string? Env(string key)=>Environment.GetEnvironmentVariable(key);
         if (!OperatingSystem.IsWindows() || frames<14 || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
             Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_OS")!="Windows" || !long.TryParse(Env("GITHUB_RUN_ID"),out _) ||
-            Env("FLYPIN_RECORD_BAR") is not ("encoder-stop" or "encoder-resume" or "quick-encoder" or "quick-combined")) return;
+            Env("FLYPIN_RECORD_BAR") is not ("encoder-stop" or "encoder-resume" or "quick-encoder" or "quick-combined" or "layout-both-stop" or "layout-both-resume")) return;
         string run=Path.Combine(Env("RUNNER_TEMP")!,"flypin-bar-"+Env("FLYPIN_RECORD_BAR"));
         string request=Path.Combine(run,"exit.request");
         if (!File.Exists(request)) return;
@@ -40,7 +40,7 @@ internal static class WindowsEncoderExit
             Value("-offset_x")!="34" || Value("-offset_y")!="24" || !args.Contains("-an") ||
             !fragment.Exists || fragment.Length==0 || encoder.HasExited) return;
         File.Move(request,Path.Combine(run,"exit.accepted"));
-        if (Env("FLYPIN_RECORD_BAR")=="quick-combined")
+        if (Env("FLYPIN_RECORD_BAR") is "quick-combined" or "layout-both-stop" or "layout-both-resume")
         {
             var start=Stopwatch.StartNew();
             while (GetSystemMetrics(0)!=1920 || GetSystemMetrics(1)!=1080)

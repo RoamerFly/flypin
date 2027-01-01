@@ -70,7 +70,7 @@ def verify(ffmpeg, movie, width, height, interruption=None):
 
 def run(mode,interruption=None):
     quick=mode.startswith("quick-")
-    layout=mode in ("layout-stop","layout-resume","quick-layout","quick-combined")
+    layout=mode.startswith("layout-") or mode in ("quick-layout","quick-combined")
     case="F09-15" if interruption else "F09-09"
     full=mode.endswith("full")
     narrow=mode.endswith("narrow")
@@ -504,9 +504,9 @@ def run(mode,interruption=None):
             note(f"{case} {mode} privacy preference unchanged, original HWND destroyed, F8 released")
         verify(app/"env/bin/ffmpeg.exe",movie,width,height,interruption)
         if layout:
-            require(row("boundaries")==["1"],"Layout change did not trim exactly one live segment")
+            if not mode.startswith("layout-both-"): require(row("boundaries")==["1"],"Layout change did not trim exactly one live segment")
             require(row("limits")==["1",str(interruption.first_frames)],"Pending frame limit did not match sealed clip")
-            note(f"F09-15 observed one durable limit={interruption.first_frames}, one remux, no ordinary-pause remux")
+            note(f"F09-15 observed one durable limit={interruption.first_frames}, mode={mode}, remuxes={row('boundaries')}")
         note(f"{case} {mode} same native window, {checks} coverage checks")
         require(f"notice={compact}" in choices,"Incorrect F8 hint in options")
         note(f"PASS {case} {mode} no controller or pause in movie")

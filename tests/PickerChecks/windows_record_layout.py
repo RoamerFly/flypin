@@ -95,10 +95,13 @@ def restore(original):
 
 
 class Layout:
-    def __init__(self,original,expanded,resume):
+    def __init__(self,original,expanded,resume,combined=False):
+        self.combined=combined
         self.original,self.expanded,self.resume=original,expanded,resume
 
     def preserved(self):
+        if self.combined and (not self.raw.is_file() or self.raw_hash!=hashlib.sha256(self.raw.read_bytes()).digest()):
+            return False
         return list(self.session.glob("clip-*.mkv"))==[self.clip] and self.digest==hashlib.sha256(self.clip.read_bytes()).digest()
 
     def check_resumed(self):
@@ -117,6 +120,8 @@ class Layout:
             state=row("state")
             current=row("layout")
             message="屏幕布局已恢复·点继续录制，或停止并剪辑" if restored else "屏幕布局已变化·恢复原布局后可继续，也可停止并剪辑"
+            if restored and self.combined:
+                message="屏幕布局已恢复·编码器已中断，点继续重试或停止并剪辑"
             if state!=[str(bar),message,"shown=True","f8=False"] or current!=[
                     "1024x768" if restored else "1920x1080",f"继续={restored}",f"重录={restored}","停止并剪辑=True"]:
                 return None
@@ -129,10 +134,20 @@ class Layout:
 
         guard()
         require(matches(self.original),"Initial monitor configuration changed unexpectedly")
+        if self.combined:
+            settle(.75,guard)
+            (app.parent/"exit.request").touch(exist_ok=False)
+            wait(lambda:(app.parent/"exit.accepted").exists(),"armed live encoder",4)
         change(self.expanded)
         buttons=wait(lambda: status(False),"real layout loss and automatic pause",18)
         clips=list(self.session.glob("clip-*.mkv"))
-        require(len(clips)==1 and not list(self.session.glob("*.part.mkv")), "Expected a single sealed clip")
+        if self.combined:
+            receipt=(app.parent/"exit.result").read_text()
+            require(re.fullmatch(r"exit=93 progress=[0-9]+",receipt),receipt)
+            self.raw,=self.session.glob("pending-000000-*-limit*.part.mkv")
+            self.raw_hash=hashlib.sha256(self.raw.read_bytes()).digest()
+            note("F09-15 concurrent loss "+receipt+" preserved limit fragment")
+        require(len(clips)==1 and (self.combined or not list(self.session.glob("*.part.mkv"))), "Expected a single sealed clip")
         self.clip=clips[0]
         name=re.fullmatch(r"clip-000000-(\d{10})\.mkv",self.clip.name)
         require(name and self.clip.stat().st_size>0 and int(name[1])>=6,"Invalid first clip")
@@ -141,14 +156,14 @@ class Layout:
         note(f"F09-15 automatic pause {' '.join(row('layout'))} sealed {self.first_frames} real frames")
         paint(1)
         settle(.45,guard)
-        require(status(False) and self.preserved() and not list(self.session.glob("*.part.mkv")),
+        require(status(False) and self.preserved() and not list(self.session.glob("pending-000001-*.part.mkv")),
                 "Lost-layout pause did not persist")
         if not self.resume:
             return buttons
         change(self.original)
         buttons=wait(lambda: status(True),"restored monitor requires explicit Continue",14)
         settle(.65,guard)
-        require(status(True) and self.preserved() and not list(self.session.glob("*.part.mkv")),
+        require(status(True) and self.preserved() and not list(self.session.glob("pending-000001-*.part.mkv")),
                 "Layout recovery prematurely resumed or rewrote the first clip")
         note(f"F09-15 restored and waiting {' '.join(row('layout'))}, first clip byte-identical")
         paint(2)
@@ -174,7 +189,7 @@ def worker(modes,encoder_exit):
             elif mode.startswith("quick-"):
                 run(mode,Layout(original,expanded,False))
             else:
-                run("layout-"+mode,Layout(original,expanded,mode=="resume"))
+                run("layout-"+mode,Layout(original,expanded,mode.endswith("resume"),mode.startswith("both-")))
         except Exception as ex:
             detail=[s for s in events() if s.startswith("real ")][-9:] if win.process else []
             note(f"FAIL {'F09-09' if full else 'F09-15'} {mode} {ex} {detail}")
@@ -197,7 +212,7 @@ def main():
     args=sys.argv[2:] if measuring else sys.argv[1:]
     encoder_exit=args[-1:]==["--encoder-exit"]
     modes=args[:-1] if encoder_exit else args
-    require(modes and set(modes)<={"full","stop","resume","quick-encoder","quick-layout","quick-combined"} and len(set(modes))==len(modes),
+    require(modes and set(modes)<={"full","stop","resume","quick-encoder","quick-layout","quick-combined","both-stop","both-resume"} and len(set(modes))==len(modes),
             "Choose full/stop/resume/quick-encoder/quick-layout")
     if measuring:
         worker(modes,encoder_exit)
