@@ -108,7 +108,7 @@ def seat(stack, out):
     start("pipewire", ["pipewire"])
     wait((home/"pipewire-0").is_socket, "PipeWire")
     start("wireplumber", ["wireplumber"])
-    start("gnome", ["gnome-shell", "--headless", "--virtual-monitor=1600x1000@60",
+    shell = start("gnome", ["gnome-shell", "--headless", "--virtual-monitor=1600x1000@60",
                     "--wayland", "--no-x11", "--wayland-display=flypin-test"], shell_env)
     wait(lambda: (out/"shell-ready").exists() and (home/"flypin-test").is_socket(), "Shell ready", 30)
     os.environ["WAYLAND_DISPLAY"] = "flypin-test"
@@ -163,12 +163,17 @@ def seat(stack, out):
         if shell_items():
             return [-1, 0, 0, 1600, 1000]
         view = state()
-        foreground = view.get("focus", [])
-        if foreground[:1] == [owner]:
-            return foreground
+        # On GNOME 46 the Share Screen surface may report the compositor
+        # as its Wayland peer while the accessible tree belongs to the backend.
+        # Limit the exception to our private Shell and this exact dialog.
         candidates = [row[:5] for row in view.get("windows", [])
-                      if row[0] == owner and row[3] > 150 and row[4] > 100]
+                      if row[0] in (owner, shell.pid) and row[3] > 150 and row[4] > 100
+                      and row[5] == "Share Screen"]
         return candidates[0] if len(candidates) == 1 else []
+
+    def active():
+        target = focus()
+        return target and (target[0] == -1 or state().get("focus") == target)
 
     def snap(label):
         gnome.send("screen")
@@ -201,7 +206,7 @@ def seat(stack, out):
 
     def click(item):
         pid, x, y, width, height = focus()
-        assert pid == (-1 if item[0] == "shell" else owner)
+        assert (pid == -1 if item[0] == "shell" else pid in (owner, shell.pid))
         assert 0 <= item[2] < width and 0 <= item[3] < height, (item, focus())
         gnome.send("move", x+item[2], y+item[3])
         pump(.08)
@@ -214,13 +219,14 @@ def seat(stack, out):
     trace = out/"portal.log"
     def report(mode):
         events = trace.read_text(errors="replace")
-        calls = re.findall(r"interface=([\w.]+); member=(\w+)", events)
+        calls = [(i, m) for i, m in re.findall(r"interface=([\w.]+); member=(\w+)", events)
+                 if i != "org.gnome.Shell.Introspect"]
         status = re.findall(r"member=Response\s+uint32 (\d+)", events)
         print(f"::notice title={mode} D-Bus::{[(i.replace('org.freedesktop.', ''), m) for i,m in calls[-14:]]} responses={status}")
         errors = re.findall(r"error .*?error_name=([^\s]+).*?\n\s*string (.*)", events)
         if errors:
             print(f"::notice title={mode} D-Bus errors::{str(errors[-4:])[:780]}")
-        print(f"::notice title={mode} chooser::backend PID {owner} {json.dumps(state())[:750]}")
+        print(f"::notice title={mode} chooser::backend PID {owner}, shell {shell.pid} {json.dumps(state())[:750]}")
     def run(mode):
         start_at = trace.stat().st_size
         app = start(mode, ["./FlyPin.Save", "--probe-window-cast"])
@@ -242,7 +248,7 @@ def seat(stack, out):
             if cancel:
                 click(cancel)
             else:
-                assert focus() and (shell_items() or state().get("focus", [])[:1] == [owner])
+                assert active()
                 gnome.send("key", "Escape", True)
                 pump(.1)
                 gnome.send("key", "Escape", False)
@@ -261,7 +267,7 @@ def seat(stack, out):
                 if share:
                     click(share)
                 else:
-                    assert focus() and (shell_items() or state().get("focus", [])[:1] == [owner])
+                    assert active()
                     gnome.send("key", "Return", True)
                     pump(.1)
                     gnome.send("key", "Return", False)

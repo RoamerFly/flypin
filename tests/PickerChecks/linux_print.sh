@@ -9,7 +9,7 @@ if [[ $# == 0 ]]; then
   sudo systemctl start cups
   sudo cupsctl PreserveJobFiles=Yes AccessLogLevel=all
   # Supply a full PPD even on runners without the sample drivers.
-  model=$(lpinfo -m | awk '/Generic PDF Printer|Generic PostScript Printer/ && !found {print $1;found=1}')
+  model=$( (sudo lpinfo -m || true) | awk '/Generic PDF Printer|Generic PostScript Printer/ && !found {print $1;found=1}')
   echo "::notice::local model=$model"
   for q in FlyPinDefault FlyPinOther; do
     if ! sudo lpadmin -p "$q" -E -v file:/dev/null -m "${model:-drv:///sample.drv/generic.ppd}" >"$out/setup.log" 2>&1; then
