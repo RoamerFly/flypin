@@ -828,7 +828,7 @@ jobs:
 
   mac-corner-pair:
     if: contains(github.event.head_commit.message, '[corner-pair]')
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
@@ -837,19 +837,19 @@ jobs:
       - name: Compare the same numbered frames in two live ScreenCaptureKit streams
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          RID: osx-arm64
+          RID: osx-x64
         run: |
           set -eo pipefail
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = x86_64
           test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
-          mkdir -p artifacts/parity/osx-arm64/corner-pair
+          mkdir -p artifacts/parity/osx-x64/corner-pair
           xcrun clang -fobjc-arc -O2 -mmacosx-version-min=15.0 -framework AppKit -framework ScreenCaptureKit -framework CoreGraphics -framework CoreMedia -framework CoreVideo tests/PickerChecks/mac_corner_pair.m -o "$RUNNER_TEMP/corner-pair"
-          "$RUNNER_TEMP/corner-pair" | tee artifacts/parity/osx-arm64/corner-pair/measurements.txt
+          "$RUNNER_TEMP/corner-pair" | tee artifacts/parity/osx-x64/corner-pair/measurements.txt
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: mac-corner-pair-arm64
-          path: artifacts/parity/osx-arm64/corner-pair/
+          name: mac-corner-pair-x64
+          path: artifacts/parity/osx-x64/corner-pair/
           retention-days: 7
 
   mac-voice:
