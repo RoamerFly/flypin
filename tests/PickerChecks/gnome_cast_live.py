@@ -286,7 +286,7 @@ def seat(stack, out):
         folder = out/"work"
         if mode == "revoke":
             from PIL import Image
-            folder.mkdir()
+            assert not folder.exists()
             Image.new("RGB", (320, 200), "red").save(out/"seed.png")
             assert not state().get("sharing")
             app = start(mode, ["./FlyPin.Save", "--cast-interrupt-smoke", out/"seed.png", folder])
@@ -296,7 +296,6 @@ def seat(stack, out):
         pump(.35)
         snap(mode)
         assert focus() and "interface=org.freedesktop.impl.portal.ScreenCast; member=Start" in trace.read_text(errors="replace"), (mode, state())
-        report(mode)
         items = []
         for _ in range(8):
             items = widgets()
@@ -341,7 +340,7 @@ def seat(stack, out):
         events = trace.read_bytes()[start_at:].decode(errors="replace")
         methods = re.findall(r"interface=org\.freedesktop\.portal\.ScreenCast; member=(\w+)", events)
         responses = re.findall(r"interface=org\.freedesktop\.portal\.Request; member=Response\s+uint32 (\d+)", events)
-        print(mode, app.returncode, methods, responses, text[-380:])
+        print(f"::notice title={mode} probe result::{app.returncode} {methods} {responses} {text.splitlines()[:3]}", flush=True)
         assert app.returncode == 0 and (mode == "revoke" or "ScreenCast Start" in text)
         assert "interface=org.freedesktop.impl.portal.ScreenCast; member=Start" in events
         expected = ["CreateSession", "SelectSources", "Start"]
@@ -360,7 +359,7 @@ def seat(stack, out):
     try:
         run(mode)
     except Exception:
-        report(mode)
+        if not (out/(mode+".json")).exists(): report(mode)
         if (out/(mode+".log")).exists():
             print("::notice::" + " ".join((out/(mode+".log")).read_text(errors="replace").split())[:700])
         snap(mode+"-failure")
