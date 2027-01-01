@@ -17,15 +17,16 @@ public partial class SaveWindow
     {
         ProfileTestDesktop.Require();
         string? route=Environment.GetEnvironmentVariable("FLYPIN_MANUAL_AUDIO_WIN");
-        if (route is not ("resume" or "edit" or "retake" or "retake-resume") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
+        if (route is not ("resume" or "edit" or "retake" or "retake-resume" or "retake-success") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
             canReactivate || tray!=null || source!=null || TestRecordDialog || capturing || editingVideo ||
             Portable.Data!=Path.Combine(Path.GetFullPath(Root),"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any() ||
             Environment.GetEnvironmentVariable("FLYPIN_TEST_SYNC_WINDOW")!=null ||
             !File.Exists(Path.Combine(AppContext.BaseDirectory,"pattern-test-only")) ||
             !RecordingToolbar.Available || RecordingToolbar.DropPatternInput!=null || RecordingToolbar.RefusePatternResume!=null)
-            throw new IOException("Requires resume, edit, retake or retake-resume on an isolated Windows diagnostics pattern worker");
-        bool resume=route is "resume" or "retake-resume", retake=route is "retake" or "retake-resume";
+            throw new IOException("Requires a manual audio retry or retake route on an isolated Windows diagnostics pattern worker");
+        bool replaceTake=route=="retake-success";
+        bool resume=route is "resume" or "retake-resume", retake=replaceTake || route is "retake" or "retake-resume";
         string tag="F09-15 manual pause "+route;
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token=limit.Token;
@@ -81,7 +82,14 @@ public partial class SaveWindow
         // exists. The test-only start failure closes the worker; never send the
         // in-flight disconnect command already exercised by RecordLossCase.
         int starts=0;
-        RecordingToolbar.RefusePatternResume=()=>++starts==1 || !resume;
+        RecordingToolbar.RefusePatternResume=()=>
+        {
+            starts++;
+            if (!replaceTake) return starts==1 || !resume;
+            Check(File.ReadAllBytes(firstClip).SequenceEqual(before) && File.GetLastWriteTimeUtc(firstClip)==originalTime,
+                tag+" original bytes retained at new worker start");
+            return false;
+        };
         try
         {
             for (int attempt=1;attempt<=(resume || retake ? 1 : 2);attempt++)
@@ -96,6 +104,15 @@ public partial class SaveWindow
                         tag+" no replacement before confirmation");
                     Press(question.GetVisualDescendants().OfType<Button>().Single(b=>Equals(b.Content,"重录")));
                     await Wait(()=>!question.IsVisible,"retake prompt closed");
+                    if (replaceTake)
+                    {
+                        await Wait(()=>Live() && !Directory.Exists(session),"replacement committed");
+                        string next=Directory.GetDirectories(Path.GetDirectoryName(session)!,".FlyPin-*").Single();
+                        Check(next!=session && Bar()==original && starts==1,tag+" new session with the same controller");
+                        session=next;
+                        await Task.Delay(1250,token);
+                        break;
+                    }
                 }
                 else Press(Find("继续")!);
                 await Wait(()=>starts==attempt && Status()?.StartsWith("所选音源不可用")==true &&
@@ -125,7 +142,13 @@ public partial class SaveWindow
             await editor.ClipReady(token);
             var clips=Clips();
             int total=clips.Sum(Count);
-            Check(starts==(retake && !resume ? 1 : 2) && clips.Length==(resume?2:1) && clips[0]==firstClip &&
+            if (replaceTake)
+            {
+                Check(clips.Length==1 && clips[0]!=firstClip && !File.Exists(firstClip) && !File.Exists(movie),
+                    tag+" only replacement in editor");
+                first=total;
+            }
+            else Check(starts==(retake && !resume ? 1 : 2) && clips.Length==(resume?2:1) && clips[0]==firstClip &&
                 File.ReadAllBytes(firstClip).SequenceEqual(before) && !File.Exists(movie),
                 $"{tag} original clip in editor, {total} total frames across {clips.Length} clips");
             await editor.Export(movie).WaitAsync(token);
