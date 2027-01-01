@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Media.Imaging;
 using Avalonia.Themes.Fluent;
@@ -415,7 +416,15 @@ public partial class SaveWindow
                     throw new IOException($"Incomplete recording options at {dialog.Position} buttons={buttons.Length}");
                 foreach (var button in buttons)
                 {
-                    var bounds=new PixelRect(button.PointToScreen(default),PixelSize.FromSize(button.Bounds.Size,1));
+                    // FitControls puts the content in a Viewbox on narrow displays.
+                    // Both corners need the same transform into screen points.
+                    var end=button.PointToScreen(new Point(button.Bounds.Width,button.Bounds.Height));
+                    var bounds=new PixelRect(button.PointToScreen(default),end);
+                    Console.WriteLine($"MULTI record action {button.Name} screen={bounds} layout={button.Bounds.Size}");
+                    if (bounds.Width<=0 || bounds.Height<=0 ||
+                        dialog.InputHitTest(dialog.PointToClient(bounds.Center)) is not Visual hit ||
+                        (hit!=button && !hit.GetVisualAncestors().Contains(button)))
+                        throw new IOException($"Recording action {button.Name} not hittable at {bounds.Center}");
                     if (!areas.Any(a=>a.Contains(bounds)) || display.Width<455 && !display.Contains(bounds))
                         throw new IOException($"Recording action {button.Name} outside screen: {bounds}");
                 }
