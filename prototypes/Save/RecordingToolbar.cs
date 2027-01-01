@@ -296,7 +296,9 @@ internal static class RecordingToolbar
         }
         var status = new TextBlock { Name = "recordingStatus", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         var cameraWarning = new TextBlock { Name = "recordingCamera", Text = "摄像头不可用", VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
-        var close = new Button { Content = "×", Width = 30, Height = 28, Padding = new(0) };
+        var close = new Button { Content = "×", Width = 30, Height = 28, Padding = new(0),
+            HorizontalContentAlignment = HorizontalAlignment.Center };
+        Avalonia.Automation.AutomationProperties.SetName(close,"放弃本次录制");
         ToolTip.SetTip(close,"放弃本次录制");
         var grip = new Border { Background = Brushes.Transparent, Child = status };
         var header = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 5, Height = 28,
