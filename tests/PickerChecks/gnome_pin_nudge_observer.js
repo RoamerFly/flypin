@@ -82,12 +82,16 @@ export default class NudgeObserver extends Extension {
             }
             if (wheel && active && GLib.file_test(root+'/wheel-up', GLib.FileTest.EXISTS)) {
                 const now=GLib.get_monotonic_time();
-                if (step===0) pointer.notify_absolute_motion(now,r.x+250,r.y+90);
-                if (step===4) pointer.notify_discrete_scroll(now,Clutter.ScrollDirection.UP,Clutter.ScrollSource.WHEEL);
-                if (step<5) step++;
+                if (step===0 || step===3 || step===6)
+                    pointer.notify_absolute_motion(now,r.x+220+step*5,r.y+90);
+                if (step===11) {
+                    GLib.file_set_contents(root+'/seat',global.get_pointer().join(' '));
+                    pointer.notify_discrete_scroll(now,Clutter.ScrollDirection.UP,Clutter.ScrollSource.WHEEL);
+                }
+                if (step<12) step++;
                 else if (GLib.file_test(root+'/wheel-right',GLib.FileTest.EXISTS)) {
-                    if (step===5) keyboard.notify_keyval(now,Clutter.KEY_Right,Clutter.KeyState.PRESSED);
-                    if (step===7) keyboard.notify_keyval(now,Clutter.KEY_Right,Clutter.KeyState.RELEASED);
+                    if (step===12) keyboard.notify_keyval(now,Clutter.KEY_Right,Clutter.KeyState.PRESSED);
+                    if (step===14) keyboard.notify_keyval(now,Clutter.KEY_Right,Clutter.KeyState.RELEASED);
                     step++;
                 }
             }
