@@ -283,7 +283,7 @@ public partial class SaveWindow
             throw new IOException("Expected real initial screen recording authorization");
         int allowed=0,denied=0,reads=0;
         using var first=seed.Copy(SKColorType.Bgra8888);
-        SKBitmap? second=null;
+        SKBitmap? second=null, beforeDenial=null;
         async Task<SKBitmap?> Live(CancellationToken ct)
         {
             if (++reads!=1 || denied!=0) throw new IOException("Unexpected additional frame acquisition");
@@ -294,7 +294,12 @@ public partial class SaveWindow
         // Observe actual authorization until the native second frame is
         // stitched. Only the subsequent preflight result is simulated.
         ScrollToolbar.TestScrollPermission=()=>{
-            if (session.Length==180 && second!=null) { denied++; return false; }
+            if (session.Length==180 && second!=null)
+            {
+                beforeDenial ??= session.Finish();
+                denied++;
+                return false;
+            }
             allowed++;
             return MacPointer.CanReadScreen();
         };
@@ -339,6 +344,28 @@ public partial class SaveWindow
             using var result=await capture.WaitAsync(TimeSpan.FromSeconds(4),token) ?? throw new IOException("No retained image");
             Check(clicks==1 && !bar.IsVisible && scrollController==null && reads==1 && denied==1 &&
                 result.Width==240 && result.Height==180 && second!=null,"F06-19 native Done returned 240x180 and released controller");
+            using (var png1=first.Encode(SKEncodedImageFormat.Png,100))
+            using (var png2=second!.Encode(SKEncodedImageFormat.Png,100))
+            using (var png3=result.Encode(SKEncodedImageFormat.Png,100))
+            {
+                File.WriteAllBytes(Path.Combine(Root,"first.png"),png1.ToArray());
+                File.WriteAllBytes(Path.Combine(Root,"second.png"),png2.ToArray());
+                File.WriteAllBytes(Path.Combine(Root,"retained.png"),png3.ToArray());
+            }
+            Check(beforeDenial!=null && result.GetPixelSpan().SequenceEqual(beforeDenial.GetPixelSpan()),
+                "F06-19 before denial and native Done 43200 pixels exact");
+            int diff=0,peak=0,neither=0;
+            for (int y=0;y<180;y++) for (int x=0;x<240;x++)
+            {
+                var a=y<160?first.GetPixel(x,y):second!.GetPixel(x,y-20);
+                var b=y>=20?second!.GetPixel(x,y-20):a;
+                var r=result.GetPixel(x,y);
+                if (r!=a && r!=b) neither++;
+                if (a==b) continue;
+                diff++;
+                peak=Math.Max(peak,Math.Max(Math.Abs(a.Red-b.Red),Math.Max(Math.Abs(a.Green-b.Green),Math.Abs(a.Blue-b.Blue))));
+            }
+            Console.WriteLine($"::notice title=Mac capture overlap::different={diff}/33600 peak={peak} neither={neither}");
             // Compare raw BGRA rows, independent of color-profile conversion.
             // The second frame must match the full overlap and the new tail.
             for (int y=0;y<180;y++)
@@ -348,8 +375,6 @@ public partial class SaveWindow
                     y>=20 && !row.SequenceEqual(second!.GetPixelSpan().Slice((y-20)*second.RowBytes,240*4)))
                     throw new IOException("Unexpected retained pixels at row "+y);
             }
-            using var png=result.Encode(SKEncodedImageFormat.Png,100);
-            File.WriteAllBytes(Path.Combine(Root,"retained.png"),png.ToArray());
             Check(true,$"F06-19 native Done at {point}, 43200 pixels and 140 overlap rows exact");
         }
         finally
@@ -357,6 +382,7 @@ public partial class SaveWindow
             ScrollToolbar.TestScrollPermission=null;
             if (bar?.IsVisible==true) bar.Close();
             second?.Dispose();
+            beforeDenial?.Dispose();
             Console.WriteLine($"::notice title=Mac F06-19 preflight::length={session.Length} allowed={allowed} simulatedDenied={denied} reads={reads}");
         }
     }
