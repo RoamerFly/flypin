@@ -32,6 +32,9 @@ def probe(app, picture, expect_resident):
         while time.monotonic()<deadline:
             assert win32event.WaitForSingleObject(proc, 0)!=0, win32process.GetExitCodeProcess(proc)
             try:
+                # EnumDesktopWindows can return zero for an empty desktop
+                # without setting last error. Clear any prior filesystem status.
+                ctypes.windll.kernel32.SetLastError(0)
                 handles = desktop.EnumDesktopWindows()
             except pywintypes.error as error:
                 if error.winerror:
