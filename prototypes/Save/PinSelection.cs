@@ -221,7 +221,10 @@ internal sealed partial class PinWindow
                 : Math.Clamp(grip.PhysicalZoom + delta, .1, 8) / RenderScaling);
             // X11 can deliver ConfigureNotify for the move before a deferred
             // layout sends the resize, restoring the previous client size.
-            if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
+            // AppKit also needs the size applied on the original screen
+            // before a cross-screen move changes the backing scale. Keep
+            // both operations in Avalonia rather than also writing NSWindow.
+            if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
                 UpdateLayout();
             // 1.0.1 anchors the opposite edge and uses integer division to
             // centre the other axis. An odd pixel stays on the trailing side.
@@ -239,11 +242,7 @@ internal sealed partial class PinWindow
             {
                 var target = new PixelPoint(grip.Origin.X + Offset(grip.Width - Width, grip.X),
                     grip.Origin.Y + Offset(grip.Height - Height, grip.Y));
-                // Move the old frame into the destination display before
-                // growing it to the left. Otherwise its right edge can extend
-                // beyond the source display while the backing changes.
                 if (!OperatingSystem.IsMacOS() || Position!=target) Position = target;
-                if (OperatingSystem.IsMacOS()) UpdateLayout();
             }
             e.Handled = true;
         };
