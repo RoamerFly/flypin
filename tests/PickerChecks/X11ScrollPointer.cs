@@ -75,7 +75,15 @@ public partial class SaveWindow
             else if (app.Windows.FirstOrDefault(w=>w.IsVisible && w.Title=="选择截图区域") is { } window)
             {
                 var picker=window.GetVisualDescendants().OfType<RegionPicker>().FirstOrDefault();
-                if (picker is { Bounds.Width:>0 }) Note(picker.ScrollInputState());
+                if (picker is { Bounds.Width:>0 })
+                {
+                    if (Environment.GetEnvironmentVariable("FLYPIN_SEAM") is "left" or "right")
+                        File.WriteAllLines(Path.Combine(AppContext.BaseDirectory,"screens.txt"),
+                            window.Screens.All.OrderBy(s=>s.Bounds.X).Select(s=>
+                                FormattableString.Invariant($"{s.Bounds.X} {s.Bounds.Y} {s.Bounds.Width} {s.Bounds.Height} {s.Scaling}"))
+                            .Append($"host {window.PointToScreen(default)} {window.ClientSize} scale={window.RenderScaling}"));
+                    Note(picker.ScrollInputState());
+                }
             }
             else if (owner.scrollController!=null && Environment.GetEnvironmentVariable("FLYPIN_X11_EDGES")=="1")
                 Note("capture-hidden");

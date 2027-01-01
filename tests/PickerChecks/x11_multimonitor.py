@@ -16,7 +16,11 @@ def main():
         return sp.check_output(list(map(str,args)),text=True,timeout=5).strip()
     offset=os.environ.get("FLYPIN_OFFSET_TEST")=="1"
     right="1024/181x660/116+1024+108" if offset else "1024/271x768/203+1024+0"
-    for name,rect,port in (("left","1024/271x768/203+0+0","screen"),("right",right,"none")):
+    seam=os.getenv("FLYPIN_SEAM")
+    left="1024/271x768/203+0+0"
+    if seam=="left":
+        left,right="1024/181x660/116+0+108","1024/271x768/203+1024+0"
+    for name,rect,port in (("left",left,"screen"),("right",right,"none")):
         run("xrandr","--setmonitor",name,rect,port)
     heads=run("xrandr","--listactivemonitors")
     print("::notice title=X11 RandR::"+" / ".join(heads.splitlines()))
@@ -59,7 +63,7 @@ def main():
     run("scrot","reference.png")
     assert Image.open("reference.png").convert("RGB").tobytes()==canvas.tobytes(),"canvas geometry"
     clip=Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
-    xd("mousemove",1500,490)
+    xd("mousemove",490 if seam=="left" else 1500,490)
     app=sp.Popen(["./FlyPin.Save"])
     try:
         wait(lambda:icons and state()=="resident","tray ready")
@@ -67,6 +71,38 @@ def main():
         xd("key","F1")
         wait(lambda:state()=="picker","global F1")
         settle(.5)
+        if seam in ("left","right"):
+            target=Path(os.environ["FLYPIN_DUAL_OUTPUT"])
+            layout=Path("screens.txt").read_text()
+            (target/"screens.txt").write_text(heads+"\n"+layout)
+            print("::notice::"+layout.replace("\n"," / "))
+            active=xd("getactivewindow")
+            assert int(xd("getwindowpid",active))==app.pid
+            g=dict(s.split("=",1) for s in xd("getwindowgeometry","--shell",active).splitlines())
+            assert tuple(int(g[k]) for k in ("X","Y","WIDTH","HEIGHT"))==(0,0,2048,768),g
+            box=(751,109,1318,438)
+            x,y,r,b=box
+            start,end=((x,y),(r,b)) if seam=="left" else ((r,b),(x,y))
+            xd("mousemove",*start,"sleep",.15,"mousedown",1,"sleep",.12,"mousemove",1024,235,
+               "sleep",.25,"mousemove",*end,"sleep",.28,"mouseup",1)
+            wait(lambda:state().startswith("toolbar "),"selection across offset seam")
+            settle(.3)
+            run("scrot",target/"selection.png")
+            (target/"selection.txt").write_text(trace.read_text())
+            expected=canvas.crop(box)
+            expected.save(target/"expected.png")
+            xd("key","Return")
+            wait(clip.wait_is_image_available,"mixed scale PNG")
+            got=Image.open(io.BytesIO(clip.wait_for_image().save_to_bufferv("png",[],[])[1])).convert("RGB")
+            got.save(target/"actual.png")
+            report=f"{seam} {start} to {end} {trace.read_text().splitlines()[-2:]} clipboard={got.size}"
+            print("::notice::"+report)
+            assert f"toolbar {x} {y} {r-x} {b-y}" in (target/"selection.txt").read_text().splitlines(),report
+            assert got.size==expected.size and got.tobytes()==expected.tobytes(),report
+            screens=[list(map(float,s.split())) for s in layout.splitlines() if not s.startswith("host ")]
+            assert len(screens)==2 and sorted(s[-1] for s in screens)==[1.25,1.5],screens
+            (target/"checks.txt").write_text(f"PASS F01-03 {report} {(r-x)*(b-y)} pixels exact")
+            return
         if os.getenv("FLYPIN_PIN_OFFSET")=="1":
             box=(1660,362,2044,610)
             target=Path(os.environ["FLYPIN_DUAL_OUTPUT"])
