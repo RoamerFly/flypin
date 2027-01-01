@@ -30,7 +30,7 @@ def exercise():
     import gi
     gi.require_version("IBus","1.0")
     from gi.repository import IBus
-    sp.run(["ibus-daemon","--daemonize","--xim","--panel","disable"],check=True,timeout=10)
+    sp.run(["ibus-daemon","--daemonize","--xim"],check=True,timeout=10)
     try:
         time.sleep(1)
         IBus.init()
@@ -39,6 +39,7 @@ def exercise():
             if bus.is_connected(): break
             time.sleep(.15)
         assert bus.is_connected(),"No private IBus"
+        time.sleep(3)  # let the desktop panel finish its initial keyboard selection
         assert bus.set_global_engine("libpinyin"),"Cannot select libpinyin"
         assert bus.get_global_engine().get_name()=="libpinyin"
         probe=sp.run(["gdbus","call","--session","--dest","org.freedesktop.portal.IBus",

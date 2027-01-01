@@ -42,6 +42,10 @@ public partial class SaveWindow
         var xid=handle.Handle.ToString();
         await Run("xdotool","windowfocus",xid);
         await Wait(()=>host.IsActive && field.Bounds.Width>50,"X11 foreground "+stage);
+        // Trigger a real focus transition after async creation of the input context.
+        await Task.Delay(700,token);
+        await Run("xdotool","key","Tab");
+        await Wait(()=>!field.IsFocused,"tab away from the initial text input");
         bool clicked=false;
         field.AddHandler(InputElement.PointerPressedEvent,(_,_)=>clicked=true,RoutingStrategies.Tunnel,true);
         var at=field.PointToScreen(new Point(field.Bounds.Width*.72,14));
