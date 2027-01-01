@@ -366,16 +366,20 @@ public partial class SaveWindow
                 peak=Math.Max(peak,Math.Max(Math.Abs(a.Red-b.Red),Math.Max(Math.Abs(a.Green-b.Green),Math.Abs(a.Blue-b.Blue))));
             }
             Console.WriteLine($"::notice title=Mac capture overlap::different={diff}/33600 peak={peak} neither={neither}");
-            // Compare raw BGRA rows, independent of color-profile conversion.
-            // The second frame must match the full overlap and the new tail.
+            // With no header/footer, 20px movement and 140px of overlap,
+            // the documented 12px inset splices at row 148. Check the
+            // actual source of every byte, even when the two OS captures
+            // have slightly different colors for the same document pixel.
+            Check(neither==0 && peak<=1,$"F06-19 OS overlap identical={diff==0} different={diff}/33600 peak={peak}");
             for (int y=0;y<180;y++)
             {
                 var row=result.GetPixelSpan().Slice(y*result.RowBytes,240*4);
-                if (y<160 && !row.SequenceEqual(first.GetPixelSpan().Slice(y*first.RowBytes,240*4)) ||
-                    y>=20 && !row.SequenceEqual(second!.GetPixelSpan().Slice((y-20)*second.RowBytes,240*4)))
-                    throw new IOException("Unexpected retained pixels at row "+y);
+                var source=y<148 ? first : second!;
+                int inputRow=y<148 ? y : y-20;
+                if (!row.SequenceEqual(source.GetPixelSpan().Slice(inputRow*source.RowBytes,240*4)))
+                    throw new IOException("Unexpected retained source pixels at row "+y);
             }
-            Check(true,$"F06-19 native Done at {point}, 43200 pixels and 140 overlap rows exact");
+            Check(true,$"F06-19 native Done at {point}, 43200 source pixels exact at seam 148");
         }
         finally
         {
