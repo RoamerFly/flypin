@@ -510,8 +510,12 @@ jobs:
           cc -std=gnu11 -O2 -pthread -fPIC -shared -Wl,-z,defs,-z,relro,-z,now -o "$dir/libflypin-portal.so" prototypes/Save/portal_video.c $(pkg-config --cflags --libs libpipewire-0.3)
           cc -std=gnu11 -O2 tests/PickerChecks/wayland_resize_source.c -o "$RUNNER_TEMP/flypin-resize-source" $(pkg-config --cflags --libs libpipewire-0.3)
           export FLYPIN_FOCUS_COMPOSITOR=weston
-          if [[ "$CLOCK_CAMERA_UI" != 1 ]]; then export FLYPIN_INTERRUPT_QUICK=1 FLYPIN_INTERRUPT_BOTH=1; fi
-          /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" record-resize-live
+          if [[ "${{ contains(github.event.head_commit.message, '[monitor-reopen]') }}" == true ]]; then
+            FLYPIN_MONITOR_REOPEN=1 /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" record-monitor
+          else
+            if [[ "$CLOCK_CAMERA_UI" != 1 ]]; then export FLYPIN_INTERRUPT_QUICK=1 FLYPIN_INTERRUPT_BOTH=1; fi
+            /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" record-resize-live
+          fi
       - uses: actions/upload-artifact@v6
         if: always()
         with:

@@ -8,7 +8,12 @@ from wayland_ink_input import save_portal,locate
 
 def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,wait,settle,snap,observed,xd=None):
     hint, = [s for s in observed() if s.startswith("monitor hint ")]
-    assert "重新打开 FlyPin" in hint,hint
+    assert "重新打开 FlyPin" in hint and "截图快捷键" not in hint,hint
+    reopen=hasattr(origin,"unbind_capture")
+    if reopen:
+        assert not xd and Path.cwd()==Path.home()/"FlyPin"
+        origin.unbind_capture()
+        settle(.4)
     movie=Path.home()/"monitor.mp4"
     chooser=save_portal(bus,root,movie)
     click(cx,cy-52)
@@ -28,10 +33,14 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
         if xd:
             overlay.hidden()
         assert "Close" not in cast and not movie.exists()
-        key("F1")
-        wait(lambda:any(s.startswith((f"monitor paused {n} ","monitor error ")) for s in observed()),"paused after F1",12)
+        if reopen:
+            assert not any(s.startswith(f"monitor paused {n} ") for s in observed())
+            subprocess.run(["./FlyPin.Save"],timeout=9,check=True)
+        else:
+            key("F1")
+        wait(lambda:any(s.startswith((f"monitor paused {n} ","monitor error ")) for s in observed()),"paused after reopen" if reopen else "paused after F1",12)
         assert not any(s.startswith("monitor error ") for s in observed()),observed()[-6:]
-        assert actions.count("F1")==n+1,actions
+        assert actions.count("F1")==(1 if reopen else n+1),actions
         left,top=locate(out,"bar","pause"+str(n),snap,settle)
         if xd:
             overlay.toolbar(n,(left,top))
@@ -58,5 +67,6 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
     peak=int(np.minimum(green,blue).max())
     assert cut>=6 and len(frames)-cut>=6 and np.all(green[:cut]<=12) and np.all(blue[cut:]<=12),(
         "unexpected colors",green.tolist(),blue.tolist())
-    return (f"F09-09 private monitor grant, hidden twice, GTK F1 x2 restores 446x192 toolbar, "
+    method="second launch x2 after unbinding capture" if reopen else "GTK F1 x2"
+    return (f"F09-09 private monitor grant, hidden twice, {method} restores 446x192 toolbar, "
             f"MP4 green {cut} + blue {len(frames)-cut} frames, RGB peak={peak}, no paused magenta, released")

@@ -465,6 +465,12 @@ def bind_focus_portal(bus, root, origin, startup):
 
     bus.register_object(root,node.interfaces[0],receive)
     origin.connect("key-release-event",release)
+    if os.getenv("FLYPIN_MONITOR_REOPEN")=="1":
+        def unbind():
+            assert session and client and actions==["CreateSession","BindShortcuts","F1"]
+            bus.emit_signal(client,root,iface,"ShortcutsChanged",V("(oa(sa{sv}))",(session,[])))
+            actions.append("Unbound")
+        origin.unbind_capture=unbind
     if startup:
         data = Path("env/data")
         data.mkdir(parents=True,exist_ok=True)
