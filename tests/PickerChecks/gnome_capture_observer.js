@@ -55,7 +55,7 @@ export default class CaptureObserver extends Extension {
         this._keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         let log = '', previous = '', ready = false;
         this._confirm = GLib.path_get_basename(root)==='scroll-mask-secondary-confirm';
-        this._secondary = this._confirm || ['scroll-mask-secondary','scroll-mask-secondary-unplug']
+        this._secondary = this._confirm || ['scroll-mask-secondary','scroll-mask-secondary-unplug','scroll-mask-secondary-direct']
             .includes(GLib.path_get_basename(root));
         const resident = GLib.path_get_basename(root).startsWith('resident-');
         if (GLib.path_get_basename(root) === 'resident-conflict') {
