@@ -584,6 +584,39 @@ jobs:
           name: classic-manual-cues
           path: artifacts/parity/wayland-input/
           retention-days: 7
+  edge-return:
+    if: contains(github.event.head_commit.message, '[edge-return]')
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Prepare the isolated image decoder and UI automation client
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: Pillow==11.3.0
+      - name: Return to the tested Edge window from a live pin
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable Windows only' }
+          $app = Join-Path $env:RUNNER_TEMP 'flypin-edge-return'
+          dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false -p:FlyPinDiagnostics=true -o $app
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $log = Join-Path $env:RUNNER_TEMP 'edge-return.log'
+          python -B -X utf8 prototypes/Save/verify_edge_return.py "$app/FlyPin.Save.exe" --click-pin *> $log
+          $code=$LASTEXITCODE
+          $lines=Get-Content -LiteralPath $log -Tail 13
+          Write-Host ("::notice title=Windows Edge return::" + ($lines -join '%0A'))
+          exit $code
   windows-input:
     if: contains(github.event.head_commit.message, '[windows-input]') || contains(github.event.head_commit.message, '[windows-tray]')
     runs-on: windows-2025

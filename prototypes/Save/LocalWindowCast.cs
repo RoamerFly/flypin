@@ -65,8 +65,8 @@ internal sealed class LocalWindowCast : ILiveWindow
         var instructions=new StackPanel { Spacing=4 };
         instructions.Children.Add(new TextBlock { Text=review ? "框选跟随区域，按比例适应窗口缩放。关闭跟随窗口即可停止共享。" : "选择窗口后框选区域。按 F 定格并停止共享。",
             TextWrapping=Avalonia.Media.TextWrapping.Wrap });
-        if (!review && (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()))
-            instructions.Children.Add(new TextBlock { Text="浏览器停帧时，右键贴图选择「切回源窗口」。最小化会停止共享。",
+        if (!review)
+            instructions.Children.Add(new TextBlock { Text="画面停住时，右键贴图，选择「更多操作 → 切回源窗口」。最小化源窗口会停止共享。",
                 TextWrapping=Avalonia.Media.TextWrapping.Wrap,FontSize=13 });
         grid.Children.Add(instructions);
         Grid.SetRow(list,1);

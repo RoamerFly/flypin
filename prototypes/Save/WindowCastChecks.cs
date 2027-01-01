@@ -420,7 +420,8 @@ public partial class SaveWindow
             if (task.IsCompleted) { await task; throw new IOException("Edge session ended early"); }
             var livePin=pins.Single();
             var menu=((Border)livePin.Content!).ContextMenu!;
-            var focus=menu.Items.OfType<MenuItem>().Single(m=>m.Header as string=="切回源窗口");
+            var more=menu.Items.OfType<MenuItem>().Single(m=>m.Header as string=="更多操作");
+            var focus=more.Items.OfType<MenuItem>().Single(m=>m.Header as string=="切回源窗口");
             if (!focus.IsVisible || !livePin.IsLive) throw new IOException("Missing source action");
             File.WriteAllText(Path.Combine(folder,"ready"),"");
             if (video)
