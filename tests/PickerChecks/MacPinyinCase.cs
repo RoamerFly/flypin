@@ -130,6 +130,18 @@ internal static partial class MacPointer
             if (current==0) return "";
             try { return Name(current); } finally { CFRelease(current); }
         }
+        string[] ActiveModes()
+        {
+            var list=TISCreateInputSourceList(0,0);
+            if (list==0) throw new IOException("Missing enabled input sources");
+            try
+            {
+                return Enumerable.Range(0,(int)CFArrayGetCount(list)).Select(i=>CFArrayGetValueAtIndex(list,i))
+                    .Where(Enabled).Select(Name).OrderBy(n=>n,StringComparer.Ordinal).ToArray();
+            }
+            finally { CFRelease(list); }
+        }
+        var baseline=ActiveModes();
         var original=TISCopyCurrentKeyboardInputSource();
         var all=TISCreateInputSourceList(0,1);
         try
@@ -213,9 +225,15 @@ internal static partial class MacPointer
                 }
                 bool stillOn=RestoreState(name,false);
                 bool engineOn=engine!=0 && RestoreState("com.apple.inputmethod.SCIM",false);
-                if (restore!=0 || Current()!=Name(original) || stillOn==added || engine!=0 && engineOn==enableEngine)
+                // The all-sources catalog retains a preferred child for a disabled
+                // engine. Verify the entire enabled list, not just the selected ID.
+                var after=ActiveModes();
+                if (stillOn==added)
+                    Console.WriteLine($"::warning title=F02-09 catalog::mode={stillOn} engine={engineOn} available={after.Contains(name)}");
+                if (restore!=0 || Current()!=Name(original) || engine!=0 && engineOn==enableEngine ||
+                    !baseline.SequenceEqual(after) || (stillOn==added && (!enableEngine || engineOn || after.Contains(name))))
                     throw new IOException($"Failed restoring input select={restore} current={Current()} original={Name(original)} mode={stillOn} engine={engineOn}");
-                Console.WriteLine("::notice title=F02-09 IME::original keyboard source restored");
+                Console.WriteLine("::notice title=F02-09 IME::original keyboard and full enabled source list restored");
             }
         }
         finally
