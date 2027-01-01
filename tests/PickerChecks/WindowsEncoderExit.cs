@@ -16,7 +16,7 @@ internal static class WindowsEncoderExit
         static string? Env(string key)=>Environment.GetEnvironmentVariable(key);
         if (!OperatingSystem.IsWindows() || frames<14 || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
             Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_OS")!="Windows" || !long.TryParse(Env("GITHUB_RUN_ID"),out _) ||
-            Env("FLYPIN_RECORD_BAR") is not ("encoder-stop" or "encoder-resume")) return;
+            Env("FLYPIN_RECORD_BAR") is not ("encoder-stop" or "encoder-resume" or "quick-encoder")) return;
         string run=Path.Combine(Env("RUNNER_TEMP")!,"flypin-bar-"+Env("FLYPIN_RECORD_BAR"));
         string request=Path.Combine(run,"exit.request");
         if (!File.Exists(request)) return;
@@ -31,7 +31,7 @@ internal static class WindowsEncoderExit
         var fragment=new FileInfo(args[^1]);
         if (!Same(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),Path.Combine(env,"recorder")) ||
             !Same(encoder.StartInfo.FileName,Path.Combine(env,"bin","ffmpeg.exe")) ||
-            !Same(fragment.Directory?.Parent?.FullName,Path.Combine(env,"temp")) ||
+            !Same(fragment.Directory?.Parent?.FullName,Env("FLYPIN_RECORD_BAR")=="quick-encoder" ? Path.Combine(run,"output") : Path.Combine(env,"temp")) ||
             !Regex.IsMatch(fragment.Directory!.Name,@"^\.FlyPin-[0-9a-f]{32}\z") ||
             !Regex.IsMatch(fragment.Name,@"^pending-000000-[0-9a-f]{32}\.part\.mkv\z") ||
             Value("-f")!="gdigrab" || Value("-i")!="desktop" || Value("-video_size")!="320x128" ||

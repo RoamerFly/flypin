@@ -69,7 +69,8 @@ def verify(ffmpeg, movie, width, height, interruption=None):
 
 
 def run(mode,interruption=None):
-    layout=mode in ("layout-stop","layout-resume")
+    quick=mode.startswith("quick-")
+    layout=mode in ("layout-stop","layout-resume","quick-layout")
     case="F09-15" if interruption else "F09-09"
     full=mode.endswith("full")
     narrow=mode.endswith("narrow")
@@ -233,9 +234,13 @@ def run(mode,interruption=None):
                 return None
             if hidden:
                 return hwnd,[]
-            if (hwnd,"FlyPin · 录屏") not in win.visible():
+            if (hwnd,"FlyPin · 快速 MP4" if quick else "FlyPin · 录屏") not in win.visible():
                 return None
             buttons=row("buttons")
+            if quick:
+                if len(buttons)!=3 or "停止并保存" not in buttons[2].split(",") or "暂停" in buttons[2]: return None
+                require(rect(hwnd)==expected and u.GetWindowLongW(ptr(hwnd),-20)&8,"Wrong quick controller")
+                return hwnd,buttons
             if len(buttons)!=3 or "-" in buttons[:2]:
                 return None
             names=set(buttons[2].split(","))
@@ -414,8 +419,44 @@ def run(mode,interruption=None):
             require(row("work")==[f"0,0,390,{work.bottom}"] and "notice=True" in choices,
                     "FlyPin did not see the narrow shell workspace or F8 notice")
         since=len(events())
+        if quick:
+            box=wait(lambda:row("fast") if row("fast")[1:]==["False"] and row("fast")[0]!="-" else None,"quick option")
+            tap(dialog,position(box[0]))
+            wait(lambda:row("fast")[1:]==["True"],"quick selected")
         tap(dialog,position(choices[0]),arm=True)
         bar,buttons=state(False,since,1)
+        if quick:
+            settle(.75,guard)
+            session,=output.glob(".FlyPin-*")
+            fragment,=session.glob("pending-000000-*.part.mkv")
+            require(fragment.stat().st_size>0 and not movie.exists(),"missing active quick session")
+            if layout:
+                from windows_record_layout import change
+                change(interruption.expanded)
+            else:
+                (run_dir/"exit.request").touch(exist_ok=False)
+            def notice():
+                guard()
+                seen=row("confirm")
+                return seen if len(seen)==4 and "-" not in seen else None
+            hwnd,ok,exact,clip=wait(notice,"one recovery notice and sealed clip",25)
+            require(row("notice")==["1","published=True"] and exact=="True" and not row("editing") and
+                    not session.exists() and list(output.iterdir())==[movie],"quick publication or message mismatch")
+            if not layout:
+                receipt=(run_dir/"exit.result").read_text(encoding="utf-8")
+                require(re.fullmatch(r"exit=93 progress=[0-9]+",receipt) and (run_dir/"exit.accepted").exists(),receipt)
+            interruption.session=session
+            interruption.first_frames=int(re.fullmatch(r"clip-000000-([0-9]{10})[.]mkv",clip)[1])
+            before=movie.stat().st_mtime_ns,hashlib.sha256(movie.read_bytes()).digest()
+            tap(int(hwnd),position(ok))
+            wait(lambda:row("complete")==["saved","f8=False"],"quick confirmation")
+            settle(.4)
+            require(row("notice")==["1","published=True"] and not row("editing") and not row("failure") and
+                    list(output.iterdir())==[movie] and before==(movie.stat().st_mtime_ns,hashlib.sha256(movie.read_bytes()).digest()),
+                    "second publication or unexpected editor")
+            verify(app/"env/bin/ffmpeg.exe",movie,width,height,interruption)
+            note(f"PASS F09-15 {mode} {clip}, published before notice, no rewrite or editor, {checks} checks")
+            return
         if interruption:
             buttons=interruption.interrupt(app,bar,guard,paint)
         else:

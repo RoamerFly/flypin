@@ -18,13 +18,25 @@ public partial class SaveWindow
         string? mode=Env("FLYPIN_RECORD_BAR");
         if (!OperatingSystem.IsWindows() || mode is not ("standard" or "full" or "narrow" or
             "private-full" or "fallback-full" or "fallback-narrow" or
-            "layout-stop" or "layout-resume" or "encoder-stop" or "encoder-resume") ||
+            "layout-stop" or "layout-resume" or "encoder-stop" or "encoder-resume" or "quick-encoder" or "quick-layout") ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_OS")!="Windows" || !long.TryParse(Env("GITHUB_RUN_ID"),out _)) return;
         string run=Path.Combine(Env("RUNNER_TEMP")!,"flypin-bar-"+Env("FLYPIN_RECORD_BAR"));
         if (!string.Equals(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),Path.Combine(run,"app"),
                            StringComparison.OrdinalIgnoreCase)) return;
         string movie=Path.Combine(run,"output","控制条 实录.mp4");
+        bool quick=mode.StartsWith("quick-");
+        int notices=0;
+        string? sealedName=null;
+        FileSystemWatcher? quickWatcher=null;
+        if (quick)
+        {
+            quickWatcher=new FileSystemWatcher(Path.GetDirectoryName(movie)!,"clip-*.mkv")
+                { IncludeSubdirectories=true,NotifyFilter=NotifyFilters.FileName };
+            quickWatcher.Created+=(_,e)=>Volatile.Write(ref sealedName,Path.GetFileName(e.Name));
+            quickWatcher.Renamed+=(_,e)=>Volatile.Write(ref sealedName,Path.GetFileName(e.Name));
+            quickWatcher.EnableRaisingEvents=true;
+        }
         bool compact=mode.EndsWith("full") || mode.EndsWith("narrow");
         bool fallback=mode.StartsWith("fallback-");
         // Reproduce the actual hook left installed after a user switched
@@ -87,7 +99,9 @@ public partial class SaveWindow
         Window? bar=null;
         TextBlock? clock=null;
         Window.WindowOpenedEvent.AddClassHandler<Window>((w,_)=>{
-            if (w.Title!="FlyPin · 录屏") return;
+            if (quick && w.Title=="快速 MP4")
+                Emit("notice",$"{++notices} published={File.Exists(movie)}");
+            if (w.Title!=(quick ? "FlyPin · 快速 MP4" : "FlyPin · 录屏")) return;
             if (bar!=null && bar!=w) Emit("failure","controller replaced");
             bar=w;
             clock=Element<TextBlock>(w,"recordingStatus");
@@ -121,12 +135,26 @@ public partial class SaveWindow
                             var area=monitor.WorkingArea;
                             Emit("work",$"{area.X},{area.Y},{area.Width},{area.Height}");
                         }
+                        if (quick)
+                        {
+                            options.ChooseQuickPath=()=>Task.FromResult<string?>(movie);
+                            var check=Element<CheckBox>(options,"quick");
+                            Emit("fast",$"{PointOf(check)} {check?.IsChecked}");
+                        }
                         var hint=Element<TextBlock>(options,"deviceNotice");
                         Emit("options",$"{PointOf(Element<Button>(options,"start"))} "+
                             $"ready={options.Source==0 && options.Camera==null && !options.Clicks &&
                                 Element<CheckBox>(options,"quick")?.IsChecked==false} "+
                             $"notice={hint?.Text?.Contains("按 F8 暂停并调出控制条")==true && PointOf(hint)!="-"}");
                         Emit("hint",hint?.Text?.ReplaceLineEndings(" ")??"-");
+                    }
+                    else if (quick && window.Title=="快速 MP4")
+                    {
+                        string expected=mode=="quick-layout" ? "屏幕布局已变化。" : "录制设备或编码器中断。";
+                        bool exact=window.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.IsEffectivelyVisible &&
+                            t.Text==expected+"已保存仍可读取的画面和声音。");
+                        var ok=window.GetVisualDescendants().OfType<Button>().SingleOrDefault(b=>b.Content as string=="确定");
+                        Emit("confirm",$"{window.TryGetPlatformHandle()?.Handle} {PointOf(ok)} {exact} {Volatile.Read(ref sealedName)??"-"}");
                     }
                     else if (window is VideoExportDialog editor && !exporting)
                     {
@@ -185,6 +213,7 @@ public partial class SaveWindow
                     Emit("complete",$"saved f8={board.recordingPause!=null}");
                 if (!board.capturing && board.Message.Text is { Length:>0 } status)
                     Emit("status",status.ReplaceLineEndings(" ").Replace(run,"<test>"));
+                GC.KeepAlive(quickWatcher);
                 GC.KeepAlive(boundary);
                 GC.KeepAlive(limits);
                 return true;

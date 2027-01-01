@@ -171,6 +171,8 @@ def worker(modes,encoder_exit):
         try:
             if full:
                 run("full")
+            elif mode.startswith("quick-"):
+                run(mode,Layout(original,expanded,False))
             else:
                 run("layout-"+mode,Layout(original,expanded,mode=="resume"))
         except Exception as ex:
@@ -195,8 +197,8 @@ def main():
     args=sys.argv[2:] if measuring else sys.argv[1:]
     encoder_exit=args[-1:]==["--encoder-exit"]
     modes=args[:-1] if encoder_exit else args
-    require(modes and set(modes)<={"full","stop","resume"} and len(set(modes))==len(modes),
-            "Choose full/stop/resume")
+    require(modes and set(modes)<={"full","stop","resume","quick-encoder","quick-layout"} and len(set(modes))==len(modes),
+            "Choose full/stop/resume/quick-encoder/quick-layout")
     if measuring:
         worker(modes,encoder_exit)
         return
