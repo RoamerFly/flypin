@@ -743,6 +743,7 @@ jobs:
       - name: Private desktop manual-cues
         env:
           FLYPIN_PENDING_RING: ${{ contains(github.event.head_commit.message, '[pending-ring]') && '1' || '0' }}
+          FLYPIN_RETAKE_GRANT: ${{ contains(github.event.head_commit.message, '[retake-grant]') && '1' || '0' }}
           CLOCK_CAMERA_UI: ${{ contains(github.event.head_commit.message, '[camera-ui]') && '1' || '0' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |

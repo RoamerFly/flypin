@@ -34,7 +34,7 @@ internal sealed partial class RegionPicker
             }
             if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_REVOCATION")=="1")
             {
-                if (window.Title is "FlyPin · 录屏" or "FlyPin · 快速 MP4" or "退出录屏" or "剪辑录屏" or "快速 MP4")
+                if (window.Title is "FlyPin · 录屏" or "FlyPin · 快速 MP4" or "退出录屏" or "重新录制" or "剪辑录屏" or "快速 MP4")
                     _ = ObserveRevocation(window);
                 return;
             }
@@ -135,7 +135,7 @@ internal sealed partial class RegionPicker
     {
         if (!RevocationWindows.Add(window)) return;
         string part=window.Title switch {
-            "退出录屏"=>"confirm", "剪辑录屏"=>"editor", "快速 MP4"=>"notice", _=>"controller"
+            "退出录屏"=>"confirm", "重新录制"=>"retake", "剪辑录屏"=>"editor", "快速 MP4"=>"notice", _=>"controller"
         };
         bool closed=false;
         window.Closed+=(_,_)=>{ closed=true; Log($"revoked {part} closed"); };
@@ -215,7 +215,9 @@ internal sealed partial class RegionPicker
                         pausedImage.Save(Path.Combine(AppContext.BaseDirectory,"ink-sealed.png"),new PngBitmapEncoderOptions());
                         if (!HasText("点继续录制，或停止并剪辑") || HasText("重新打开 FlyPin 可暂停"))
                             throw new IOException("Paused monitor still offers a pause command");
-                        if (Environment.GetEnvironmentVariable("CLOCK_CAMERA_UI")=="1")
+                        if (Environment.GetEnvironmentVariable("FLYPIN_RETAKE_GRANT")=="1")
+                            ButtonState("retake",Caption("重录"));
+                        else if (Environment.GetEnvironmentVariable("CLOCK_CAMERA_UI")=="1")
                             ButtonState("continue",Caption("继续"));
                         Log("revoked native paused "+state);
                         previous="paused";
@@ -239,6 +241,12 @@ internal sealed partial class RegionPicker
                     if (!controls.OfType<Image>().Any(b=>b.Name=="framePreview" && b.IsEffectivelyVisible && b.Source!=null))
                         continue;
                     ButtonState("export",Caption("导出文件…"));
+                }
+                else if (part=="retake")
+                {
+                    if (!HasText("从头录制并放弃前面的片段？") || !Caption("取消").IsDefault)
+                        throw new IOException("Missing safe retake confirmation");
+                    ButtonState("replace",Caption("重录"));
                 }
                 else if (part=="confirm")
                 {

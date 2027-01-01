@@ -60,6 +60,8 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
     movie=Path.home()/("撤回快速.mp4" if quick else "撤回剪辑.mp4")
     chooser=save_portal(bus,root,movie,quick=quick)
     camera=os.getenv("CLOCK_CAMERA_UI")=="1"
+    retake=os.getenv("FLYPIN_RETAKE_GRANT")=="1"
+    if retake: assert camera and pause and not quick
     def camera_sockets():
         return [p for p in Path.home().glob("flypin-camera-*/v") if p.is_socket()]
 
@@ -137,8 +139,14 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
         if camera:
             assert not camera_sockets()
             original_result=verify(out,sealed,count,True)
-            press(paused_bar,"continue")
-            wait(camera_sockets,"second camera warming on actual Continue",6)
+            if retake:
+                press(paused_bar,"retake")
+                dialog=surface("retake")
+                assert sealed.read_bytes()==original and sealed.stat().st_mtime_ns==modified
+                press(dialog,"replace")
+            else:
+                press(paused_bar,"continue")
+            wait(camera_sockets,"second camera warming on new take",6)
             second_socket,=camera_sockets()
             assert second_socket!=first_socket
             # The diagnostic camera delays its first frame by 700 ms.
@@ -173,7 +181,12 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
         stamp=clip.stat()
         if camera:
             assert not list(Path.home().glob("flypin-camera-*"))
-            assert lines().count("revoked clicked continue")==1
+            if retake:
+                assert lines().count("revoked clicked replace")==1
+                assert list(directory.glob(".FlyPin-*"))==[session]
+                assert not any(s=="revoked clicked continue" for s in lines())
+            else:
+                assert lines().count("revoked clicked continue")==1
             again=bar
         else:
             for button in ("resume","restart"):
@@ -197,7 +210,8 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
         wait(lambda:emitted("editor closed"),"recording exported from editor",22)
         result="continue/restart disabled, discard cancelled, stopped into actual editor and exported"
         if camera:
-            result="camera selected, Continue clicked, continue/restart disabled, stopped into actual editor and exported"
+            action="Retake confirmed, replacement retired" if retake else "Continue clicked"
+            result=f"camera selected, {action}, continue/restart disabled, stopped into actual editor and exported"
     wait(lambda:emitted("controller closed") and "Close" in cast and movie.exists() and not session.exists(),
          "recording session released",15)
     assert chooser==["SaveFile"] and list(Path.home().glob("*.mp4"))==[movie],chooser
