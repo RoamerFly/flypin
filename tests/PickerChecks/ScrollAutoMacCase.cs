@@ -20,7 +20,7 @@ public partial class SaveWindow
         string rid=Env("RID")??"", mode=Env("FLYPIN_SCROLL_AUTO_MAC")??"";
         if (!OperatingSystem.IsMacOS() || Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
             Env("RUNNER_OS")!="macOS" || Env("FLYPIN_CHECK_INCREMENT")!="scroll-auto-mac" ||
-            rid is not ("osx-arm64" or "osx-x64") || mode is not ("up" or "down" or "left" or "covered") ||
+            rid is not ("osx-arm64" or "osx-x64") || mode is not ("up" or "down" or "left" or "covered" or "limited") ||
             Root!=Path.Combine(Env("GITHUB_WORKSPACE")!,"artifacts","parity",rid,"scroll-auto-"+mode) ||
             app.MainWindow!=this || IsVisible || !workbench || tray!=null || canReactivate || capturing ||
             registered.Count!=0 || scrollController!=null || Portable.Data!=Path.Combine(Root,"env","data") ||
@@ -179,6 +179,25 @@ public partial class SaveWindow
                                 $"msg={Message()} length={session.Length} events={Directory.GetFiles(Root,"wheel-*").Length}");
                         await Task.Delay(30);
                     }
+                }
+                if (mode=="limited")
+                {
+                    await Wait(()=>bar.IsVisible && guard.Visible(),"limited toolbar");
+                    Check(!auto.IsEnabled && ToolTip.GetTip(auto)?.ToString()==MacPointer.ScrollPermissionHint &&
+                        AutomationProperties.GetHelpText(auto)==MacPointer.ScrollPermissionHint,
+                        "F06-07 controlled denial disables Auto and exposes the permission hint");
+                    var doneButton=bar.GetVisualDescendants().OfType<Button>().Single(x=>x.Name=="done");
+                    bar.Activate();
+                    await Wait(()=>bar.IsActive && doneButton.IsEffectivelyEnabled,"manual still available");
+                    InkUndoCase.KeyPress(bar,Key.A);
+                    Check(auto.IsChecked!=true && Message()==MacPointer.ScrollPermissionHint,
+                        "F06-07 A explains access without sending a wheel");
+                    await Task.Delay(780,token);
+                    Check(Directory.GetFiles(Root,"wheel-*").Length==1 && !peer.HasExited,"F06-07 only manual input");
+                    InkUndoCase.KeyPress(bar,Key.Escape);
+                    using var dismissed=await capture.WaitAsync(token);
+                    Check(dismissed==null,"F06-07 Esc closes limited toolbar");
+                    return;
                 }
                 await Wait(()=>bar.IsVisible && auto.IsEffectivelyEnabled && guard.Visible(),"native toolbar");
                 Layers("toolbar",center);

@@ -143,8 +143,11 @@ internal static class ScrollToolbar
         var include = new MenuItem { Header = "长图保留一个鼠标指针", IsVisible = canStamp, ToggleType = MenuItemToggleType.CheckBox,
             IsChecked = canStamp && settings.LongIncludeCursor };
         include.Click += (_,_) => pointer.Clear();
+        bool needsMacAccess = OperatingSystem.IsMacOS() && virtualWheel==null && !MacPointer.CanPostScroll();
+        bool CanAuto() => !needsMacAccess && (!DesktopCapture.UsesPortal || cast?.CanScroll == true);
         var auto = new CheckBox { Name = "auto", Content = "自动", Width = 67, Height = 34, MinHeight = 24,
-            IsEnabled = !DesktopCapture.UsesPortal || cast?.CanScroll == true };
+            IsEnabled = CanAuto() };
+        if (needsMacAccess) Avalonia.Automation.AutomationProperties.SetHelpText(auto,MacPointer.ScrollPermissionHint);
         Avalonia.Automation.AutomationProperties.SetName(auto, "自动滚动");
         void UpdateAutoTip()
         {
@@ -152,7 +155,7 @@ internal static class ScrollToolbar
             if (settings.LongShortcuts) label += "（A）";
             if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal && auto.IsChecked != true)
                 label += "。点击后指针移到选区中心";
-            ToolTip.SetTip(auto, !auto.IsEnabled ? "在设置 → 截图 → 长截图允许共享窗口滚动，需桌面授权。"
+            ToolTip.SetTip(auto, needsMacAccess ? MacPointer.ScrollPermissionHint : !auto.IsEnabled ? "在设置 → 截图 → 长截图允许共享窗口滚动，需桌面授权。"
                 : label + "。"+ (cast != null ? "把指针移到共享选区中心并滚动。移回控制栏可停止。"
                 : horizontal ? "向右滚动选区中心的窗口。" : "滚动选区中心的窗口，沿用上一次手动滚动方向。"));
         }
@@ -305,7 +308,7 @@ internal static class ScrollToolbar
             restart.IsEnabled = ready && !reviewing;
             next.IsEnabled = restart.IsEnabled && driver == null;
             axis.IsEnabled = ready && !reviewing && !session.HasScrolled;
-            auto.IsEnabled = ready && !reviewing && (!DesktopCapture.UsesPortal || cast?.CanScroll == true);
+            auto.IsEnabled = ready && !reviewing && CanAuto();
         }
         Button? resumeFocus = null;
         void RequestAction(ScrollAction action)
@@ -374,6 +377,7 @@ internal static class ScrollToolbar
                 case ScrollAction.Done: Complete(); break;
                 case ScrollAction.Auto:
                     if (auto.IsEnabled) auto.IsChecked = auto.IsChecked != true;
+                    else if (needsMacAccess) Message(MacPointer.ScrollPermissionHint);
                     break;
                 default:
                     if (editor != null) RequestAction(action.Value);

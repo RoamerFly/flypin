@@ -72,10 +72,19 @@ internal static partial class MacPointer
                 "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock";
     }
 
+    internal const string ScrollPermissionHint="自动滚动需要辅助功能权限。请在系统设置 → 隐私与安全性 → 辅助功能中允许 FlyPin，或手动滚动。";
+
+    internal static bool CanPostScroll()
+    {
+#if CLASSIC_NATIVE
+        if (Environment.GetEnvironmentVariable("FLYPIN_SCROLL_AUTO_MAC")=="limited") return false;
+#endif
+        return CanReadControls() && CGPreflightPostEventAccess()!=0;
+    }
+
     internal static (int Pid, uint Window, PixelRect Frame) ScrollTarget(PixelPoint center)
     {
-        if (!CanReadControls() || CGPreflightPostEventAccess() == 0)
-            throw new IOException("自动滚动需要辅助功能权限。请在系统设置 → 隐私与安全性 → 辅助功能中允许 FlyPin，或手动滚动。");
+        if (!CanPostScroll()) throw new IOException(ScrollPermissionHint);
 
         const string missing = "无法确认选区中心的应用窗口，请移开遮挡物或手动滚动。";
         if (WindowKeys.Owner == 0 || WindowKeys.Number == 0 || WindowKeys.Layer == 0 || WindowKeys.Frame == 0)
