@@ -69,10 +69,7 @@ internal sealed class MacPickerScreens : IDisposable
     private void Add(PixelRect screen,PixelRect desktop)
     {
         var offset=new Vector(screen.X-desktop.X,screen.Y-desktop.Y);
-        var surface=new Border { Background=new VisualBrush((Visual)host.Content!) {
-            SourceRect=new RelativeRect(offset.X,offset.Y,screen.Width,screen.Height,RelativeUnit.Absolute),
-            Stretch=Stretch.Fill
-        }};
+        var surface=new MirrorSurface(host,offset);
         var peer=new Window {
             Title="跨屏取景", ShowInTaskbar=false, ShowActivated=false, Topmost=true,
             WindowDecorations=WindowDecorations.None, WindowStartupLocation=WindowStartupLocation.Manual,
@@ -135,15 +132,37 @@ internal sealed class MacPickerScreens : IDisposable
     private void Paint()
     {
         pending=false;
-        if (host.Content is not Visual scene) return;
         foreach (var peer in windows)
+            if (peer.Content is MirrorSurface surface) surface.InvalidateVisual();
+    }
+
+    // A VisualBrush of the entire desktop records a second full desktop
+    // scene for every pointer update. Draw directly into the clipped output
+    // instead, and only replay the controls that overlap this screen.
+    private sealed class MirrorSurface(Window owner,Vector offset) : Control
+    {
+        public override void Render(DrawingContext context)
         {
-            if (peer.Content is not Border { Background:VisualBrush brush } surface) continue;
-            // A VisualBrush keeps a recorded scene across render roots.
-            // Invalidating the destination alone replays the old selection.
-            surface.Background=new VisualBrush(scene) {
-                SourceRect=brush.SourceRect, Stretch=Stretch.Fill
+            if (owner.Content is not Control scene) return;
+            var viewport=new Rect(offset.X,offset.Y,Bounds.Width,Bounds.Height);
+            using var clip=context.PushClip(new Rect(Bounds.Size));
+            using var translate=context.PushTransform(Matrix.CreateTranslation(-offset.X,-offset.Y));
+            var picker=scene switch {
+                RegionPicker direct => direct,
+                Grid { Children: [RegionPicker first,Canvas { Children.Count:0 }] } => first,
+                _ => null
             };
+            if (picker==null || picker.Bounds.Position!=default || picker.Bounds.Size!=scene.Bounds.Size)
+            {
+                // Preserve extra layers such as text entry and page headers.
+                context.FillRectangle(new VisualBrush(scene) {
+                    SourceRect=new RelativeRect(viewport,RelativeUnit.Absolute), Stretch=Stretch.Fill
+                },viewport);
+                return;
+            }
+            picker.Render(context);
+            if (picker.Child is { IsVisible:true } bar && viewport.Intersects(bar.Bounds))
+                context.FillRectangle(new VisualBrush(bar) { Stretch=Stretch.Fill },bar.Bounds);
         }
     }
 
