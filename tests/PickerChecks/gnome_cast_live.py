@@ -37,8 +37,12 @@ def launch(binary):
             result = sp.run(["xvfb-run", "-a", "dbus-run-session", "--", sys.executable, "-Bu",
                              Path(__file__).resolve(), "--seat", out], cwd=app, env=env,
                             stdout=log, stderr=sp.STDOUT, timeout=110)
-        for line in (out/"seat.log").read_text(errors="replace").splitlines()[-15:]:
-            print(line[:600])
+        logs = (out/"seat.log").read_text(errors="replace").splitlines()
+        for line in logs:
+            if line.startswith("::notice") or line.startswith("::error"):
+                print(line[:950])
+        if result.returncode:
+            print("::error::" + " ".join(logs[-14:])[-930:])
         result.check_returncode()
 
 
@@ -244,6 +248,9 @@ def seat(stack, out):
         except Exception as error:
             import traceback
             traceback.print_exc()
+            print("::error::" + mode + " " + " ".join(traceback.format_exc().split())[-750:], flush=True)
+            if (out/(mode+".log")).exists():
+                print("::notice::" + " ".join((out/(mode+".log")).read_text(errors="replace").split())[-500:])
             failures.append((mode, str(error)[:180]))
             if focus()[:1] == [owner]:
                 snap(mode+"-failure")
