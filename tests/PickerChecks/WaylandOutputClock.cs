@@ -55,7 +55,17 @@ internal sealed class WaylandOutputClock : Application
         await feed.PrepareClip(false);
         File.WriteAllText("socket.tmp",feed.Address);
         File.Move("socket.tmp","socket.ready");
-        while (!File.Exists("end") && !fault.Task.IsCompleted) await Task.Delay(50,cancel);
+        bool prepared=false;
+        while (!File.Exists("end") && !fault.Task.IsCompleted)
+        {
+            if (!prepared && File.Exists("prepare"))
+            {
+                await feed.PrepareClip(false);
+                prepared=true;
+                File.WriteAllText("prepared","");
+            }
+            await Task.Delay(50,cancel);
+        }
         if (fault.Task.IsCompleted) throw new IOException(await fault.Task);
         if (cast.Revoked.IsCancellationRequested) throw new IOException("Unexpected revocation");
     }

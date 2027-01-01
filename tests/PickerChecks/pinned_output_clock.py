@@ -183,7 +183,26 @@ def seat(stack,out,portal=None):
         time.sleep(max(0,t0+seconds-time.monotonic()))
         assert all(p.poll() is None for p in processes),"process interrupted"
     indices=[]
+    cut=0
+    paused=portal is not None and os.getenv("CLOCK_PAUSE")=="1"
     for target in MARKS:
+        if paused and target==32:
+            deadline(29)
+            cut=int(reply("pause","PAUSED 1 ").split()[2])
+            assert abs(cut/FPS-29)<.5 and not routes(),cut
+            portal.probe()
+            # Both stimuli during the pause must be absent from the movie.
+            paint(True)
+            ctl("set-sink-input-mute",mark,"0")
+            time.sleep(1.5)
+            ctl("set-sink-input-mute",mark,"1")
+            paint(False)
+            Path("prepare").touch()
+            portal.wait(Path("prepared").is_file,"prepare resumed shared crop")
+            assert not routes()
+            reply("start","RECORDING")
+            t0=time.monotonic()-cut/FPS
+            print(f"::notice title=Wayland pause::sealed {cut}, resumed on PipeWire {portal.serial}, same grant")
         deadline(target-.8)
         route,=routes()
         assert route["source"]==monitors["chosen.monitor"] and str(route["properties"]["application.process.id"])==str(worker.pid)
@@ -196,8 +215,8 @@ def seat(stack,out,portal=None):
             assert time.monotonic()-t0-stamp<.09,"stimulus scheduling delay"
     deadline(DURATION)
     elapsed=time.monotonic()-t0
-    frames=int(reply("pause","PAUSED 1 ").split()[2])
-    assert len(set(indices))==1 and not routes(),"monitor reconnected or leaked"
+    frames=int(reply("pause","PAUSED 2 " if paused else "PAUSED 1 ").split()[2])
+    assert len(set(indices))==(2 if paused else 1) and not routes(),("monitor reconnected or leaked",indices)
     witness=(home/"control.raw").read_bytes()
     if portal is not None: portal.close()
     assert reply("export","EXPORTED ",30)==f"EXPORTED {frames}"
@@ -206,7 +225,7 @@ def seat(stack,out,portal=None):
     shutil.copy2(folder/"output.mp4",out/"selected.mp4")
     logfile=(out/"worker.log").read_text()
     events=[s for s in logfile.splitlines() if s.startswith(("MONITOR_","MIC_"))]
-    assert events==["MONITOR_CONNECTED","MONITOR_UNDERRUNS 0"],events
+    assert events==["MONITOR_CONNECTED","MONITOR_UNDERRUNS 0"]*(2 if paused else 1),events
     return verify(out,frames,elapsed,witness)
 
 
