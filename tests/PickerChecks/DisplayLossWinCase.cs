@@ -25,7 +25,7 @@ public partial class SaveWindow
             throw new IOException("Isolated Windows diagnostics pattern worker required");
         string[] all=["resume","edit","quick","retake","starting"];
         var cases=Environment.GetEnvironmentVariable("FLYPIN_DISPLAY_LOSS_WIN")?.Split(',') ?? all;
-        if (cases.Except(all).Any() || cases.Distinct().Count()!=cases.Length)
+        if (cases.Except(all.Append("retake-start")).Any() || cases.Distinct().Count()!=cases.Length)
             throw new ArgumentException("Unexpected display loss route");
         foreach (string route in cases)
         {
@@ -82,21 +82,32 @@ public partial class SaveWindow
             Check(Clips().Length==0 && !File.Exists(movie),tag+" started a single synthetic input");
             // Tell the active test controller the topology changed. No screen
             // settings, hardware, system input or worker commands are used.
-            if (route is "retake" or "starting")
+            if (route is "retake" or "starting" or "retake-start")
             {
                 bool fired=false;
                 RecordingToolbar.PatternLayoutRace=point=>{
-                    if (point!=route || fired) return;
+                    if (point!=(route=="retake-start" ? "starting" : route) || fired) return;
                     fired=true;
                     RecordingToolbar.PatternDisplayLost!(true);
                     if (route=="starting") RecordingToolbar.PatternDisplayLost!(false);
                 };
-                if (route=="retake")
+                if (route is "retake" or "retake-start")
                 {
                     Press(Find("重录")!);
                     Window? Prompt()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="重新录制");
                     await Wait(()=>Prompt()!=null,"confirm retake");
+                    var original=Clips().Single();
+                    var old=File.ReadAllBytes(original);
+                    var stamp=File.GetLastWriteTimeUtc(original);
                     Press(Prompt()!.GetVisualDescendants().OfType<Button>().Single(b=>Equals(b.Content,"重录")));
+                    if (route=="retake-start")
+                    {
+                        await Wait(()=>fired && Find("停止并剪辑")!=null && !VisibleButton("继续")!.IsEffectivelyEnabled,
+                            "interrupted replacement settled");
+                        Check(Directory.GetDirectories(location,".FlyPin-*").SequenceEqual([session]) &&
+                            File.GetLastWriteTimeUtc(original)==stamp && File.ReadAllBytes(original).SequenceEqual(old),
+                            tag+" retained original bytes and timestamp, no second session");
+                    }
                 }
                 else
                 {

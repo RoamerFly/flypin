@@ -1205,6 +1205,13 @@ internal static class RecordingToolbar
                     pauseKey?.Dispose();
                     pauseKey = null;
                     if (!bar.IsVisible) await ShowController(true);
+                    if (layoutInterrupted || layoutLost)
+                    {
+                        // OnLayout deferred the move while the candidate was
+                        // starting. The paused take now owns the toolbar again.
+                        windowsControls?.RecoverPosition(bar,layoutLost);
+                        Display();
+                    }
                 }
             }
         }
