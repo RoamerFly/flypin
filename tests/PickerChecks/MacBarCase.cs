@@ -286,6 +286,43 @@ public partial class SaveWindow
                 RecordingControlsWin.Locate(this,area,false) is not { } expectedBar ||
                 (expectedBar.Placement==null)!=compact))
                 throw new IOException("Unexpected narrow controller placement");
+            // Compare the actual interleaved PCM with the decoded AAC. Do not
+            // downmix, resample or pad either stream at the segment boundary.
+            async Task CheckMuteCut(string file,int frames,int cut,bool encoded)
+            {
+                var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg"))
+                {
+                    UseShellExecute=false,RedirectStandardOutput=true,
+                    ArgumentList={"-nostdin","-v","error","-xerror","-i",file,"-map","0:a:0","-c:a",
+                        encoded?"pcm_s16le":"copy","-f","s16le","pipe:1"}
+                };
+                using var decoder=Process.Start(info)!;
+                using var pcm=new MemoryStream();
+                await decoder.StandardOutput.BaseStream.CopyToAsync(pcm,token);
+                await decoder.WaitForExitAsync(token);
+                var bytes=pcm.ToArray();
+                int count=bytes.Length/4;
+                if (decoder.ExitCode!=0 || frames<5 || bytes.Length%4!=0 ||
+                    Math.Abs(count-frames*4000)>(encoded?1023:0))
+                    throw new IOException($"Unexpected 48 kHz stereo audio length {count} for {frames} frames");
+                for (int channel=0;channel<2;channel++)
+                {
+                    int first=-1,last=-1,peak=0;
+                    for (int i=cut;i<count;i++)
+                    {
+                        int sample=Math.Abs((int)BitConverter.ToInt16(bytes,i*4+channel*2));
+                        if (sample==0) continue;
+                        if (first<0) first=i-cut;
+                        last=i-cut;
+                        peak=Math.Max(peak,sample);
+                    }
+                    string span=first<0?"none":$"{first}..{last}";
+                    string result=$"F09-15 {(encoded?"AAC":"resumed PCM")} channel={channel} samples={count} cut={cut} nonzero offsets={span} peak={peak}";
+                    Console.WriteLine("::notice title=Mac mute cut::"+result);
+                    Check(encoded ? last<count-cut-48000 : peak==0,result);
+                }
+            }
+
             async Task VerifyMicTrack(string? sourceClip=null)
             {
                 var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg"))
@@ -971,7 +1008,8 @@ public partial class SaveWindow
             // still held, retaining only the positions of errors above 12.
             var masks=new List<byte[]>();
             int split=0;
-            if (stages || nativeSpace)
+            int audioFrames=0;
+            if (mutedReconnect || stages || nativeSpace)
             {
                 var session=Directory.GetDirectories(Portable.Workspace("temp"),".FlyPin-*").Single();
                 var clips=Directory.GetFiles(session,"clip-*.mkv").Order(StringComparer.Ordinal).ToArray();
@@ -979,7 +1017,12 @@ public partial class SaveWindow
                 foreach (var clip in clips)
                 {
                     int count=int.Parse(Path.GetFileNameWithoutExtension(clip).Split('-').Last());
-                    await ReadBarStage(clip,pixels,masks,split==0?count:0,count,false,token);
+                    if (mutedReconnect)
+                    {
+                        if (split>0) await CheckMuteCut(clip,count,0,false);
+                        audioFrames+=count;
+                    }
+                    else await ReadBarStage(clip,pixels,masks,split==0?count:0,count,false,token);
                     if (split==0) split=count;
                 }
             }
@@ -987,6 +1030,7 @@ public partial class SaveWindow
             Check(await run.WaitAsync(token)==movie && File.Exists(movie) && recordingPause==null,
                 label+(withMic?" final mic MP4":" final silent MP4")+
                 (mutedReconnect?", two automatic pauses released F8":trayPause?", native status click then F8 released":compact?", two real F8 events released":""));
+            if (mutedReconnect) await CheckMuteCut(movie,audioFrames,split*4000,true);
             bool stagesClean=true;
             if (stages)
             {
