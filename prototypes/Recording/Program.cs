@@ -245,6 +245,18 @@ async Task Drain(Process p)
 #endif
         }
 }
+
+// ForwardFrames closes FFmpeg's stdin even on truncated input. Allow a
+// bounded muxer flush before the worker's finally block reaps the child.
+// Never seal this fragment as a normal pause; recovery inspects it offline.
+static async Task<int> MacTransferInterrupted(Process encoder)
+{
+    try { await encoder.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2)); }
+    catch (TimeoutException) { }
+    Console.WriteLine("INTERRUPTED");
+    return 4;
+}
+
 var temporary = new List<string>();
 var route = new MonitorRoute(desktop || window != null, selection.Output);
 string? microphoneName = null;
@@ -263,6 +275,12 @@ try
                 : await Task.WhenAny(input, transfer, progress);
             if (completed != input)
             {
+                if (mac && completed == transfer)
+                {
+                    if (transfer!.Exception is { } fault)
+                        Console.Error.WriteLine("Mac transfer: " + fault.GetBaseException().GetType().Name);
+                    return await MacTransferInterrupted(capture);
+                }
                 if (windowsLayout != null)
                 {
                     // Unexpected EOF can precede the UI's pause command.
@@ -630,8 +648,17 @@ try
                     try { await screen.StandardInput.WriteLineAsync("q"); await screen.StandardInput.FlushAsync(); }
                     catch (IOException) { endedEarly = true; }
                 }
-                await screen.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(6));
-                await transfer!.WaitAsync(TimeSpan.FromSeconds(6));
+                try
+                {
+                    await screen.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(6));
+                    await transfer!.WaitAsync(TimeSpan.FromSeconds(6));
+                }
+                catch (Exception error) when (error is IOException or TimeoutException or OperationCanceledException or
+                    System.Net.Sockets.SocketException or ObjectDisposedException)
+                {
+                    Console.Error.WriteLine("Mac pause transfer: " + error.GetType().Name);
+                    return await MacTransferInterrupted(capture);
+                }
                 endedEarly |= screen.ExitCode != 0;
                 screen.Dispose();
                 screen = null;

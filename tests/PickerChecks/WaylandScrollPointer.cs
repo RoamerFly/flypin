@@ -26,7 +26,7 @@ public partial class SaveWindow
         }
         await Wait(()=>pins.Count==1 && pins.Single().IsLive);
         var pin=pins.Single();
-        if (!pin.IsVisible || capturing || Message.Text!="正在共享所选窗口 · 按 F 定格，关闭贴图停止共享。")
+        if (!pin.IsVisible || capturing || Message.Text!="正在共享窗口，最小化可能继续共享。按 F 定格或关闭贴图可停止共享。")
             throw new IOException("Live pin not ready: "+Message.Text);
         var menu=((Border)pin.Content!).ContextMenu!;
         var freeze=menu.Items.OfType<MenuItem>().Single(item=>item.Header as string=="转为图片贴图");

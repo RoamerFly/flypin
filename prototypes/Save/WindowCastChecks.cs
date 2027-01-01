@@ -504,18 +504,40 @@ public partial class SaveWindow
         if (minimize)
         {
             var target=pins.Single();
+            bool manual=Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_FREEZE")=="1";
+            if (manual && Message.Text!="正在共享窗口，最小化可能继续共享。按 F 定格或关闭贴图可停止共享。")
+                throw new IOException("Missing Wayland sharing warning: "+Message.Text);
             async Task SignalFromDesktop(string name)
             {
                 while (!File.Exists(Path.Combine(folder,name))) await Task.Delay(40,timeout.Token);
             }
             File.WriteAllBytes(Path.Combine(folder,"before.png"),initialFrame);
             await SignalFromDesktop("minimized");
+            if (manual)
+            {
+                var border=(Border)target.Content!;
+                var menu=border.ContextMenu!;
+                var item=menu.Items.OfType<MenuItem>().Single(i=>i.Header as string=="转为图片贴图");
+                menu.Open(border);
+                try
+                {
+                    while (!item.IsEffectivelyVisible || !item.IsEffectivelyEnabled || item.Bounds.Width<=0)
+                        await Task.Delay(30,timeout.Token);
+                    if (!target.IsLive || task.IsCompleted || !target.LivePng().SequenceEqual(initialFrame))
+                        throw new IOException("Live pin changed before manual freeze");
+                    item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                }
+                finally { if (menu.IsOpen) menu.Close(); }
+                await task.WaitAsync(timeout.Token);
+                if (item.IsVisible || capturing || choosingLive!=null)
+                    throw new IOException("Freeze command did not release live pin");
+            }
             // This interval bounds observation only. Never infer a frozen pin
             // from an absence of frames on an otherwise open stream.
             for (int i=0;i<80 && !task.IsCompleted;i++) await Task.Delay(50,timeout.Token);
             if (task.IsCompleted) await task;
             bool stopped=task.IsCompletedSuccessfully && target.IsVisible && !target.IsLive &&
-                Message.Text?.StartsWith("已保留最后一帧。")==true &&
+                (manual ? Message.Text=="已停止窗口共享，保留最后一帧。" : Message.Text?.StartsWith("已保留最后一帧。")==true) &&
                 initialFrame.SequenceEqual(target.LivePng());
             File.WriteAllBytes(Path.Combine(folder,"minimized.png"),target.LivePng());
             File.WriteAllText(Path.Combine(folder,"observed"),

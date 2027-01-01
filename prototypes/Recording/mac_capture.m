@@ -49,12 +49,35 @@ static int64_t sampleTick(CMTime time) {
 @property(nonatomic, strong) NSData *previous;
 @property(nonatomic) BOOL armed;
 @property(nonatomic) BOOL stopping;
+@property(nonatomic) BOOL failed;
+- (BOOL)reservePair;
+- (void)abortOutput:(const char *)reason;
 - (void)drain:(BOOL)finishing;
 @property(nonatomic) size_t width;
 @property(nonatomic) size_t height;
 @end
 
 @implementation FrameSource
+// Called only by the serial capture queue. Never exit halfway through a
+// pipe write merely because another frame arrived. Let the writer finish
+// the pairs it already owns, but bound shutdown if its reader is stuck.
+- (void)abortOutput:(const char *)reason {
+    if (self.failed) return;
+    self.failed = YES;
+    self.stopping = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2*NSEC_PER_SEC),
+                   dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{ _exit(6); });
+    fprintf(stderr,"FlyPin capture: %s; draining paired output\n",reason);
+    dispatch_async(self.writer, ^{ exit(6); });
+}
+
+- (BOOL)reservePair {
+    if (self.failed) return NO;
+    if (dispatch_semaphore_wait(self.slots,DISPATCH_TIME_NOW)==0) return YES;
+    [self abortOutput:"recording output exceeded the paired frame buffer"];
+    return NO;
+}
+
 - (void)receiveAudio:(CMSampleBufferRef)sample {
     CMAudioFormatDescriptionRef desc = CMSampleBufferGetFormatDescription(sample);
     const AudioStreamBasicDescription *format = desc ? CMAudioFormatDescriptionGetStreamBasicDescription(desc) : NULL;
@@ -90,7 +113,10 @@ static int64_t sampleTick(CMTime time) {
     int64_t start = sampleTick(CMSampleBufferGetPresentationTimeStamp(sample));
     self.audioEnd = start > 0 ? start + count : 0;
     if (self.pcm.length > MaxSamples * 2) {
-        if (self.aligned) fail(@"system audio exceeded the recording buffer");
+        if (self.aligned) {
+            [self abortOutput:"system audio exceeded the recording buffer"];
+            return;
+        }
         [self.pcm replaceBytesInRange:NSMakeRange(0, self.pcm.length - MaxSamples * 2) withBytes:NULL length:0];
     }
     if (!self.receivedAudio) {
@@ -124,6 +150,7 @@ static int64_t sampleTick(CMTime time) {
 // A delayed timer can enqueue several pictures before the next audio
 // callback. Their count alone does not imply that audio was lost.
 - (void)drain:(BOOL)finishing {
+    if (self.failed) return;
     while (self.pending.count) {
         // Use the time the picture was sampled, not the time we finally
         // write it to the encoder. This also handles a delayed first batch.
@@ -167,11 +194,11 @@ static int64_t sampleTick(CMTime time) {
 }
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
-    fail(error.localizedDescription);
+    if (!self.failed) fail(error.localizedDescription);
 }
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample
         ofType:(SCStreamOutputType)type {
-    if (!CMSampleBufferIsValid(sample)) return;
+    if (self.failed || !CMSampleBufferIsValid(sample)) return;
     if (type == SCStreamOutputTypeAudio && self.pcm) { [self receiveAudio:sample]; return; }
     if (type != SCStreamOutputTypeScreen) return;
     NSArray *metadata = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
@@ -276,10 +303,12 @@ int main(int argc, char **argv) {
             char byte;
             if (read(STDIN_FILENO, &byte, 1) != 1 || byte != 'q') _exit(3);
             dispatch_async(queue, ^{
+                if (frames.failed) return;
                 frames.stopping = YES;
                 [stream stopCaptureWithCompletionHandler:^(NSError *failure) {
                     if (failure) fail(failure.localizedDescription);
                     dispatch_async(queue, ^{
+                        if (frames.failed) return;
                         if (!audio) exit(0);
                         [frames drain:YES];
                         // FIFO barrier after all complete pairs, including
@@ -318,8 +347,7 @@ int main(int argc, char **argv) {
                 if (frames.probe && missed)
                     fprintf(stderr,"SCK catchup periods=%lld\n",(long long)missed);
                 for (int64_t n = 0; n <= missed; n++) {
-                    if (dispatch_semaphore_wait(frames.slots,DISPATCH_TIME_NOW)!=0)
-                        fail(@"recording output exceeded the paired frame buffer");
+                    if (![frames reservePair]) return;
                     [frames.centers addObject:@((long long)frames.nextCenter)];
                     [frames.pending addObject:(n < missed && frames.previous) ? frames.previous : image];
                     frames.nextCenter += SamplesPerFrame;

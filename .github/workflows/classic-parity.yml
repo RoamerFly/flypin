@@ -757,7 +757,7 @@ jobs:
           cc -std=gnu11 -O2 -pthread -fPIC -shared -Wl,-z,defs,-z,relro,-z,now -o "$PWD/artifacts/focus/bin/FlyPin.Save/release/libflypin-portal.so" prototypes/Save/portal_video.c $(pkg-config --cflags --libs libpipewire-0.3)
           dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false
           echo '::notice::probe GNOME desktop'
-          /usr/bin/python3 -Bu tests/PickerChecks/gnome_cast_live.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" minimize 2> "$RUNNER_TEMP/gnome-errors" || {
+          /usr/bin/python3 -Bu tests/PickerChecks/gnome_cast_live.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" minimize-freeze 2> "$RUNNER_TEMP/gnome-errors" || {
             echo "::error::$(tail -c 720 "$RUNNER_TEMP/gnome-errors" | tr '\n' ' ')"
             exit 1
           }
@@ -766,6 +766,52 @@ jobs:
         with:
           name: gnome-cast-live
           path: artifacts/parity/gnome-cast-live/
+          retention-days: 7
+
+  mac-overflow:
+    if: contains(github.event.head_commit.message, '[mac-overflow]')
+    runs-on: macos-15-intel
+    timeout-minutes: 8
+    env:
+      RID: osx-x64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: F09-15 full queue during pause
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          here="$PWD/artifacts/checks/bin/FlyPin.Save/release"
+          dotnet publish prototypes/Recording/FlyPin.Recording.csproj -c Release -r "$RID" --self-contained false -p:NuGetAudit=false -o "$here/env/recorder"
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import os, sys, zipfile
+          sys.path.insert(0, 'scripts/ci')
+          from fetch_desktop import encoder, ENCODERS, verify
+          rid = os.environ['RID']
+          _, arch, _, expected = ENCODERS[rid]
+          dest = Path('artifacts/cleanup-input')
+          encoder(rid, dest)
+          tool = Path('artifacts/checks/bin/FlyPin.Save/release/env/bin/ffmpeg')
+          tool.parent.mkdir(exist_ok=True, parents=True)
+          with zipfile.ZipFile(next(dest.glob('*.whl'))) as archive, tool.open('xb') as output:
+              output.write(archive.read('imageio_ffmpeg/binaries/ffmpeg-macos-' + arch))
+          verify(tool, expected)
+          tool.chmod(0o755)
+          PY
+          python3 -I -B -u tests/PickerChecks/mac_clock_overflow.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-mac-overflow-osx-x64
+          path: artifacts/parity/osx-x64/capture-mac-overflow/
           retention-days: 7
 
   mac-clock:
