@@ -613,6 +613,32 @@ jobs:
           name: classic-manual-cues
           path: artifacts/parity/wayland-input/
           retention-days: 7
+  windows-review:
+    if: contains(github.event.head_commit.message, '[windows-review]')
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Follow the original window across display changes
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable Windows only' }
+          dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false -o "$env:RUNNER_TEMP/flypin-review" "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WindowsReview.targets"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -I -B -X utf8 tests/PickerChecks/windows_review.py 2>&1 | Tee-Object -Variable result
+          $code = $LASTEXITCODE
+          if ($code) { Write-Host ("::error title=Retake::" + (($result | Select-Object -Last 15) -join '%0A')) }
+          exit $code
   edge-return:
     if: contains(github.event.head_commit.message, '[edge-return]')
     runs-on: windows-2025
