@@ -769,16 +769,18 @@ jobs:
           retention-days: 7
 
   mac-clock:
-    if: contains(github.event.head_commit.message, '[mac-clock]')
+    if: contains(github.event.head_commit.message, '[mac-clock-mix]')
     strategy:
       fail-fast: false
       matrix:
         include:
           - { rid: osx-x64, runner: macos-15-intel }
+          - { rid: osx-arm64, runner: macos-26 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
       RID: ${{ matrix.rid }}
+      FLYPIN_MAC_CLOCK_MIX: '1'
 
     steps:
       - uses: actions/checkout@v6
@@ -822,6 +824,32 @@ jobs:
         with:
           name: classic-mac-clock-${{ matrix.rid }}
           path: artifacts/parity/${{ matrix.rid }}/capture-mac-clock/
+          retention-days: 7
+
+  mac-corner-pair:
+    if: contains(github.event.head_commit.message, '[corner-pair]')
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compare the same numbered frames in two live ScreenCaptureKit streams
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          RID: osx-arm64
+        run: |
+          set -eo pipefail
+          test "$(uname -m)" = arm64
+          test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          mkdir -p artifacts/parity/osx-arm64/corner-pair
+          xcrun clang -fobjc-arc -O2 -mmacosx-version-min=15.0 -framework AppKit -framework ScreenCaptureKit -framework CoreGraphics -framework CoreMedia -framework CoreVideo tests/PickerChecks/mac_corner_pair.m -o "$RUNNER_TEMP/corner-pair"
+          "$RUNNER_TEMP/corner-pair" | tee artifacts/parity/osx-arm64/corner-pair/measurements.txt
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: mac-corner-pair-arm64
+          path: artifacts/parity/osx-arm64/corner-pair/
           retention-days: 7
 
   windows-print:

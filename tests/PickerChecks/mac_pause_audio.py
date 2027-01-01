@@ -50,6 +50,15 @@ def stage():
         source_ci = Path(folder) / "mac_capture.m"
         source = source.replace(gate, "!CGPreflightScreenCaptureAccess()")
         probe = []
+        if os.getenv("FLYPIN_MAC_CLOCK_MIX")=="1":
+            # With a microphone the recorder consumes stderr for device events.
+            # Collect SCK diagnostics from this isolated child independently.
+            trace = root / "artifacts/checks/mix-sck.log"
+            mark = "if (!CGPreflightScreenCaptureAccess())"
+            if trace.exists() or trace.is_symlink() or source.count(mark)!=1:
+                raise RuntimeError("Unexpected SCK clock trace location or permission check")
+            source = source.replace(mark,'if (!freopen(CLOCK_LOG, "a", stderr)) return 7;\n        '+mark)
+            probe = [f'-DCLOCK_LOG="{trace}"']
         if "capture-pauses" in os.getenv("MAC_CASES", ""):
             output = "sendBytes((const uint8_t *)block, sizeof(block));"
             if source.count(output) != 1:

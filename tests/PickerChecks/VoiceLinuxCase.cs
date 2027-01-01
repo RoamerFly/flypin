@@ -2,6 +2,7 @@
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
+using FlyPin.Core;
 using SkiaSharp;
 using static FlyPin.Desktop.ClassicDesktopCheck;
 

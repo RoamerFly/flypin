@@ -89,10 +89,21 @@ public partial class SaveWindow
         {
             await screen.Paint(42,token);
             var running=RecordingToolbar.Run(this,screen.Display,screen.Crop,1,output,null,preview,false);
-            var options=await ChooseRecordingFixture(app,running,1,0,0,token);
+            bool mixed=Env("FLYPIN_MAC_CLOCK_MIX")=="1";
+            int mode=mixed ? 3 : 1;
+            var options=await ChooseRecordingFixture(app,running,mode,0,0,token);
             T Field<T>(string name) where T:Control=>options.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
-            Check(screen.SystemRoute(Field<ComboBox>("systemAudioDevice")) && options.Source==1 && options.Camera==null,
-                "F09-25 system audio from screen sharing only");
+            if (mixed)
+            {
+                var device=Field<ComboBox>("microphoneDevice");
+                await InkUndoCase.Until(()=>device.IsEffectivelyEnabled && device.ItemCount==3,
+                    "Missing pair of private test microphones",token);
+                device.SelectedIndex=1;
+                Check(device.SelectedItem?.ToString()?.Contains("测试麦克风")==true &&
+                    Field<CheckBox>("microphone").IsChecked==true,"F09-25 selected named fixture microphone");
+            }
+            Check(screen.SystemRoute(Field<ComboBox>("systemAudioDevice")) && options.Source==mode && options.Camera==null,
+                mixed ? "F09-25 system audio and controlled microphone" : "F09-25 system audio from screen sharing only");
             Field<CheckBox>("quick").IsChecked=false;
             Window? Bar()=>app.Windows.SingleOrDefault(w=>w.Title=="FlyPin · 录屏" && w.IsVisible);
             Button? Find(string name)=>Bar()?.GetVisualDescendants().OfType<Button>().SingleOrDefault(
