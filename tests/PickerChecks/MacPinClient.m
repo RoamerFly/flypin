@@ -39,9 +39,43 @@ static BOOL pressCommand(id entry) {
             id target = CFBridgingRelease(hit);
             if ([entry isEqual:target] && [attribute(target, kAXTitleAttribute) isEqual:command] &&
                 [attribute(target, kAXEnabledAttribute) boolValue]) {
+                // A direct down/up with no preceding motion can leave the
+                // Services submenu open on Intel. Verify actual focus first.
+                CGEventRef move = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, center, kCGMouseButtonLeft);
+                if (!move) return NO;
+                CGEventPost(kCGHIDEventTap, move);
+                CFRelease(move);
+                [NSThread sleepForTimeInterval:0.35];
+                AXUIElementRef current = NULL;
+                AXUIElementCopyElementAtPosition((__bridge AXUIElementRef)system, center.x, center.y, &current);
+                id hovered = CFBridgingRelease(current);
+                if (![hovered isEqual:entry] ||
+                    ![NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqual:@"com.apple.finder"] ||
+                    ![attribute(entry,kAXEnabledAttribute) boolValue]) return NO;
+                if ([attribute(entry, kAXMenuItemMarkCharAttribute) isKindOfClass:NSString.class])
+                    puts("Finder marks the command");
+                if ([attribute(entry, CFSTR("AXMenuItemSelected")) boolValue] ||
+                    [attribute(entry, kAXSelectedAttribute) boolValue]) {
+                    CGEventRef key = CGEventCreateKeyboardEvent(NULL,36,true);
+                    CGEventRef release = CGEventCreateKeyboardEvent(NULL,36,false);
+                    if (key && release) {
+                        CGEventPost(kCGHIDEventTap,key);
+                        [NSThread sleepForTimeInterval:0.08];
+                        CGEventPost(kCGHIDEventTap,release);
+                        CFRelease(key);
+                        CFRelease(release);
+                        puts("Return on selected Finder action");
+                        return YES;
+                    }
+                    if (key) CFRelease(key);
+                    if (release) CFRelease(release);
+                    return NO;
+                }
                 CGEventRef down = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, center, kCGMouseButtonLeft);
                 CGEventRef up = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseUp, center, kCGMouseButtonLeft);
                 if (down && up) {
+                    CGEventSetIntegerValueField(down,kCGMouseEventClickState,1);
+                    CGEventSetIntegerValueField(up,kCGMouseEventClickState,1);
                     CGEventPost(kCGHIDEventTap, down);
                     [NSThread sleepForTimeInterval:0.07];
                     CGEventPost(kCGHIDEventTap, up);
