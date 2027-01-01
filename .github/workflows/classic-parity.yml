@@ -648,6 +648,10 @@ jobs:
             Write-Host ("::error title=Windows TSF::" + (($_.Exception.ToString() -replace '[\r\n]+',' ') | ForEach-Object { $_.Substring(0,[Math]::Min(850,$_.Length)) }))
             break
           }
+          if (!(Get-Process ctfmon -ErrorAction SilentlyContinue)) {
+            Start-Process -FilePath "$env:windir\System32\ctfmon.exe" -WindowStyle Hidden
+            Start-Sleep -Seconds 2
+          }
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -ReferencedAssemblies System,System.Windows.Forms,System.Drawing -TypeDefinition @'
           using System;
@@ -660,6 +664,13 @@ jobs:
           public class HostedPinyin : TextBox {
               [DllImport("user32")] static extern IntPtr GetForegroundWindow();
               [DllImport("user32")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+              [DllImport("imm32")] static extern IntPtr ImmGetContext(IntPtr hwnd);
+              [DllImport("imm32")] static extern bool ImmReleaseContext(IntPtr hwnd, IntPtr context);
+              [DllImport("imm32")] static extern bool ImmSetOpenStatus(IntPtr context,bool open);
+              [DllImport("imm32")] static extern bool ImmGetOpenStatus(IntPtr context);
+              [DllImport("imm32")] static extern bool ImmSetConversionStatus(IntPtr context,uint mode,uint sentence);
+              [DllImport("user32")] static extern IntPtr GetKeyboardLayout(uint thread);
+              [DllImport("user32")] static extern uint MapVirtualKey(uint code,uint mode);
               int started;
               protected override void WndProc(ref Message m) {
                   if (m.Msg==0x10d) started++;
@@ -683,10 +694,18 @@ jobs:
                       var hr=manager.ActivateProfile(1,0x0804,ref clsid,ref profile,IntPtr.Zero,ForProcess|EnableProfile|IgnoreCurrentLanguage);
                       Console.WriteLine("::notice title=TSF::ActivateProfile="+hr.ToString("X8"));
                       Pump(2400);
+                      var context=ImmGetContext(input.Handle);
+                      if (context==IntPtr.Zero) throw new Exception("Missing IMM input context");
+                      try {
+                          var opened=ImmSetOpenStatus(context,true);
+                          var native=ImmSetConversionStatus(context,0x401,0);
+                          Pump(900);
+                          Console.WriteLine("::notice title=IMM::layout="+GetKeyboardLayout(0).ToString("X")+" set="+opened+" open="+ImmGetOpenStatus(context)+" native="+native);
+                      } finally { ImmReleaseContext(input.Handle,context); }
                       foreach (char ch in "NIHAO ") {
                           if (GetForegroundWindow()!=form.Handle || !input.Focused) throw new Exception("Inactive hosted form");
-                          keybd_event((byte)ch,0,0,UIntPtr.Zero);
-                          keybd_event((byte)ch,0,2,UIntPtr.Zero);
+                          keybd_event((byte)ch,(byte)MapVirtualKey(ch,0),0,UIntPtr.Zero);
+                          keybd_event((byte)ch,(byte)MapVirtualKey(ch,0),2,UIntPtr.Zero);
                           Pump(220);
                       }
                       Pump(600);
