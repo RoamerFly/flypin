@@ -4,6 +4,8 @@ The private PipeWire source never includes the desktop. The arrow in the
 decoded film must therefore come from FlyPin's own timed recording layer.
 """
 from pathlib import Path
+import os
+import re
 import shutil
 import numpy as np
 from PIL import Image
@@ -15,11 +17,25 @@ class Overlay:
         self.out,self.origin,self.move,self.xd,self.click=out,origin,move,xd,click
         self.wait,self.settle,self.snap,self.observed=wait,settle,snap,observed
         self.events=[]
+        self.secondary=os.getenv("FLYPIN_GNOME_INK_SECONDARY")=="1"
+        self.stroke=(2065,262) if self.secondary else (645,383)
         receiver=origin.get_child()
         receiver.set_above_child(True)
         receiver.add_events(Gdk.EventMask.BUTTON_PRESS_MASK|Gdk.EventMask.BUTTON_RELEASE_MASK)
         for edge in ("press","release"):
-            receiver.connect("button-"+edge+"-event",lambda _,e,k=edge:self.events.append((k,e.button)))
+            receiver.connect("button-"+edge+"-event",lambda _,e,k=edge:self.events.append(
+                (k,e.button,round(e.x),round(e.y)) if self.secondary else (k,e.button)))
+
+    def place_receiver(self):
+        screen=self.origin.get_screen()
+        screens=[screen.get_monitor_geometry(i) for i in range(screen.get_n_monitors())]
+        geometry=[(r.x,r.y,r.width,r.height) for r in screens]
+        assert sorted(geometry)==[(0,0,1600,1000),(1600,0,1280,720)],geometry
+        self.origin.fullscreen_on_monitor(screen,geometry.index((1600,0,1280,720)))
+        self.wait(lambda:"receiver=1600,0,1280,720," in (self.out/"shell-state.txt").read_text().splitlines()[-1],
+                  "GTK receiver fullscreen on the secondary monitor",5)
+        self.settle(.32)
+        self.snap("secondary-gtk")
 
     def state(self):
         line=(self.out/"shell-state.txt").read_text().splitlines()[-1]
@@ -34,6 +50,12 @@ class Overlay:
     def placed(self):
         def valid():
             bar,board,pair=self.state()
+            if self.secondary:
+                if not pair or board!=(1920,180,420,165,1) or not bar or bar[2:]!=(446,192,1):
+                    return False
+                x,y=bar[:2]
+                return (1600<=x<=2434 and 0<=y<=528 and
+                        (x+446<=1920 or y+192<=180 or x>=2340 or y>=345))
             if not pair or board!=(354,218,840,330,1) or bar[2:]!=(446,192,1):
                 return False
             x,y=bar[:2]
@@ -45,6 +67,7 @@ class Overlay:
         return self.state()[0][:2]
 
     def toolbar(self,n,position):
+        if self.secondary: print(f"::notice title=GNOME pause {n}::position={position} Shell={self.state()}")
         if n==2:
             assert self.placed()==position,("second pause",position,self.state())
         else:
@@ -75,7 +98,7 @@ class Overlay:
 
     def visible_arrow(self,label):
         image=self.snap(label)
-        rgb=image.getpixel((645,383))
+        rgb=image.getpixel(self.stroke)
         assert max(abs(a-b) for a,b in zip(rgb,(216,74,47)))<12,(label,rgb,self.state())
 
     def draw(self):
@@ -84,13 +107,14 @@ class Overlay:
             return sorted(session.glob("ink-??????????.png"))
         assert not layers()
         self.press("ink-arrow")
-        # Logical crop [354,218 840x330] maps 2:1 to 420x165 video pixels.
-        self.move(535,383)
+        # Only the desktop gesture includes the monitor origin. The video
+        # and saved annotation must stay in crop-local coordinates.
+        self.move(*((2010,262) if self.secondary else (535,383)))
         self.settle(.12)
         self.xd("mousedown",1)
         try:
             self.settle(.15)
-            self.move(1015,383)
+            self.move(*((2250,262) if self.secondary else (1015,383)))
             self.settle(.2)
             assert not layers(),"committed during drag"
         finally:
@@ -112,9 +136,10 @@ class Overlay:
         self.visible_arrow("ink-desktop")
         # Click through the actual stroke. Closing the board or using a
         # point outside it would not demonstrate transparent input.
-        self.click(645,383)
+        self.click(*self.stroke)
         self.wait(lambda:len(self.events)>=2 and self.origin.is_active(),"GTK receives click under the arrow")
-        assert self.events==[("press",1),("release",1)] and layers()==[empty,marked],self.events
+        expected=[("press",1,465,262),("release",1,465,262)] if self.secondary else [("press",1),("release",1)]
+        assert self.events==expected and layers()==[empty,marked],self.events
         self.bar=self.placed()
         self.visible_arrow("ink-passthrough")
         return self.bar
@@ -139,6 +164,15 @@ class Overlay:
         for n in (0,self.cut-1,self.cut,len(frames)-1):
             Image.fromarray(frames[n]).save(self.out/f"mp4-{n}.png")
         self.hidden()
-        return (f"F09-12/13 private GNOME 46 monitor 800x500, crop 354,218 840x330, "
+        display="800x500, crop 354,218 840x330"
+        if self.secondary:
+            log=(self.out/"placement.log").read_text(errors="replace")
+            queries=log.split("member=PlaceMonitor\n")[1:]
+            assert queries and "member=Place\n" not in log,log[-560:]
+            for q in queries:
+                values=list(map(int,re.findall(r"\bint32 (-?\d+)",q.split("method call")[0])))
+                assert values==[1600,0,1280,720,1920,180,420,165],values
+            display=f"1280x720+1600, PlaceMonitor x{len(queries)}, local 320,180 global 1920,180 420x165"
+        return (f"F09-12/13 private GNOME 46 monitor {display}, "
                 f"446x192 bar {self.bar}, 11 tools, arrow, GTK click through stroke, F1 twice, "
                 f"MP4 green {self.cut} clean + blue {len(after)} with arrow, released")

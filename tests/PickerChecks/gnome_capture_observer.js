@@ -69,6 +69,8 @@ export default class CaptureObserver extends Extension {
             }, this);
         }
         const inline = GLib.path_get_basename(root) === 'record-gnome-ink';
+        const secondaryInk = inline && GLib.getenv('FLYPIN_GNOME_INK_SECONDARY')==='1';
+        if (secondaryInk) this._secondary=true;
         let owner = null;
         const observe = () => {
             const windows = global.get_window_actors().map(a => a.meta_window);
@@ -107,6 +109,7 @@ export default class CaptureObserver extends Extension {
                 const pair = id && board && bar.get_pid() === board.get_pid() &&
                     board.get_wm_class() === 'org.flypin.ink.i' + id[1];
                 state += ' bar=' + box(bar) + ' board=' + box(board) + ' pair=' + Boolean(pair);
+                if (secondaryInk) state += ' receiver=' + box(page);
             }
             if (resident) {
                 const path = home + '/resident-owner';

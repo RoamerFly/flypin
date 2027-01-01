@@ -12,21 +12,24 @@ internal sealed class GnomeRecordingLayer
     internal PixelRect Area { get; }
     private readonly string id = Guid.NewGuid().ToString("N");
     private readonly PixelRect screen;
+    private readonly int outputs;
     private readonly CancellationToken revoked;
 
-    private GnomeRecordingLayer(PixelRect area, PixelRect screen, CancellationToken revoked) =>
-        (Area,this.screen,this.revoked) = (area,screen,revoked);
+    private GnomeRecordingLayer(PixelRect area, PixelRect screen, int outputs, CancellationToken revoked) =>
+        (Area,this.screen,this.outputs,this.revoked) = (area,screen,outputs,revoked);
 
     internal static async Task<GnomeRecordingLayer?> TryCreate(SaveWindow owner,IRecordingCast? source,
         PixelSize frame,PixelRect crop)
     {
         if (source is not WindowCast { HideRecordingControls:true,Monitor:{ } monitor } ||
-            !PinInput.IsGnomeWayland(owner) || owner.Screens.All is not [var output] ||
-            output.Scaling!=1 || output.Bounds!=monitor.Logical ||
+            !PinInput.IsGnomeWayland(owner) || !ScrollMask.Supported(owner) ||
+            monitor.Match(owner.Screens.All.Select(s=>(s.Bounds,s.Scaling))) is not { } match ||
+            match.Area!=monitor.Logical || frame!=match.Area.Size ||
+            owner.Screens.All.FirstOrDefault(s=>s.Bounds==match.Area) is not { } output ||
             CastMonitor.Map(output.Bounds,frame,crop) is not { } mapped ||
             !output.WorkingArea.Contains(mapped) || mapped.Width<2 || mapped.Height<2 ||
             ScrollToolbar.Placement(output.WorkingArea,mapped,1,446,192)==null) return null;
-        var layer = new GnomeRecordingLayer(mapped,output.Bounds,source.Revoked);
+        var layer = new GnomeRecordingLayer(mapped,output.Bounds,owner.Screens.All.Count,source.Revoked);
         return await layer.Call(false) ? layer : null;
     }
 
@@ -34,17 +37,25 @@ internal sealed class GnomeRecordingLayer
         WaylandProperties.SetAppId(window,(controller ? "org.flypin.controls.i" : "org.flypin.ink.i")+id);
 
     internal bool Matches(Window window) => !revoked.IsCancellationRequested &&
-        window.Screens.All is [var output] && output.Scaling==1 && output.Bounds==screen &&
-        output.WorkingArea.Contains(Area);
+        window.Screens.All.Count==outputs && ScrollMask.Supported(window) &&
+        window.Screens.All.Any(output=>output.Bounds==screen && output.WorkingArea.Contains(Area));
 
     private MessageBuffer Request(DBusConnection connection,bool place)
     {
         using var writer = connection.GetMessageWriter();
         writer.WriteMethodCallHeader("org.gnome.Shell","/org/flypin/Recording","org.flypin.Recording",
-            place ? "Place" : "Available",place ? "siiii" : "");
+            !place ? "Available" : outputs>1 ? "PlaceMonitor" : "Place",
+            !place ? "" : outputs>1 ? "siiiiiiii" : "siiii");
         if (place)
         {
             writer.WriteString(id);
+            if (outputs>1)
+            {
+                writer.WriteInt32(screen.X);
+                writer.WriteInt32(screen.Y);
+                writer.WriteInt32(screen.Width);
+                writer.WriteInt32(screen.Height);
+            }
             writer.WriteInt32(Area.X);
             writer.WriteInt32(Area.Y);
             writer.WriteInt32(Area.Width);

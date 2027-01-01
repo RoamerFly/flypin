@@ -259,6 +259,8 @@ def seat(name, out):
             os.environ.pop("WAYLAND_DISPLAY")
         env = gnome.profile(host,out,resident=name in RESIDENT_SCENARIOS)
         command = ["gnome-shell","--headless","--virtual-monitor=1600x1000@60"]
+        if name=="record-gnome-ink" and os.getenv("FLYPIN_GNOME_INK_SECONDARY")=="1":
+            command.append("--virtual-monitor=1280x720@60")
         options = sp.check_output(["gnome-shell","--help-all"],env=env,text=True,timeout=4)
         command.extend(flag for flag in ("--wayland","--no-x11") if flag in options)
         command.append("--wayland-display="+socket)
@@ -477,6 +479,7 @@ def exercise(name, out, host, win):
     recording = name in RECORD_SCENARIOS
     handoff = name in RESIDENT_SCENARIOS
     headless = compositor_for(name)=="gnome"
+    secondary_ink=name=="record-gnome-ink" and os.getenv("FLYPIN_GNOME_INK_SECONDARY")=="1"
     if headless:
         import wayland_gnome_input as gnome
         assert win is None and not host
@@ -562,6 +565,7 @@ def exercise(name, out, host, win):
         requested.append(opts["interactive"])
         if name in FOCUS_SCENARIOS or nested:
             reference = snap("source-"+str(len(requested)))
+            if secondary_ink: reference=reference.crop((0,0,1600,1000))
             offered = reference
             if name=="refresh-size" and len(requested)>1:
                 offered = reference.crop((0,0,1200,750))
@@ -712,8 +716,8 @@ def exercise(name, out, host, win):
             sp.run(["scrot","-o",str(capture)],env=host,timeout=4,check=True)
         with Image.open(capture) as desktop:
             if headless:
-                assert desktop.size==SIZE,desktop.size
-            screen = desktop.crop((x,y,x+1600,y+1000)).convert("RGB")
+                assert desktop.size==((2880,1000) if secondary_ink else SIZE),desktop.size
+            screen = desktop.crop((x,y,x+(2880 if secondary_ink else 1600),y+1000)).convert("RGB")
         capture.unlink()
         if label:
             screen.save(out/(label+".png"))

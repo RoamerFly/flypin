@@ -582,6 +582,37 @@ jobs:
           name: classic-encoder-live
           path: artifacts/parity/wayland-input/
           retention-days: 7
+  secondary-ink:
+    if: contains(github.event.head_commit.message, '[secondary-ink]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Private desktop secondary-ink
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo timeout 100 apt-get -o Acquire::Retries=1 update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends xdotool xauth x11-utils xvfb weston dbus-daemon scrot python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk dbus-x11 libgl1-mesa-dri libxtst6 python3-opencv wl-clipboard ffmpeg util-linux gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good pipewire-bin pipewire wireplumber libpipewire-0.3-dev libspa-0.2-dev gnome-shell gnome-session-bin gnome-settings-daemon
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandInputObserver.targets"
+          dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false
+          dir="$PWD/artifacts/focus/bin/FlyPin.Save/release"
+          trap 'echo "::error title=build or seat::line $LINENO $BASH_COMMAND"' ERR
+          cc -std=gnu11 -O2 -pthread -fPIC -shared -Wl,-z,defs,-z,relro,-z,now -o "$dir/libflypin-portal.so" prototypes/Save/portal_video.c $(pkg-config --cflags --libs libpipewire-0.3)
+          export FLYPIN_FOCUS_COMPOSITOR=gnome
+          FLYPIN_GNOME_INK_SECONDARY=1 /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" record-gnome-ink
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-secondary-ink
+          path: artifacts/parity/wayland-input/
+          retention-days: 7
   manual-cues:
     if: contains(github.event.head_commit.message, '[manual-cues]')
     runs-on: ubuntu-24.04
@@ -2487,6 +2518,60 @@ jobs:
         with:
           name: classic-modules-win-x64
           path: artifacts/ci-windows-evidence/
+          retention-days: 7
+  portable-offline:
+    if: contains(github.event.head_commit.message, '[portable-offline]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: osx-arm64, runner: macos-15 }
+          - { rid: osx-x64, runner: macos-15-intel }
+          - { rid: linux-x64, runner: ubuntu-24.04 }
+    name: Offline portable ${{ matrix.rid }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Assemble native unsigned packages
+        run: |
+          if [[ "$RID" == "linux-x64" ]]; then
+            bash scripts/ci/linux-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop
+          else
+            bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "$RID"
+          fi
+      - name: Launch the offline Mac portable archive and verify packaged OCR
+        if: runner.os == 'macOS'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python3 -I -B -u tests/PickerChecks/mac_portable_offline.py "artifacts/ci-desktop/$RID" "$FLYPIN_VERSION" "$RID"
+      - name: Run the extracted X11 and Wayland portable builds without a network
+        if: runner.os == 'Linux'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends x11-xserver-utils
+          python3 -m pip install --disable-pip-version-check Pillow==11.3.0
+          python3 -Bu tests/PickerChecks/linux_portable_offline.py "artifacts/ci-desktop/$RID" "$FLYPIN_VERSION"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-offline-${{ matrix.rid }}
+          path: |
+            artifacts/parity/${{ matrix.rid }}/mac-portable-offline/
+            artifacts/parity/${{ matrix.rid }}/portable-offline/
+            artifacts/ci-macos-evidence/
+            artifacts/ci-linux-evidence/
           retention-days: 7
   candidate-modules:
     if: contains(github.event.head_commit.message, '[candidate-modules]')

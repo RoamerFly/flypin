@@ -213,7 +213,11 @@ def bind_cast(bus,root,calls,node):
                         mismatch=os.getenv("FLYPIN_WAYLAND_BAD_MASK") if os.getenv("FLYPIN_WAYLAND_SCROLL_MASK")=="1" else None
                         origin=-1 if mismatch=="wrong-origin" else 0
                         width=1599 if mismatch=="wrong-size" else 1600
-                        metadata.update(position=V("(ii)",(origin,0)),size=V("(ii)",(width,1000)))
+                        if os.getenv("FLYPIN_GNOME_INK_SECONDARY")=="1":
+                            assert os.getenv("FLYPIN_WAYLAND_SCROLL_MASK")!="1"
+                            metadata.update(position=V("(ii)",(1600,0)),size=V("(ii)",(1280,720)))
+                        else:
+                            metadata.update(position=V("(ii)",(origin,0)),size=V("(ii)",(width,1000)))
                     result["streams"] = V("a(ua{sv})",[(node,metadata)])
             calls.append(method)
             reply.return_value(V("(o)",(request,)))
@@ -267,6 +271,7 @@ def options(out,observed,snap,wait,settle):
 
 def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,settle,snap,observed):
     button,denied,cancel = name in ("record-button","record-gnome-ink"),name=="record-denied",name=="record-cancel"
+    secondary=name=="record-gnome-ink" and os.getenv("FLYPIN_GNOME_INK_SECONDARY")=="1"
     def click(x,y):
         move(x,y)
         settle(.15)
@@ -275,13 +280,22 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
 
     with ExitStack() as stack:
         check = watch_workers(stack)
+        if secondary:
+            log=stack.enter_context((out/"placement.log").open("wb"))
+            observer=sp.Popen(["stdbuf","-oL","dbus-monitor","--session","interface='org.flypin.Recording'"],
+                              stdout=log,stderr=sp.STDOUT)
+            def stop_observer():
+                if observer.poll() is None:
+                    observer.terminate()
+                    observer.wait(timeout=3)
+            stack.callback(stop_observer)
         reuse = os.getenv("FLYPIN_WAYLAND_REUSE")=="1"
         if not reuse:
             source = None
             if name in ("record-monitor","record-gnome-ink","record-encoder-live","record-revoked","record-revoked-quick","record-revoked-paused"):
                 from PIL import Image
                 from wayland_reuse_input import Source
-                source=Source(Image.new("RGB",(800,500),"lime"))
+                source=Source(Image.new("RGB",(1280,720) if secondary else (800,500),"lime"))
             node = None if denied else stream(stack,out,wait,settle,source)
             revoke=bind_cast(bus,root,cast,node)
         wait(lambda:len(actions)>=2 and origin.is_active(),"F1 binding and GTK foreground")
@@ -291,9 +305,18 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
         wait(lambda:"open Avalonia.Wayland passive=False" in observed(),"F1 -> ordinary native picker",14)
         settle(.85)
         assert requested==[True] and actions==["CreateSession","BindShortcuts","F1"],actions
-        drag()
+        if secondary:
+            # A 525x229 crop of the 1600x1000 primary maps to 420x165
+            # in the independently granted secondary monitor stream.
+            xd("mousemove",400,250,"sleep",.12,"mousedown",1,"sleep",.18,
+               "mousemove",670,360,"sleep",.12,"mousemove",925,479,"sleep",.15,"mouseup",1)
+            settle(.7)
+            snap("drag")
+        else:
+            drag()
         before = observed()
-        assert "toolbar 250,170,840,330" in before and not cast and "options opened" not in before,before
+        toolbar="toolbar 400,250,525,229" if secondary else "toolbar 250,170,840,330"
+        assert toolbar in before and not cast and "options opened" not in before,before
         if reuse:
             import wayland_reuse_input as workbench
             return workbench.test(name,out,bus,root,cast,requested,stack,check,move,xd,key,click,wait,settle,snap,observed)
@@ -309,6 +332,23 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
         phase = "private ScreenCast declined, no PipeWire remote"
         if not denied:
             expected.append("OpenPipeWireRemote")
+            if secondary:
+                mark="1280x720 320,180,420,165 custom=True toolbar=False"
+                wait(lambda:"grant initial "+mark in observed(),"secondary editable confirmation",14)
+                settle(.65)
+                assert cast==expected and "options opened" not in observed(),cast
+                snap("confirmation")
+                check()
+                key("Return")
+                assert "grant Return "+mark in observed(),observed()
+                cx,cy,_=options(out,observed,snap,wait,settle)
+                check()
+                from wayland_monitor_input import check_monitor
+                detail=check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,wait,settle,snap,observed,xd)
+                assert observer.poll() is None
+                wait(lambda:active_links(node)==0,"release monitor link")
+                assert cast==expected+["Close"] and requested==[True],(cast,requested)
+                return detail
             initial = "grant initial 800x500 125,85,420,165 custom=True toolbar=False"
             wait(lambda:initial in observed(),"shared source remapped to editable confirmation",14)
             move(1380,830)

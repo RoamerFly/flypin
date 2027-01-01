@@ -21,6 +21,8 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
     for n in (1,2):
         move(1380,830)
         wait(lambda:any(s.startswith(f"monitor hidden {n} ") for s in observed()),"hidden with pause bound",18)
+        if xd and n==1 and overlay.secondary:
+            overlay.place_receiver()
         wait(lambda:origin.is_active(),"GTK can receive F1")
         settle(1.35)
         if xd:

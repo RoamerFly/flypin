@@ -49,18 +49,8 @@ function cut(rect, hole) {
     ].filter(p => p.width > 0 && p.height > 0);
 }
 
-export class ScrollLayer {
-    constructor() {
-        this.object = Gio.DBusExportedObject.wrapJSObject(xml, this);
-        this.object.export(Gio.DBus.session, '/org/flypin/Scroll');
-        this.shades = [];
-    }
-
-    Available() {
-        return !!this.object && !Main.overview.visible && !Main.sessionMode.isLocked &&
-            this.outputs().length > 0;
-    }
-
+// Both monitor features require a unique 1:1 output, independent of focus.
+export class MonitorLayout {
     outputs() {
         const monitors = [];
         for (let i = 0; i < global.display.get_n_monitors(); i++) {
@@ -77,6 +67,20 @@ export class ScrollLayer {
         const outputs = this.outputs();
         if (!screen) return outputs.length === 1 && !outputs[0].x && !outputs[0].y ? 0 : -1;
         return outputs.findIndex(m => inside(screen, m) && inside(m, screen));
+    }
+}
+
+export class ScrollLayer extends MonitorLayout {
+    constructor() {
+        super();
+        this.object = Gio.DBusExportedObject.wrapJSObject(xml, this);
+        this.object.export(Gio.DBus.session, '/org/flypin/Scroll');
+        this.shades = [];
+    }
+
+    Available() {
+        return !!this.object && !Main.overview.visible && !Main.sessionMode.isLocked &&
+            this.outputs().length > 0;
     }
 
     PlaceSelectorAsync([id, x, y, width, height], invocation) {

@@ -3,6 +3,8 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import { MonitorLayout } from './scroll.js';
 
 const xml = `<node><interface name="org.flypin.Recording">
   <method name="Available"><arg type="b" direction="out"/></method>
@@ -12,20 +14,37 @@ const xml = `<node><interface name="org.flypin.Recording">
     <arg type="i" direction="in"/><arg type="i" direction="in"/>
     <arg type="b" direction="out"/>
   </method>
+  <method name="PlaceMonitor">
+    <arg type="s" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="b" direction="out"/>
+  </method>
 </interface></node>`;
 
-export class RecordingLayer {
+export class RecordingLayer extends MonitorLayout {
     constructor() {
+        super();
         this.object = Gio.DBusExportedObject.wrapJSObject(xml, this);
         this.object.export(Gio.DBus.session, '/org/flypin/Recording');
         this.raised = new Set();
     }
 
     Available() {
-        return !!this.object && global.display.get_n_monitors() === 1;
+        return !!this.object && !Main.overview.visible && !Main.sessionMode.isLocked && this.outputs().length > 0;
     }
 
     PlaceAsync(args, invocation) {
+        this.request(args, null, invocation);
+    }
+
+    PlaceMonitorAsync([id, x, y, width, height, ...region], invocation) {
+        this.request([id, ...region], {x, y, width, height}, invocation);
+    }
+
+    request(args, screen, invocation) {
         const finish = ok => invocation.return_value(new GLib.Variant('(b)', [ok]));
         if (!this.Available() || !/^[a-f0-9]{32}$/.test(args[0])) {
             finish(false);
@@ -38,7 +57,8 @@ export class RecordingLayer {
                 let ok = false;
                 try {
                     const [pid] = bus.call_finish(result).deepUnpack();
-                    ok = pid > 0 && this.Available() && this.place(pid, ...args);
+                    const index = this.monitor(screen);
+                    ok = pid > 0 && index >= 0 && this.Available() && this.place(pid, index, ...args);
                 } catch (error) {
                     console.warn('FlyPin recording placement: ' + error.message);
                 }
@@ -46,16 +66,20 @@ export class RecordingLayer {
             });
     }
 
-    place(pid, id, x, y, width, height) {
+    place(pid, index, id, x, y, width, height) {
         const clients = global.get_window_actors().map(a => a.meta_window).filter(w =>
             w && w.get_client_type() === Meta.WindowClientType.WAYLAND && w.get_pid() === pid &&
-            w.is_on_all_workspaces() === false && w.located_on_workspace(global.workspace_manager.get_active_workspace()));
-        const find = prefix => clients.find(w => w.get_wm_class() === prefix + id);
+            (!w.is_on_all_workspaces() || w.get_monitor() !== global.display.get_primary_monitor()) &&
+            w.located_on_workspace(global.workspace_manager.get_active_workspace()));
+        const find = prefix => {
+            const matches = clients.filter(w => w.get_wm_class() === prefix + id);
+            return matches.length === 1 ? matches[0] : null;
+        };
         const ink = find('org.flypin.ink.i');
         const bar = find('org.flypin.controls.i');
         if (!ink || !bar || ink.get_title() !== '录制标注' ||
             !['FlyPin · 录屏', 'FlyPin · 快速 MP4'].includes(bar.get_title())) return false;
-        const work = ink.get_work_area_for_monitor(0);
+        const work = ink.get_work_area_for_monitor(index);
         const inside = (a,b,w,h) => a >= work.x && b >= work.y &&
             a+w <= work.x+work.width && b+h <= work.y+work.height;
         const layer = ink.get_frame_rect();
