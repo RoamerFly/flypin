@@ -11,6 +11,37 @@ internal sealed partial class LivePinTarget
     private readonly WindowProof? proof;
     internal PixelRect Selected => selected;
     private int? macBacking;
+    private double? x11Scale;
+
+    // X11 window geometry is in root pixels. Moving to another output can
+    // change its effective DPI without changing the client pixel dimensions.
+    private double? X11WindowScale(PixelRect display, (string?,PixelRect,double,bool,int)[] layout)
+    {
+        var bounds = new PixelRect(display.X + frame.X, display.Y + frame.Y, frame.Width, frame.Height);
+        long largest = 0;
+        double? scale = null;
+        foreach (var (_,screen,dpi,_,_) in layout)
+        {
+            var part = bounds.Intersect(screen);
+            long overlap = (long)part.Width * part.Height;
+            if (overlap <= 0 || overlap < largest) continue;
+            if (overlap == largest && scale != dpi) { scale = null; continue; }
+            largest = overlap;
+            scale = dpi;
+        }
+        return scale;
+    }
+
+    internal void BindX11Scale(PixelRect display, (string?,PixelRect,double,bool,int)[] layout) =>
+        x11Scale = X11WindowScale(display,layout);
+
+    internal void CheckX11Scale(LivePinTarget moved, PixelRect display, (string?,PixelRect,double,bool,int)[] layout)
+    {
+        var original = x11Scale ?? X11WindowScale(display,layout);
+        if (original != moved.X11WindowScale(display,layout))
+            throw new IOException("原窗口已移到缩放比例不同的屏幕，请移回原屏幕或重新定位复拍。");
+        moved.x11Scale = original;
+    }
 
     // The picker sees a common raster. A native crop must rebase both the
     // window and its selection, preserving the original client identity.
@@ -155,12 +186,15 @@ internal sealed partial class ReviewCapture
             throw new ReviewAnchor.LayoutChangedException();
     }
 
-    internal async Task CheckWindow(PixelRect[] displays, bool after, CancellationToken token)
+    internal async Task CheckWindow(PixelRect[] displays, bool after, CancellationToken token,
+        (string?,PixelRect,double,bool,int)[]? layout = null)
     {
         if (Fixed is not { ActiveWindow: { } target } anchor) return;
         var desktop = anchor.Resolve(displays);
         var scene = await SnapTargets.Read(desktop,anchor.Frame,token,false);
         var moved = scene.FollowWindow(target,anchor);
+        if (anchor.Backend=="x11" && layout!=null)
+            target.CheckX11Scale(moved,desktop,layout);
         if (after && moved.Selected != anchor.Selection)
             throw new IOException("复拍时原窗口移动了，请重新复拍。");
         var position = anchor with { ActiveWindow = moved, Selection = moved.Selected };

@@ -1926,7 +1926,7 @@ jobs:
           path: artifacts/parity/dual/
           retention-days: 7
   review-live:
-    if: contains(github.event.head_commit.message, '[review-live]')
+    if: contains(github.event.head_commit.message, '[review-live]') || contains(github.event.head_commit.message, '[review-mixed]')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -1943,11 +1943,20 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo timeout 100 apt-get -o Acquire::Retries=1 update -qq
           sudo env DEBIAN_FRONTEND=noninteractive timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends at-spi2-core libatk-bridge2.0-0t64 libxcomposite1 libxmu6 openbox xdotool xauth x11-utils x11-xserver-utils xvfb dbus-daemon python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk scrot
-          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/dual" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/X11Live.targets"
+          target=X11Live
+          if [[ "${{ contains(github.event.head_commit.message, '[review-mixed]') }}" == true ]]; then
+            export FLYPIN_RETAKE_MIXED=1 AVALONIA_SCREEN_SCALE_FACTORS='1.25;1.5'
+            target=X11Review
+          fi
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/dual" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/$target.targets"
           export FLYPIN_DUAL_OUTPUT="$PWD/artifacts/parity/dual"
           mkdir -p "$FLYPIN_DUAL_OUTPUT"
-          export FLYPIN_LIVE_FOCUS=1
-          script="$PWD/tests/PickerChecks/x11_live.py"
+          if [[ "$target" == X11Review ]]; then
+            script="$PWD/tests/PickerChecks/x11_review.py"
+          else
+            export FLYPIN_LIVE_FOCUS=1
+            script="$PWD/tests/PickerChecks/x11_live.py"
+          fi
           export HOME="$(mktemp -d "$RUNNER_TEMP/dual.XXXXXX")" GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 FLYPIN_XVFB=1
           export XDG_RUNTIME_DIR="$HOME" XDG_CONFIG_HOME="$HOME/config" XDG_DATA_HOME="$HOME/data"
           cp -r artifacts/dual/bin/FlyPin.Save/release "$HOME/FlyPin"

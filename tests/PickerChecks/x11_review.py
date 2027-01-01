@@ -12,8 +12,18 @@ def main():
     import gi
     gi.require_version("Gtk","3.0")
     from gi.repository import Gtk,GLib,GdkPixbuf
+    mixed=os.getenv("FLYPIN_RETAKE_MIXED")=="1"
+    if mixed:
+        gi.require_version("GdkX11","3.0")
+        from gi.repository import GdkX11
+        assert os.getenv("AVALONIA_SCREEN_SCALE_FACTORS")=="1.25;1.5"
+        assert not os.getenv("FLYPIN_RETAKE_F2")
     for name,offset,output in [("left",0,"screen"),("right",1024,"none")]:
         sp.run(["xrandr","--setmonitor",name,f"1024/271x768/203+{offset}+0",output],check=True)
+    if mixed:
+        monitors=sp.check_output(["xrandr","--listactivemonitors"],text=True)
+        assert "Monitors: 2" in monitors and all(f"+{x}+0" in monitors for x in (0,1024)),monitors
+        print(monitors)
     def settle(seconds):
         end=time.monotonic()+seconds
         while time.monotonic()<end:
@@ -34,6 +44,8 @@ def main():
     win.add(image)
     win.show_all()
     settle(.75)
+    xid=win.get_window().get_xid() if mixed else None
+    if mixed: Path("gtk-window").write_text(f"{os.getpid()} {xid}")
     cover=window(1310,225)
     app=sp.Popen(["./FlyPin.Save"],stdout=sp.PIPE,stderr=sp.STDOUT,text=True)
     log=Path(os.environ["FLYPIN_DUAL_OUTPUT"])/"review.txt"
@@ -45,7 +57,14 @@ def main():
             settle(.04)
             if not req.exists() or not (name:=req.read_text()): continue
             req.unlink()
-            if name=="move":
+            if mixed:
+                if name!="ready": assert win.is_active(),("GTK lost focus after retake",name)
+                x,y,color={"ready":(1200,180,0xff7733ff),"cross":(176,180,0xff00ffff),
+                           "return":(1350,270,0x136fd5ff)}[name]
+                win.move(x,y)
+                image.set_from_pixbuf(solid(color))
+                if name=="ready": win.present()
+            elif name=="move":
                 win.move(1350,270)
                 image.set_from_pixbuf(solid(0x136fd5ff))
             elif name=="shift": win.move(1360,280)
@@ -64,6 +83,9 @@ def main():
             else: raise ValueError(name)
             settle(.45)
             print(name,win.get_position(),win.get_size())
+            if mixed:
+                assert tuple(win.get_position())==(x,y) and tuple(win.get_size())==(480,300)
+                assert win.get_window().get_xid()==xid and win.is_active(),("GTK focus or XID changed",name)
             Path(name+".done").touch()
         data=app.stdout.read()
         log.write_text(data)
@@ -71,6 +93,8 @@ def main():
         if app.returncode:
             print("::error title=Retake failure::"+data.replace("\n"," / ")[:900])
             raise SystemExit(1)
+        if mixed:
+            assert "X11 mixed retake PASS" in data and win.is_active(),data
     finally:
         if app.poll() is None: app.terminate()
         app.wait(timeout=4)

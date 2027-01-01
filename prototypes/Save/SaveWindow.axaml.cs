@@ -783,7 +783,7 @@ public partial class SaveWindow : Window
                 await using var cast = automatic ? await WindowCast.Open(timeout.Token, allowMonitor: record && canReactivate || shade,
                     requestWheel: !record && !shade && horizontal.HasValue && allowSharedWheel, scroll: !record && horizontal.HasValue) : null;
                 if (automatic && cast == null) { Report("已取消窗口共享。"); return; }
-                if (review != null) await review.CheckWindow(displays, false, timeout.Token);
+                if (review != null) await review.CheckWindow(displays, false, timeout.Token, fixedLayout);
                 VerifyRetakeLayout();
                 bool ordinary = !record && horizontal == null && !copyOnly && review == null
                     && request?.Direct != true && select == null && fixture == null;
@@ -797,7 +797,7 @@ public partial class SaveWindow : Window
                     : await cast.Read(true, timeout.Token);
                 if (frame == null || closed || selection.IsCancellationRequested) return;
                 VerifyRetakeLayout();
-                if (review != null) await review.CheckWindow(displays, true, timeout.Token);
+                if (review != null) await review.CheckWindow(displays, true, timeout.Token, fixedLayout);
                 using var picker = CancellationTokenSource.CreateLinkedTokenSource(selection.Token, cast?.Revoked ?? default);
                 int? change = null;
                 var size = new PixelSize(frame.Width, frame.Height);
@@ -853,6 +853,8 @@ public partial class SaveWindow : Window
                     : select(new PixelSize(frame.Width, frame.Height));
                 if (closed || selection.IsCancellationRequested) return;
                 if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束。");
+                if (snapWindow != null && OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
+                    snapWindow.BindX11Scale(area,RecordingControlsWin.LayoutOf(this));
                 if (region != null && fixedLayout != null)
                     ReviewCapture.RequireOriginalLayout(fixedLayout,RecordingControlsWin.LayoutOf(this));
                 if ((change != null || region != null) && !DesktopCapture.UsesPortal &&
