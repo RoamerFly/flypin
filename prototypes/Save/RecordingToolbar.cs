@@ -110,6 +110,7 @@ internal static class RecordingToolbar
             (recordingAnchor != null && cast != null) ||
             (currentRecording != null && (cast != null || recordingAnchor != null)))
             throw new IOException("请重新选择录屏区域。");
+        var macDisplays = OperatingSystem.IsMacOS() && cast == null ? MacPointer.ActiveDisplays() : null;
         var initialLayout = cast == null && !portal ? RecordingControlsWin.LayoutOf(owner) : null;
         using var x11Layout = initialLayout != null && OperatingSystem.IsLinux()
             ? new DesktopCapture.X11RecordingLayout() : null;
@@ -1081,9 +1082,15 @@ internal static class RecordingToolbar
                 // The file has already been published. A closing owner must
                 // not turn a successful recovery into a failed export.
                 // The quick path may seal before the layout callback.
-                if (encoderLost && OperatingSystem.IsMacOS() && !layoutInterrupted)
+                if (macDisplays != null && !layoutInterrupted)
                 {
-                    try { layoutInterrupted = !SameLayout(); }
+                    try
+                    {
+                        // Avalonia may still cache the removed display while the movie is sealed.
+                        var active = MacPointer.ActiveDisplays();
+                        layoutInterrupted = macDisplays.Any(d => d == area) && active.Length > 0 && !active.Contains(area)
+                            || !SameLayout();
+                    }
                     catch (InvalidOperationException) { /* Keep the confirmed encoder notice. */ }
                 }
                 string message = ShareEnded() ? "共享已结束。已保存仍可读取的画面和声音。"
