@@ -297,6 +297,26 @@ jobs:
           export MAC_CASES=native-multi RID="${{ matrix.rid }}"
           xcrun clang -fobjc-arc -framework AppKit -framework CoreGraphics tests/PickerChecks/MacNarrowDisplay.m -o "$RUNNER_TEMP/multi"
           "$RUNNER_TEMP/multi"
+  mac-privacy:
+    if: contains(github.event.head_commit.message, '[mac-privacy]')
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify window privacy fallback on isolated macOS
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          python3 -B -u tests/PickerChecks/mac_privacy.py
   mac-quick:
     if: contains(github.event.head_commit.message, '[mac-quick]')
     strategy:

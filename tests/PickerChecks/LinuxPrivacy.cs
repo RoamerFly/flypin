@@ -10,12 +10,15 @@ namespace FlyPin.Desktop;
 public partial class SaveWindow
 {
     // A persisted Windows preference is distinct from a usable system capability.
-    internal async Task VerifyLinuxPrivacy(bool legacy,CancellationToken token)
+    internal Task VerifyLinuxPrivacy(bool legacy,CancellationToken token) =>
+        VerifyUnavailablePrivacy(legacy,token,AppContext.BaseDirectory,Path.Combine(AppContext.BaseDirectory,"env","data"),_=>"ready");
+
+    internal async Task VerifyUnavailablePrivacy(bool legacy,CancellationToken token,string root,string data,
+        Func<Window,string> describe)
     {
-        string root=AppContext.BaseDirectory;
-        if (Portable.Data!=Path.Combine(root,"env","data") || DesktopWindowPrivacy.Supported ||
+        if (Portable.Data!=data || DesktopWindowPrivacy.Supported ||
             DesktopWindowPrivacy.Initialize(Portable.Data)!=null)
-            throw new IOException("Expected private Linux profile and unsupported capture exclusion");
+            throw new IOException("Expected private profile and unsupported capture exclusion");
         const string reason="当前系统不支持此窗口选项。演示时可以只共享选定的窗口或浏览器标签页。";
         void State()
         {
@@ -24,11 +27,12 @@ public partial class SaveWindow
                 File.Exists(Path.Combine(Portable.Data,ProfilePreferences.DisplayPrivacyFile)))
                 throw new IOException("Runtime privacy state or stored preference changed");
         }
-        async Task Frame(string phase)
+        async Task Frame(string phase,Window window)
         {
             await Task.Delay(550,token);
             string path=Path.Combine(root,(legacy ? "legacy-" : "empty-")+phase);
-            File.WriteAllText(path+".ready","ready");
+            File.WriteAllText(path+".tmp",describe(window));
+            File.Move(path+".tmp",path+".ready");
             while (!File.Exists(path+".done")) await Task.Delay(40,token);
         }
         void Refused(Window window)
@@ -46,7 +50,7 @@ public partial class SaveWindow
         while (!IsVisible || ClientSize.Width<=0 || wayland && !IsActive) await Task.Delay(40,token);
         Activate();
         Refused(this);
-        await Frame("main");
+        await Frame("main",this);
         foreach (bool apply in new[]{false,true})
         {
             var view=new ClassicPreferences();
@@ -63,7 +67,7 @@ public partial class SaveWindow
                 !hint.IsEffectivelyVisible || hint.Bounds.Height<=0 || AutomationProperties.GetHelpText(toggle)!=reason)
                 throw new IOException("Unavailable switch, visible explanation or accessibility hint differs");
             Refused(view);
-            if (!apply) await Frame("settings");
+            if (!apply) await Frame("settings",view);
             var finish=apply ? view.ApplyButton : view.DismissButton;
             if (!finish.IsEffectivelyEnabled) throw new IOException("Settings action disabled");
             finish.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
