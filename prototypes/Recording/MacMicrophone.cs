@@ -6,7 +6,10 @@ internal sealed class MacMicrophone : IAsyncDisposable
     private readonly Process child;
     private readonly Task pump;
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly PcmClock queue = new(16000);
+    // Mirror the capture helper's twelve queued picture periods plus its
+    // two-period startup reserve. A slow pipe must not evict the matching
+    // microphone samples while SCK keeps buffering their system audio.
+    private readonly PcmClock queue = new(14 * (48000 / RecordingExport.Fps));
     private bool muted, started, stalled;
     private readonly SemaphoreSlim available = new(0, 1);
     private void Signal()

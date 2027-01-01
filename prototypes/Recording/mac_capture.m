@@ -23,9 +23,9 @@ static void sendBytes(const uint8_t *bytes, size_t remaining) {
     }
 }
 
-// Both callback types and the frame clock use the same serial queue.
-// Bound the backlog to avoid replaying old audio after an encoder stall.
-enum { SamplesPerFrame = 4000, MaxSamples = 32000 };
+// Both callbacks and the timer share the capture queue. A separate serial
+// queue writes complete pairs so backpressure cannot stall input callbacks.
+enum { SamplesPerFrame = 4000, MaxPeriods = 12, MaxSamples = (MaxPeriods + 2) * SamplesPerFrame };
 // Keep the time and length of a PCM buffer in the same units. SCK timestamps
 // are on the host clock; callback arrival can lag it by several pictures.
 static int64_t sampleTick(CMTime time) {
@@ -41,6 +41,8 @@ static int64_t sampleTick(CMTime time) {
 @property(nonatomic) BOOL probe;
 @property(nonatomic, strong) NSMutableArray<NSData *> *pending;
 @property(nonatomic, strong) NSMutableArray<NSNumber *> *centers;
+@property(nonatomic, strong) dispatch_queue_t writer;
+@property(nonatomic, strong) dispatch_semaphore_t slots;
 @property(nonatomic) int64_t audioEnd;
 @property(nonatomic) BOOL aligned;
 @property(nonatomic) int64_t nextCenter;
@@ -87,8 +89,10 @@ static int64_t sampleTick(CMTime time) {
     if (backing) CFRelease(backing);
     int64_t start = sampleTick(CMSampleBufferGetPresentationTimeStamp(sample));
     self.audioEnd = start > 0 ? start + count : 0;
-    if (self.pcm.length > MaxSamples * 2)
+    if (self.pcm.length > MaxSamples * 2) {
+        if (self.aligned) fail(@"system audio exceeded the recording buffer");
         [self.pcm replaceBytesInRange:NSMakeRange(0, self.pcm.length - MaxSamples * 2) withBytes:NULL length:0];
+    }
     if (!self.receivedAudio) {
         self.receivedAudio = YES;
         fprintf(stderr, "ScreenCaptureKit system audio 48000 Hz mono\n");
@@ -96,22 +100,29 @@ static int64_t sampleTick(CMTime time) {
     if (self.armed) [self drain:NO];
 }
 
-- (void)sendAudio {
-    int16_t block[SamplesPerFrame] = {0};
-    NSUInteger bytes = MIN(sizeof(block), self.pcm.length);
-    if (bytes) {
-        memcpy(block, self.pcm.bytes, bytes);
-        [self.pcm replaceBytesInRange:NSMakeRange(0, bytes) withBytes:NULL length:0];
-    }
-    if (bytes != sizeof(block))
-        fprintf(stderr, "ScreenCaptureKit %s block %lu of %lu bytes\n",
-                self.stopping ? "tail" : "underrun", (unsigned long)bytes, (unsigned long)sizeof(block));
-    sendBytes((const uint8_t *)block, sizeof(block));
+- (void)enqueuePair:(NSData *)image {
+    // Each BGRA object is filled once by the screen callback. Snapshot the
+    // matching sound before the capture queue advances its mutable FIFO.
+    NSUInteger bytes = SamplesPerFrame * sizeof(int16_t);
+    NSMutableData *pcm = [NSMutableData dataWithLength:bytes];
+    memcpy(pcm.mutableBytes, self.pcm.bytes, bytes);
+    [self.pcm replaceBytesInRange:NSMakeRange(0, bytes) withBytes:NULL length:0];
+    dispatch_semaphore_t slots = self.slots;
+    int64_t queued = self.probe ? sampleTick(CMClockGetTime(CMClockGetHostTimeClock())) : 0;
+    dispatch_async(self.writer, ^{
+        if (queued) {
+            int64_t delay = sampleTick(CMClockGetTime(CMClockGetHostTimeClock())) - queued;
+            if (delay >= SamplesPerFrame)
+                fprintf(stderr,"SCK paired waitSamples=%lld\n",(long long)delay);
+        }
+        sendBytes(image.bytes, image.length);
+        sendBytes(pcm.bytes, pcm.length);
+        dispatch_semaphore_signal(slots);
+    });
 }
 
-// Hold the corresponding picture, not just the sound. Callbacks can arrive
-// in bursts on a loaded Mac. Deliver immediately on either input, retaining
-// up to four pictures under jitter. A stalled device cannot block the desktop.
+// A delayed timer can enqueue several pictures before the next audio
+// callback. Their count alone does not imply that audio was lost.
 - (void)drain:(BOOL)finishing {
     while (self.pending.count) {
         // Use the time the picture was sampled, not the time we finally
@@ -121,12 +132,11 @@ static int64_t sampleTick(CMTime time) {
         int64_t lag = center - self.audioEnd;
         BOOL timed = self.audioEnd > 0 && center > 0 && llabs(lag) < 48000;
         int64_t trim = available - SamplesPerFrame/2 + (timed ? lag : 0);
-        // Preserve continuous PCM through ordinary scheduling jitter. Only
-        // rebase after a whole missed frame (e.g. a blocked encoder pipe).
-        if (self.aligned && (!timed || trim < SamplesPerFrame)) trim = 0;
+        // Align the first sample once. Subsequent centers are exactly one
+        // period apart even during catch-up; re-trimming would skip sound.
+        if (self.aligned) trim = 0;
         if (timed && trim > 0 && available - trim < SamplesPerFrame) {
-            if (!finishing && self.pending.count <= 4) break;
-            trim = available > SamplesPerFrame ? available - SamplesPerFrame : 0;
+            break;
         }
         if (trim > 0)
             [self.pcm replaceBytesInRange:NSMakeRange(0, (NSUInteger)trim * 2) withBytes:NULL length:0];
@@ -134,12 +144,9 @@ static int64_t sampleTick(CMTime time) {
             if (self.probe) fprintf(stderr,"SCK clock fallback, incompatible timestamps\n");
             self.aligned = YES;
         }
-        if (self.pcm.length < SamplesPerFrame * 2) {
-            if (!finishing && self.pending.count <= 4) break;
-            // A partial block would insert a silent tail at every pause.
-            // End on the last complete picture and its matching PCM period.
-            if (finishing) break;
-        }
+        // A partial block would insert silence. The timer bounds the queue
+        // and stopping seals only the last complete picture and PCM period.
+        if (self.pcm.length < SamplesPerFrame * 2) break;
         if (self.probe && (!self.aligned || trim > 0))
             fprintf(stderr,"SCK clock timed=%d lag=%lld available=%lld trim=%lld held=%lu\n",
                     timed, (long long)lag, (long long)available, (long long)trim, (unsigned long)self.pending.count);
@@ -150,11 +157,13 @@ static int64_t sampleTick(CMTime time) {
         // period or earlier, never a future picture from the queued backlog.
         if (timed && self.latestTick > 0 && self.latestTick <= center + SamplesPerFrame / 2)
             image = self.latest;
-        sendBytes(image.bytes, image.length);
-        [self sendAudio];
+        [self enqueuePair:image];
         [self.pending removeObjectAtIndex:0];
         [self.centers removeObjectAtIndex:0];
     }
+    if (finishing && self.probe)
+        fprintf(stderr,"SCK drain remaining=%lu samples=%lu\n",
+                (unsigned long)self.pending.count,(unsigned long)self.pcm.length/2);
 }
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
@@ -245,6 +254,11 @@ int main(int argc, char **argv) {
             frames.pcm = [NSMutableData data];
             frames.pending = [NSMutableArray array];
             frames.centers = [NSMutableArray array];
+            frames.writer = dispatch_queue_create("flypin.capture.output", DISPATCH_QUEUE_SERIAL);
+            // Pending and in-flight pictures share this budget. Cap large
+            // displays by bytes while allowing at least one pair in each stage.
+            int limit = MIN(MaxPeriods, (192 * 1024 * 1024) / (width * height * 4));
+            frames.slots = dispatch_semaphore_create(limit < 2 ? 2 : limit);
         }
         frames.width=width;
         frames.height=height;
@@ -265,7 +279,13 @@ int main(int argc, char **argv) {
                 frames.stopping = YES;
                 [stream stopCaptureWithCompletionHandler:^(NSError *failure) {
                     if (failure) fail(failure.localizedDescription);
-                    dispatch_async(queue, ^{ [frames drain:YES]; exit(0); });
+                    dispatch_async(queue, ^{
+                        if (!audio) exit(0);
+                        [frames drain:YES];
+                        // FIFO barrier after all complete pairs, including
+                        // any queued before the pause command reached us.
+                        dispatch_async(frames.writer, ^{ exit(0); });
+                    });
                 }];
             });
         });
@@ -290,17 +310,16 @@ int main(int argc, char **argv) {
                     frames.armed = YES;
                     frames.nextCenter = center;
                 }
-                // dispatch timers coalesce while the encoder pipe is busy.
-                // Keep one 4000-sample period per picture, including missed
-                // ticks. Only a long stall can exceed the bounded backlog.
+                // Timer deliveries may coalesce. Preserve each elapsed period
+                // rather than resetting the timeline to the callback time.
                 int64_t delta = center - frames.nextCenter;
                 if (delta < -SamplesPerFrame/2) return;
                 int64_t missed = (delta + SamplesPerFrame/2) / SamplesPerFrame;
-                if (missed > 3) {
-                    frames.nextCenter = center;
-                    missed = 0;
-                }
+                if (frames.probe && missed)
+                    fprintf(stderr,"SCK catchup periods=%lld\n",(long long)missed);
                 for (int64_t n = 0; n <= missed; n++) {
+                    if (dispatch_semaphore_wait(frames.slots,DISPATCH_TIME_NOW)!=0)
+                        fail(@"recording output exceeded the paired frame buffer");
                     [frames.centers addObject:@((long long)frames.nextCenter)];
                     [frames.pending addObject:(n < missed && frames.previous) ? frames.previous : image];
                     frames.nextCenter += SamplesPerFrame;
