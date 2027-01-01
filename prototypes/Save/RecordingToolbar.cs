@@ -718,7 +718,7 @@ internal static class RecordingToolbar
             }
         }
 
-        async Task Start()
+        async Task Start(string? replacement = null)
         {
             if (ShareEnded()) return;
             if (layoutLost || !SameLayout())
@@ -764,7 +764,7 @@ internal static class RecordingToolbar
             if (encoderLost && child != null) await QuitWorker();
             if (child == null)
             {
-                var info = RecordingCommand(session,target,region,feed != null);
+                var info = RecordingCommand(replacement ?? session,target,region,feed != null);
                 if (camera != null)
                 {
                     info.ArgumentList.Insert(2, "--pip");
@@ -901,13 +901,17 @@ internal static class RecordingToolbar
                     await Start();
                     return;
                 }
-                if (pausedForInput)
+                if (replacement != null)
+                {
+                    if (welcome != "READY 0 0 0") throw new IOException("无法创建新的录制会话。");
+                }
+                else if (pausedForInput)
                 {
                     if (welcome != $"READY {clock.SealedCount} {clock.SealedFrames} 0")
                         throw new IOException("已录片段发生变化，无法继续录制。");
                     if (muted) await Expect("MUTED","mute");
                 }
-                ink.Timeline.Attach();
+                if (replacement == null) ink.Timeline.Attach();
             }
             if (!pausedForInput && hasAudio)
             {
@@ -975,6 +979,22 @@ internal static class RecordingToolbar
                 await AudioStillMissing();
                 if (layoutLost) OnLayout(true);
                 return;
+            }
+            if (replacement != null)
+            {
+                // Commit only after the new worker acknowledged RECORDING.
+                // Until then the clock, annotations and sealed clips still
+                // describe the paused take and can go straight to the editor.
+                RecordingDraft.Cleanup(session,ink.Timeline,repaired);
+                repaired.Clear();
+                session = replacement;
+                clock.Reset();
+                ink.Retake(session);
+                ink.Timeline.Attach();
+                muted = pauseRequested = false;
+                cameraWarning.IsVisible = false;
+                AttachInline();
+                SetMode();
             }
             if (pausedForInput)
             {
@@ -1128,18 +1148,28 @@ internal static class RecordingToolbar
                 OnLayout(true);
                 return;
             }
-            RecordingDraft.Cleanup(session,ink.Timeline,repaired);
-            repaired.Clear();
-            if (discard) { completed.TrySetResult(null); return; }
-            session = NewSession();
-            clock.Reset();
-            ink.Retake(session);
-            muted = micLost = outputLost = routing = pauseRequested = false;
-            lossPending = pausedForInput = encoderLost = false;
-            cameraWarning.IsVisible = false;
-            AttachInline();
-            SetMode();
-            await Start();
+            if (discard)
+            {
+                RecordingDraft.Cleanup(session,ink.Timeline,repaired);
+                repaired.Clear();
+                completed.TrySetResult(null);
+                return;
+            }
+            var replacement = NewSession();
+            pausedForInput = true;
+            encoderLost = lossPending = false;
+            try { await Start(replacement); }
+            finally
+            {
+                if (session != replacement && !completed.Task.IsCompleted)
+                {
+                    // A retry cancelled by a resize, revoked share or failed
+                    // input must not leave a worker bound to the empty take.
+                    await QuitWorker();
+                    RecordingDraft.RemoveEmptySession(replacement);
+                    if (!bar.IsVisible) await ShowController(true);
+                }
+            }
         }
 
         async Task<string?> Finish()

@@ -17,15 +17,15 @@ public partial class SaveWindow
     {
         ProfileTestDesktop.Require();
         string? route=Environment.GetEnvironmentVariable("FLYPIN_MANUAL_AUDIO_WIN");
-        if (route is not ("resume" or "edit") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
+        if (route is not ("resume" or "edit" or "retake") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
             canReactivate || tray!=null || source!=null || TestRecordDialog || capturing || editingVideo ||
             Portable.Data!=Path.Combine(Path.GetFullPath(Root),"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any() ||
             Environment.GetEnvironmentVariable("FLYPIN_TEST_SYNC_WINDOW")!=null ||
             !File.Exists(Path.Combine(AppContext.BaseDirectory,"pattern-test-only")) ||
             !RecordingToolbar.Available || RecordingToolbar.DropPatternInput!=null || RecordingToolbar.RefusePatternResume!=null)
-            throw new IOException("Requires resume or edit on an isolated Windows diagnostics pattern worker");
-        bool resume=route=="resume";
+            throw new IOException("Requires resume, edit or retake on an isolated Windows diagnostics pattern worker");
+        bool resume=route=="resume", retake=route=="retake";
         string tag="F09-15 manual pause "+route;
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token=limit.Token;
@@ -68,6 +68,7 @@ public partial class SaveWindow
         string[] Clips()=>Directory.GetFiles(session,"clip-*.mkv").Order(StringComparer.Ordinal).ToArray();
         static int Count(string clip)=>int.Parse(Path.GetFileNameWithoutExtension(clip).Split('-')[2]);
         string firstClip=Clips().Single();
+        var originalTime=File.GetLastWriteTimeUtc(firstClip);
         int first=Count(firstClip);
         var before=await File.ReadAllBytesAsync(firstClip,token);
         if (first<6) throw new IOException("Insufficient recorded frames");
@@ -83,9 +84,20 @@ public partial class SaveWindow
         RecordingToolbar.RefusePatternResume=()=>++starts==1 || !resume;
         try
         {
-            for (int attempt=1;attempt<=(resume?1:2);attempt++)
+            for (int attempt=1;attempt<=(resume || retake ? 1 : 2);attempt++)
             {
-                Press(Find("继续")!);
+                if (retake)
+                {
+                    Press(Find("重录")!);
+                    Window? Prompt()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="重新录制");
+                    await Wait(()=>Prompt()!=null,"retake confirmation");
+                    var question=Prompt()!;
+                    Check(question.Owner==original && starts==0 && File.ReadAllBytes(firstClip).SequenceEqual(before),
+                        tag+" no replacement before confirmation");
+                    Press(question.GetVisualDescendants().OfType<Button>().Single(b=>Equals(b.Content,"重录")));
+                    await Wait(()=>!question.IsVisible,"retake prompt closed");
+                }
+                else Press(Find("继续")!);
                 await Wait(()=>starts==attempt && Status()?.StartsWith("所选音源不可用")==true &&
                     Find("继续")!=null && Find("停止并剪辑")!=null,"retry "+attempt);
                 Check(Bar()==original && Status()!.Contains("重连后点继续，也可停止并剪辑") &&
@@ -93,6 +105,10 @@ public partial class SaveWindow
                     Clips().SequenceEqual([firstClip]) && File.ReadAllBytes(firstClip).SequenceEqual(before) &&
                     !Directory.EnumerateFiles(session,"*.part.mkv").Any() && !File.Exists(movie),
                     $"{tag} unavailable attempt {attempt}, same controller, {first} sealed frames unchanged, retry and edit enabled");
+                if (retake)
+                    Check(File.GetLastWriteTimeUtc(firstClip)==originalTime &&
+                        Directory.GetDirectories(Path.GetDirectoryName(session)!,".FlyPin-*").SequenceEqual([session]),
+                        tag+" failed replacement removed, original session and clip timestamp intact");
             }
             if (resume)
             {
@@ -109,7 +125,7 @@ public partial class SaveWindow
             await editor.ClipReady(token);
             var clips=Clips();
             int total=clips.Sum(Count);
-            Check(starts==2 && clips.Length==(resume?2:1) && clips[0]==firstClip &&
+            Check(starts==(retake?1:2) && clips.Length==(resume?2:1) && clips[0]==firstClip &&
                 File.ReadAllBytes(firstClip).SequenceEqual(before) && !File.Exists(movie),
                 $"{tag} original clip in editor, {total} total frames across {clips.Length} clips");
             await editor.Export(movie).WaitAsync(token);

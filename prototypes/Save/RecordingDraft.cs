@@ -148,6 +148,17 @@ internal sealed class RecordingDraft
 
     // Only remove data produced by this one live session after successful
     // export or an explicit discard. A failed export remains recoverable.
+    internal static void RemoveEmptySession(string directory)
+    {
+        var root = new DirectoryInfo(directory);
+        if (!root.Exists || root.Attributes.HasFlag(FileAttributes.ReparsePoint)) return;
+        var entries = root.GetFileSystemInfos();
+        if (entries.Any(f => f is not FileInfo || f.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+            f.Name is not ("session.lock" or "size.txt" or "format.txt" or "session.ffconcat"))) return;
+        foreach (var entry in entries) entry.Delete();
+        root.Delete();
+    }
+
     internal static void Cleanup(string directory, RecordingCueTrack timeline, IReadOnlyList<FileInfo>? repaired = null)
     {
         if (!Directory.Exists(directory) || File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint)) return;
