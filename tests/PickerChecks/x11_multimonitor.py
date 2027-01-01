@@ -79,8 +79,18 @@ def main():
             wait(lambda:state()=="resident","picker closed")
             xd("mousemove",500,400)
             settle(.9)
-            Image.new("RGB",canvas.size,"#401941").save("background.png")
+            # An undecorated desktop-sized surrogate is treated as fullscreen
+            # by Openbox. Use an ordinary foreground window over the pin.
+            print("::notice title=Before foreground::"+xd("getactivewindow")+" "+run("xprop","-id",window.get_window().get_xid(),"_NET_WM_STATE"))
+            window.hide()
+            window=Gtk.Window()
+            window.set_decorated(False)
+            window.move(1360,225)
+            Image.new("RGB",(688,490),"#401941").save("background.png")
+            content=Gtk.Image()
+            window.add(content)
             content.set_from_file("background.png")
+            window.show_all()
             window.present()
             settle(.7)
             def visible():
@@ -91,6 +101,9 @@ def main():
                     x,y,w,h=(int(geom[k]) for k in ("X","Y","WIDTH","HEIGHT"))
                     if w>4 and h>4: result.append((win,(x,y,x+w,y+h)))
                 return result
+            active=xd("getactivewindow")
+            print("::notice title=Foreground::"+active+" "+run("xprop","-id",active,"_NET_WM_STATE"))
+            assert int(active)==window.get_window().get_xid()
             if os.getenv("FLYPIN_PIN_MOVE")=="1":
                 def check(label,expected):
                     current=visible()
@@ -101,6 +114,7 @@ def main():
                     settle(.35)
                 xd("mousemove",1850,450,"click",1)
                 settle(.55)
+                assert xd("getactivewindow")==visible()[0][0],("focus",xd("getactivewindow"),visible())
                 origin=(1650,352,2054,620)
                 for key,dx,dy in [("Left",-1,0),("Up",-1,-1),("Right",0,-1),("Down",0,0)]:
                     xd("key",key)
