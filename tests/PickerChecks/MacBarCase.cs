@@ -15,6 +15,11 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    [DllImport("libMacStatusInput.dylib",EntryPoint="statusPoint")]
+    private static extern int MacRecordingStatusPoint(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string tip,int bind,out int x,out int y);
+
     internal async Task CheckMacBar(IClassicDesktopStyleApplicationLifetime app)
     {
         static string? Env(string key)=>Environment.GetEnvironmentVariable(key);
@@ -86,6 +91,10 @@ public partial class SaveWindow
         bool nativeSpace=Env("FLYPIN_MAC_BAR_NATIVE_FULLSCREEN")=="1";
         bool drag=Env("FLYPIN_MAC_BAR_DRAG")=="1";
         bool confirms=Env("FLYPIN_MAC_BAR_CONFIRM")=="1";
+        bool trayPause=Env("FLYPIN_MAC_TRAY_PAUSE")=="1";
+        if (trayPause && (!simulated || portrait || scope || stages || drag || confirms ||
+            Env("MAC_CASES")!="capture-mac-bar-narrow"))
+            throw new IOException("Tray pause requires the isolated single-screen narrow case");
         if (confirms && (!full || !nativeSpace || !scope || drag))
             throw new IOException("Native full-screen confirmation route required");
         bool sideDrag=drag && wholeSide;
@@ -214,6 +223,7 @@ public partial class SaveWindow
         page.Show();
         try
         {
+            if (trayPause) InstallTray();
             if (nativeSpace)
             {
                 page.Activate();
@@ -632,10 +642,39 @@ public partial class SaveWindow
                 {
                     if (bar!.IsVisible || recordingPause==null || nativeSpace && !InSpace() ||
                         !(scope ? MacPointer.MacPauseOwns(page,control) : OwnsSource())) throw new IOException("F8 route changed");
-                    Trace("F8 "+pass);
+                    bool statusClick=trayPause && pass==0;
+                    Trace((statusClick ? "NSStatusBarButton " : "F8 ")+pass);
                     if (full) { Snapshot(); stops[pass]=Now(); }
-                    MacPointer.MacBarF8(page);
-                    await Until(()=>recordingPause==null && bar.IsVisible,"F8 restore");
+                    if (statusClick)
+                    {
+                        if (tray is not { IsVisible:true, ToolTipText:{ Length:>0 } tip } icon ||
+                            macTrayClick==null || TrayIcon.GetIcons(Application.Current!) is not [var only] || only!=icon)
+                            throw new IOException("Missing native recording status item");
+                        PixelPoint ButtonPoint(int bind)
+                        {
+                            int hit=MacRecordingStatusPoint(tip,bind,out int x,out int y);
+                            if (hit is not (1 or 2)) throw new IOException($"Unverified recording status item {hit}");
+                            return new(x,y);
+                        }
+                        var point=ButtonPoint(1);
+                        var route=recordingPause;
+                        void Guard()
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if (tray!=icon || !icon.IsVisible || icon.ToolTipText!=tip || recordingPause!=route ||
+                                bar!.IsVisible || !State().StartsWith("录制中") || !OwnsSource() || ButtonPoint(0)!=point)
+                                throw new IOException("Recording status item or active segment changed");
+                        }
+                        MacPointer.InkMouse(5,point,Guard);
+                        await Until(()=>MacPointer.InkCursor()==point,"hover status item");
+                        MacPointer.InkMouse(1,point,Guard);
+                        MacPointer.InkMouse(2,point,Guard);
+                    }
+                    else MacPointer.MacBarF8(page);
+                    await Until(()=>recordingPause==null && bar.IsVisible,statusClick ? "status item restore" : "F8 restore");
+                    if (statusClick)
+                        Check(!IsVisible && !capturing && Visible<VideoExportDialog>()==null,
+                            "F09-09 native status click restored recording controls and released F8 without a capture");
                     if (full) { layerTimer.Stop(); Snapshot(); segment=-1; }
                     if (full && !nativeSpace) MacPointer.MacBarBackdrop(page,screen,false);
                 }
@@ -840,7 +879,8 @@ public partial class SaveWindow
             }
             await editor.Export(movie).WaitAsync(token);
             Check(await run.WaitAsync(token)==movie && File.Exists(movie) && recordingPause==null,
-                label+(withMic?" final mic MP4":" final silent MP4")+(compact?", two real F8 events released":""));
+                label+(withMic?" final mic MP4":" final silent MP4")+
+                (trayPause?", native status click then F8 released":compact?", two real F8 events released":""));
             bool stagesClean=true;
             if (stages)
             {
@@ -884,6 +924,7 @@ public partial class SaveWindow
         finally
         {
             layerTimer.Stop();
+            if (trayPause) RemoveTray();
             if (simulated) MacRecordingWorkspace.TestWork=null;
             page.Close();
         }

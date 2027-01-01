@@ -485,12 +485,14 @@ public partial class SaveWindow : Window
 
     private bool canReactivate;
     internal Action? PauseSharedScreen { get; set; }
+    internal Action? RecallRecordingControls { get; set; }
 
     internal void ListenForActivation(DesktopActivation channel)
     {
         channel.Listen(action => Avalonia.Threading.Dispatcher.UIThread.Post(async () => {
             if (action == DesktopAction.UnsupportedDocument) RejectDocuments();
             else if (PauseSharedScreen is { } pause) pause();
+            else if (action == DesktopAction.Open && RecallRecordingControls is { } recall) recall();
             else if (action == DesktopAction.Open) RepeatLaunch();
             else
             {

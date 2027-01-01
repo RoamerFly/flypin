@@ -1907,6 +1907,12 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
         assert origin.is_active() and not requested
         if recording:
             import wayland_record_input as recorder
+            if os.getenv("FLYPIN_MONITOR_RECALL")=="1":
+                assert name=="record-monitor" and os.getenv("FLYPIN_MONITOR_REOPEN")=="1"
+                def tray_activate():
+                    assert registrations==[(uid,path)] and app.poll() is None
+                    call(uid,path,sni,"Activate",V("(ii)",(80,80)))
+                origin.tray_activate=tray_activate
             detail = recorder.run(name,out,bus,root,cast,origin,actions,requested,drag,
                                   lambda px,py:xd("mousemove",x+px,y+py),xd,key,wait,settle,snap,picker_events)
             (out/"checks.txt").write_text(detail+"\n",encoding="utf-8")

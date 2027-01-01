@@ -11,6 +11,9 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
     hint, = [s for s in observed() if s.startswith("monitor hint ")]
     assert "重新打开 FlyPin" in hint and "截图快捷键" not in hint,hint
     reopen=hasattr(origin,"unbind_capture")
+    recall=os.getenv("FLYPIN_MONITOR_RECALL")=="1"
+    if recall:
+        assert reopen and hasattr(origin,"tray_activate") and not xd
     guide=os.getenv("FLYPIN_MONITOR_CUE_GUIDE")=="1"
     if guide:
         assert reopen and not xd and any(s.startswith("monitor manual cues disabled ") for s in observed())
@@ -37,7 +40,11 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
         if xd:
             overlay.hidden()
         assert "Close" not in cast and not movie.exists()
-        if reopen:
+        if recall:
+            # Preserve the source desktop pixels for an actual occlusion check.
+            background=np.asarray(snap("hidden-"+str(n)))
+            origin.tray_activate()
+        elif reopen:
             assert not any(s.startswith(f"monitor paused {n} ") for s in observed())
             subprocess.run(["./FlyPin.Save"],timeout=9,check=True)
         else:
@@ -46,6 +53,27 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
         assert not any(s.startswith("monitor error ") for s in observed()),observed()[-6:]
         assert actions.count("F1")==(1 if reopen else n+1),actions
         left,top=locate(out,"bar","pause"+str(n),snap,settle)
+        if recall:
+            # Raise the real GTK client through the compositor. The matched
+            # toolbar area must return to its unobstructed background.
+            assert not origin.is_active() and 0<=left<=1154 and 0<=top<=808
+            click(120 if left>=400 else 1350,700)
+            wait(origin.is_active,"GTK covering paused controls")
+            move(1380,830)
+            settle(.55)
+            covered=np.asarray(snap("covered-"+str(n)))
+            area=np.s_[top+30:top+184,left+8:left+438]
+            same=np.mean(np.all(covered[area]==background[area],axis=2))
+            assert same>.98,("GTK did not cover paused toolbar",left,top,same)
+            subprocess.run(["./FlyPin.Save"],timeout=9,check=True)
+            wait(lambda:not origin.is_active(),"repeated launch raises paused toolbar")
+            left,top=locate(out,"bar","recalled-"+str(n),snap,settle)
+            assert 0<=left<=1154 and 0<=top<=808
+            assert actions==["CreateSession","BindShortcuts","F1","Unbound"],actions
+            assert sum(s.startswith("monitor hidden ") for s in observed())==n
+            assert sum(s.startswith("monitor paused ") for s in observed())==n
+            assert not any(s.startswith("monitor error ") for s in observed()),observed()[-6:]
+            print(f"::notice title=Wayland recall::SNI pause {n}, GTK covered {same:.4f}, same bar raised at {left},{top}")
         if xd:
             overlay.toolbar(n,(left,top))
         if n==1:
@@ -105,6 +133,8 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
     assert cut>=6 and len(frames)-cut>=6 and np.all(green[:cut]<=12) and np.all(blue[cut:]<=12),(
         "unexpected colors",green.tolist(),blue.tolist())
     method="second launch x2 after unbinding capture" if reopen else "GTK F1 x2"
+    if recall:
+        method="SNI Activate twice after shortcut removal, GTK covers both pauses, second launches recover same bar"
     if guide:
         return (f"F09-14 Weston monitor manual cues only, visible disabled guide, reopen and click annotation, "
                 f"Ctrl+C on first 15 resumed frames, green {cut} + blue {len(frames)-cut}, outside peak={peak}")

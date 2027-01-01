@@ -1122,6 +1122,35 @@ internal static class RecordingToolbar
             clock.Pause("PAUSED"+result["RECOVERED".Length..]);
             repaired.Add(files[0]);
         }
+        bool recalling = false;
+        async void RecallPausedController()
+        {
+            bool Available() => !busy && !recording && !sealedRecording && !completed.Task.IsCompleted &&
+                bar.IsVisible && bar.IsEnabled && !bar.OwnedWindows.Any(w => w.IsVisible) && liveQuestion == null;
+            if (recalling || !Available()) return;
+            recalling = true;
+            try
+            {
+                if (bar.WindowState == WindowState.Minimized) bar.WindowState = WindowState.Normal;
+                bar.Activate();
+                // A second process cannot pass an activation token on every
+                // Wayland desktop. Remap the same paused surface if needed.
+                await Task.Delay(150);
+                if (!Available()) return;
+                if (!bar.IsActive)
+                {
+                    bar.Hide();
+                    await ShowController(true);
+                }
+                else if (pausedPanel != null)
+                    await monitorLayer!.PositionControls(bar);
+            }
+            catch (InvalidOperationException ex)
+            {
+                if (!completed.Task.IsCompleted) owner.Report(ex.Message);
+            }
+            finally { recalling = false; }
+        }
         async Task ShowController(bool activate)
         {
             if (pausedPanel != null) pausedPanel.Opacity = 0;
@@ -1454,6 +1483,7 @@ internal static class RecordingToolbar
         };
         try
         {
+            if (monitor) owner.RecallRecordingControls = RecallPausedController;
             if (windowsControls != null) owner.Screens.Changed += LayoutChanged;
             if (windowsControls != null && x11Layout?.Supported == true)
             {
@@ -1503,6 +1533,7 @@ internal static class RecordingToolbar
 #if CLASSIC_NATIVE && FLYPIN_DIAGNOSTICS
             if (windowsPattern) { DropPatternInput = null; EndPatternEncoder = null; PatternDisplayLost = null; PatternLayoutRace = null; }
 #endif
+            if (monitor) owner.RecallRecordingControls = null;
             randr?.Stop();
             if (windowsControls != null) owner.Screens.Changed -= LayoutChanged;
             sampler.Stop();

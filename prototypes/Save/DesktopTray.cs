@@ -13,10 +13,21 @@ public partial class SaveWindow
 
     private void PrimaryTrayClick()
     {
-        if (OperatingSystem.IsWindows() && recordingPause is { } pause)
+        if (recordingPause is { } pause)
         {
             Dispatcher.UIThread.Post(() => {
                 if (!closed && !trayExitPending && recordingPause==pause) pause.Press();
+            });
+            return;
+        }
+        // A monitor grant may have no global shortcut. Use only the route
+        // that was current when the tray host delivered this click.
+        var shared = PauseSharedScreen ?? RecallRecordingControls;
+        if (shared != null)
+        {
+            Dispatcher.UIThread.Post(() => {
+                if (!closed && !trayExitPending && recordingPause == null &&
+                    ReferenceEquals(shared, PauseSharedScreen ?? RecallRecordingControls)) shared();
             });
             return;
         }
