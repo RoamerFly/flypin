@@ -454,8 +454,23 @@ internal sealed partial class RecordPensCase(IClassicDesktopStyleApplicationLife
         using var both=SKBitmap.Decode(last!);
         Check(clicks==1 && both.GetPixel(110,32).Alpha==255 && both.GetPixel(110,64).Alpha==255,
             "F09-09 input restored and second arrow committed");
-        Press("inkUndo");
+        var snapshot=last;
+        foreach (var chord in new[] { KeyModifiers.Control | KeyModifiers.Alt, KeyModifiers.Meta })
+        {
+            InkUndoCase.KeyPress(layer,Key.Z,chord);
+            InkUndoCase.KeyPress(bar,Key.Y,chord);
+            InkUndoCase.KeyPress(bar,Key.Escape,chord);
+            Check(last==snapshot && !layer.CanRedo && layer.IsHitTestVisible,
+                $"F09-09 {chord} does not edit or leave the drawing layer");
+        }
+        InkUndoCase.KeyPress(bar,Key.Z,KeyModifiers.Control);
         await Inspect(false,"undo");
+        InkUndoCase.KeyPress(layer,Key.Y,KeyModifiers.Control);
+        using var restored=SKBitmap.Decode(last!);
+        Check(!layer.CanRedo && restored.GetPixel(110,32).Alpha==255 && restored.GetPixel(110,64).Alpha==255,
+            "F09-09 Ctrl+Y restores the second arrow");
+        Press("inkUndo");
+        await Inspect(false,"undo after redo");
 
         // A compact take hides the controls while recording, then brings
         // them back when paused. Keep one window and the same drawing tool.

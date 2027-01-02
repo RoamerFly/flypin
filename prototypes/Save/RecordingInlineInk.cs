@@ -311,7 +311,14 @@ internal sealed class RecordingInlineInk : IDisposable
     private void Keys(object? sender, KeyEventArgs e)
     {
         if (blocked) return;
-        if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && selected != 0) Choose(0);
+        if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && selected != 0)
+        {
+            // A native stroke can make the Mac drawing window key. Once
+            // it becomes click-through, return keyboard input to the bar.
+            bool returnFocus = OperatingSystem.IsMacOS() && overlay.IsActive && bar.IsVisible;
+            Choose(0);
+            if (returnFocus && bar.IsVisible && !bar.IsActive) bar.Activate();
+        }
         else if (RecordingInkBoard.TryHistoryKey(e, out bool redo))
             overlay.InlineHistory(redo);
         else return;

@@ -648,7 +648,8 @@ public partial class SaveWindow
                 await Until(()=>layer.CanRedo && layer.HasMarks,"undo pen, retain arrow");
                 await Inspect(false);
                 MacPointer.MacBarEscape(KeyTarget());
-                await Until(()=>!layer.IsHitTestVisible && layer.HasMarks && layer.CanRedo &&
+                await Until(()=>bar is { IsActive:true } && !layer.IsActive &&
+                    !layer.IsHitTestVisible && layer.HasMarks && layer.CanRedo &&
                     ButtonFor("操作桌面")?.Classes.Contains("accent")==true && ButtonFor("继续")!=null,
                     "Retina Escape returns to desktop while paused with arrow and redo intact");
                 layer.PropertyChanged+=(_,change)=>{
