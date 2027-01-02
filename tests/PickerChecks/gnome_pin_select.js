@@ -31,7 +31,7 @@ export default class Selection extends Extension {
         const trace=[];
         const primaryX=reversed?1280:0;
         // Place the first image pixel at x=0. The frame's glow extends off-screen.
-        const left=edgeGrip?-10:reversed?(layout==='seam'?1070:26):fractional?1430:seam?1412:2510;
+        const left=(edgeGrip || span && layout==='edge')?-10:reversed?(layout==='seam'?1070:26):fractional?1430:seam?1412:2510;
         const dragStart=primaryX+(layout==='edge'?20:600);
         const top=fractional?238:220, width=fractional?380:371;
         if (real && (!GLib.path_get_basename(GLib.get_home_dir()).startsWith('flypin-real-pin-') ||
@@ -201,7 +201,8 @@ export default class Selection extends Extension {
                     trace.push({step,x,y,modifiers,frame:[r.x,r.y,r.width,r.height]});
                     GLib.file_set_contents(parent+'/selector.json',JSON.stringify(trace));
                     if (step===0 || step===2 || step===3) {
-                        const [a,b]=reversed ? (step===0?[1440,428]:step===2?[1300,330]:[1080,248])
+                        const [a,b]=layout==='edge' ? (step===0?[0,248]:step===2?[170,330]:[360,428])
+                            : reversed ? (step===0?[1440,428]:step===2?[1300,330]:[1080,248])
                             : (step===0?[1440,248]:step===2?[1580,330]:[1800,428]);
                         pointer.notify_absolute_motion(now,a,b);
                         step++;

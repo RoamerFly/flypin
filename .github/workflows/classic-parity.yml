@@ -2333,7 +2333,7 @@ jobs:
           FLYPIN_GNOME_ZOOM_TOGGLE: ${{ contains(github.event.head_commit.message, '[gnome-zoom-toggle]') && '1' || '0' }}
           FLYPIN_GNOME_ZOOM_MOVE: ${{ contains(github.event.head_commit.message, '[gnome-zoom-move]') && '1' || '0' }}
           FLYPIN_GNOME_175: ${{ contains(github.event.head_commit.message, '[gnome-175]') && '1' || '0' }}
-          PIN_LAYOUTS: ${{ contains(github.event.head_commit.message, '[gnome-span-left]') && 'seam' || contains(github.event.head_commit.message, '[gnome-left-selector]') && 'selector' || contains(github.event.head_commit.message, '[gnome-left]') && 'seam edge' || contains(github.event.head_commit.message, '[gnome-three]') && 'right seam edge' || 'right' }}
+          PIN_LAYOUTS: ${{ contains(github.event.head_commit.message, '[gnome-span-edge]') && 'edge' || contains(github.event.head_commit.message, '[gnome-span-left]') && 'seam' || contains(github.event.head_commit.message, '[gnome-left-selector]') && 'selector' || contains(github.event.head_commit.message, '[gnome-left]') && 'seam edge' || contains(github.event.head_commit.message, '[gnome-three]') && 'right seam edge' || 'right' }}
           FLYPIN_GNOME_PIXEL: ${{ contains(github.event.head_commit.message, '[gnome-pixel]') && '1' || '0' }}
           PIXEL_SCALES: ${{ contains(github.event.head_commit.message, '[only-125]') && '125' || contains(github.event.head_commit.message, '[only-200]') && '200' || '125 200' }}
         run: |
