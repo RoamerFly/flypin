@@ -119,12 +119,13 @@ internal static partial class MacPointer
 {
     internal static bool MacPauseAllowed()=>OperatingSystem.IsMacOS() && CGPreflightScreenCaptureAccess()!=0;
 
-    internal static bool MacPauseOwns(Window host,PixelRect area,bool portrait=false)
+    internal static bool MacPauseOwns(Window host,PixelRect area,bool portrait=false,PixelRect? retinaDisplay=null)
     {
         var window=NativeWindow(host);
         var displays=ActiveDisplays();
         if (!MacPauseAllowed() || window==0 || displays.Length!=(portrait?2:1) ||
-            !displays.Any(s=>s.Contains(area) && (!portrait || s.Position==default || s is { Width:390,Height:840 })))
+            !displays.Any(s=>s.Contains(area) && (!portrait || s.Position==default ||
+                (retinaDisplay is { Width:800,Height:600 } exact ? s==exact : s is { Width:390,Height:840 }))))
             return false;
         var number=Send(window,sel_registerName("windowNumber"));
         if (number<=0) return false;

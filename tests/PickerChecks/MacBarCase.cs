@@ -192,7 +192,7 @@ public partial class SaveWindow
         string State()=>bar?.GetVisualDescendants().OfType<TextBlock>()
             .FirstOrDefault(t=>t.Name=="recordingStatus")?.Text?.Replace(" ","") ?? "";
         bool OwnsSource()=>page.IsVisible && page.PointToScreen(default)==area.Position &&
-            PixelSize.FromSize(page.ClientSize,1)==area.Size && MacPointer.MacPauseOwns(page,area,portrait);
+            PixelSize.FromSize(page.ClientSize,1)==area.Size && MacPointer.MacPauseOwns(page,area,portrait,wideRetina ? screen : null);
         bool InSpace()=>MacPointer.MacBarNativeSpace(page) && MacPointer.MacBarNormalSource(page) &&
             page.PointToScreen(default)==screen.Position && PixelSize.FromSize(page.ClientSize,1)==screen.Size;
         void SpaceState(string stage)
@@ -512,7 +512,7 @@ public partial class SaveWindow
                 var inset=new PixelRect(client.X+8,client.Y+8,client.Width-16,client.Height-16);
                 Check(frameBox is { } actual && work.Contains(actual) && work.Contains(client) &&
                     client.Width==work.Width && client.Height==(int)Math.Floor(work.Width/455d*406) &&
-                    MacPointer.MacPauseOwns(dialog,inset,portrait) &&
+                    MacPointer.MacPauseOwns(dialog,inset,portrait,wideRetina ? screen : null) &&
                     new[]{Field<Button>("start"),Field<Button>("cancel")}.All(b=>Accessible(dialog,b)),
                     $"{label} options native={frameBox} client={client} in {work}, start and cancel");
             }
@@ -1177,7 +1177,7 @@ public partial class SaveWindow
                         : new PixelRect(screen.Width/2-8,screen.Height/2-8,16,16);
                     await Until(()=>Visible<RecordingInkBoard>() is { IsHitTestVisible:true } board &&
                         board.PointToScreen(default)==area.Position && PixelSize.FromSize(board.ClientSize,1)==area.Size &&
-                        MacPointer.MacPauseOwns(board,sample,portrait),"native drawing layer");
+                        MacPointer.MacPauseOwns(board,sample,portrait,wideRetina ? screen : null),"native drawing layer");
                     Geometry("继续");
                     Check(Visible<RecordingInkBoard>()?.MacRecordingArea==area,label+" full-size layer"+InkState());
                     if (narrow) await ClickTool("箭头");
