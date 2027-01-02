@@ -152,7 +152,8 @@ public partial class SaveWindow
             WaylandAudioReconnect.CameraQuery=()=>Task.FromResult(File.Exists("removed")
                 ? new Dictionary<string,string>() : new() { [absent]="Temporary camera" });
         }
-        bool defaultMic=removed is "default-mic" or "no-pcm";
+        bool switchMic=removed=="switch-mic";
+        bool defaultMic=switchMic || removed is "default-mic" or "no-pcm";
         bool lateOutput=removed=="output", lateMic=removed=="mic" || defaultMic || cameraLoss, late=lateOutput || lateMic;
         if (late) Check(WaylandAudioReconnect.StartupExport,"late removal requires startup export");
         bool defaultStream=Environment.GetEnvironmentVariable("FLYPIN_DEFAULT_STREAM_LOSS")=="1";
@@ -315,7 +316,7 @@ public partial class SaveWindow
                 if (defaultMic)
                 {
                     string help=ToolTip.GetTip(hint) as string ?? "";
-                    Check(rejected==1 && Retained() && devices.ItemCount==(removed=="no-pcm"?2:1) && hint.IsEffectivelyVisible &&
+                    Check(rejected==1 && Retained() && devices.ItemCount==(switchMic || removed=="no-pcm"?2:1) && hint.IsEffectivelyVisible &&
                         hint.Text is { } notice && notice.Contains("麦克风打开失败") && help.Contains("输入设备") &&
                         !new[]{"权限","未授权","拒绝","受限","已断开"}.Any(word=>(notice+help).Contains(word)),State()+" "+help);
                     File.WriteAllText("retry-notice.txt",hint.Text+" / "+help);
@@ -329,7 +330,7 @@ public partial class SaveWindow
                         unused.SelectedIndex==Named(unused,wanted.Output!)) && start.IsEffectivelyEnabled &&
                     hint.Text is { } message && !message.Contains("已断开") && !message.Contains("不可用") &&
                     !message.Contains("系统声音设备") && !message.Contains("打开失败") && ToolTip.GetTip(hint) as string==message;
-                if (late)
+                if (late && !switchMic)
                 {
                     if (cameraLoss)
                     {
@@ -346,7 +347,19 @@ public partial class SaveWindow
                 Step(late?"second dialog ready without "+removed:"second dialog blocked, restore same ID with a new name");
                 File.WriteAllText("rejected","");
                 await Wait(()=>File.Exists("restored"));
-                if (late) Check(SingleInput(),State());
+                if (switchMic)
+                {
+                    Step("refresh and switch failed default to named microphone");
+                    Click(refresh);
+                    await Wait(()=>refresh.IsEffectivelyEnabled && devices.ItemCount==3);
+                    Check(Retained() && hint.Text?.Contains("麦克风打开失败")==true,State());
+                    devices.SelectedIndex=Named(devices,"flypin_selected");
+                    Check(dialog.Source==3 && start.IsEffectivelyEnabled && devices.SelectedIndex>0 &&
+                        hint.Text is { } message && !message.Contains("打开失败") &&
+                        ToolTip.GetTip(hint) as string==message,State());
+                    late=lateMic=false; // expect both named routes after retry
+                }
+                else if (late) Check(SingleInput(),State());
                 else
                 {
                     Check(!start.IsEffectivelyEnabled && Retained(),State());
