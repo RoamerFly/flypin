@@ -407,6 +407,20 @@ with (nullcontext(env["HOME"]) if real or unplug else tempfile.TemporaryDirector
     extensions.mkdir(parents=True)
     uuid = "pin-above@flypin"
     shutil.copytree(workspace/"prototypes/Save/wayland"/uuid, extensions/uuid)
+    if real and not span:
+        # The older pin fixtures use coordinates in a single-output preview.
+        # Keep these exercising the pre-v21 capability fallback explicitly.
+        module=extensions/uuid/"scroll.js"
+        src=module.read_text()
+        marker="        if (id === '') return finish(true); // Probe before mapping the selector."
+        assert src.count(marker)==1
+        if env.get("FLYPIN_GNOME_REFUSE_SPAN")=="1":
+            assert fraction and not left
+            # Accept the probe but simulate a compositor refusing the move.
+            src=src.replace(marker,marker+"\n        console.log('FlyPin refused desktop positioning'); return finish(false);")
+        else:
+            src=src.replace(marker,"        if (id === '') return finish(false);")
+        module.write_text(src)
     observe = extensions / "observe@flypin"
     observe.mkdir()
     (observe/"metadata.json").write_text('{"uuid":"observe@flypin","name":"Order check","description":"Private overlap fixture","shell-version":["46","50"]}')
@@ -628,6 +642,10 @@ per-window=false
             sys.exit(0)
         elif real:
             check_screenshot()
+            if env.get("FLYPIN_GNOME_REFUSE_SPAN")=="1":
+                attempts=(result/"compositor.log").read_text(errors="replace").count("FlyPin refused desktop positioning")
+                assert attempts>0, "Placement fallback not exercised"
+                print(f"::notice title=GNOME fallback::{attempts} refused moves, single-output preview and original pixels verified")
             if pixel:
                 print("::notice title=GNOME F01-14::"+" / ".join(checks.splitlines()))
                 sys.exit(0)

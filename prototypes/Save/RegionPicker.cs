@@ -1153,18 +1153,26 @@ internal sealed partial class RegionPicker : Decorator
         {
             try
             {
-                if (await span.Place(host,revoked))
+                bool positioned=await span.Place(host,revoked);
+                revoked.ThrowIfCancellationRequested();
+                if (positioned)
                 {
                     picker.combinedDisplay=true;
                     picker.monitorAreas=span.Areas;
                 }
                 else if (host.IsVisible) span.RestorePreview(host);
-                if (!host.IsVisible) { picker.ReleasePreview(); return null; }
+                if (!host.IsVisible)
+                {
+                    layers?.Register(null);
+                    picker.ReleasePreview();
+                    return null;
+                }
                 host.Content=picker.Surface();
             }
             catch
             {
                 if (host.IsVisible) host.Close();
+                layers?.Register(null);
                 picker.ReleasePreview();
                 throw;
             }
