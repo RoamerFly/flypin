@@ -484,6 +484,10 @@ internal sealed partial class PinWindow
         Trace("requested");
         while (ClientSize!=new Size(384,204)) await Task.Delay(30,token);
         Trace("restored");
+        Check(Math.Abs(zoom * RenderScaling - 1)<1e-6 &&
+            Math.Round((ClientSize.Width - 24) * RenderScaling)==SnapshotSize.Width &&
+            Math.Round((ClientSize.Height - 24) * RenderScaling)==SnapshotSize.Height,
+            "GNOME original menu 1:1 source pixels at current scale");
         Check(Width==384 && Height==204,"GNOME original size menu restores 360x180 image and 12pt inset");
     }
 
