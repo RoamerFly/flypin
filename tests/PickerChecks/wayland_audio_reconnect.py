@@ -204,8 +204,10 @@ def seat(stack,out,loss,x11,output,manual,quick):
     quick_paused=sys.argv[-1]=="quick-paused-loss"
     mute_reconnect=sys.argv[-1] in ("mute-reconnect","x11-mute-reconnect")
     startup_export=sys.argv[-1] in ("x11-startup-export","weston-startup-export")
-    late_output=os.getenv("FLYPIN_LATE_OUTPUT")=="1"
-    if late_output:
+    late_output=os.getenv("FLYPIN_LATE_DEVICE")=="output"
+    late_mic=os.getenv("FLYPIN_LATE_DEVICE")=="mic"
+    late=late_output or late_mic
+    if late:
         assert startup_export and not sys.flags.optimize
     startup_retry=startup_export or sys.argv[-1] in ("x11-startup-retry","weston-startup-retry")
     mixed=quick or muted_retake or startup_retry
@@ -418,12 +420,12 @@ def seat(stack,out,loss,x11,output,manual,quick):
     if startup_retry:
         assert not default_stream and not output and x11==sys.argv[-1].startswith("x11-")
         app=launch("app","./FlyPin.Save",sys.argv[-1])
-        wait(Path("selected").is_file,"first worker READY" if late_output else "first dialog closed after successful device checks",18)
+        wait(Path("selected").is_file,"first worker READY" if late else "first dialog closed after successful device checks",18)
         def empty(ready=False):
             # READY owns an empty ClipStore, unlike pre-launch device loss.
             assert not routes() and len(list(Path.cwd().rglob(".FlyPin-*")))==int(ready)
             assert not list(Path.cwd().rglob("*.mkv")) and not list(Path.cwd().rglob("*.mp4"))
-        empty(late_output)
+        empty(late)
         assert sources()==initial
         if late_output:
             def pulse_ids(kind):
@@ -438,7 +440,7 @@ def seat(stack,out,loss,x11,output,manual,quick):
             ctl("unload-module",selected)
             wait(lambda:sources()=={default_source:initial[default_source]},"remove only the named mic")
         Path("removed").touch()
-        reason="NO_MONITOR" if late_output else "NO_AUDIO_DEVICE"
+        reason="NO_MONITOR" if late_output else "NO_MICROPHONE" if late_mic else "NO_AUDIO_DEVICE"
         wait(Path("rejected").is_file,reason+" and second dialog",18)
         empty()
         reply=Path("worker.txt").read_text().strip()
@@ -464,8 +466,8 @@ def seat(stack,out,loss,x11,output,manual,quick):
             assert playback()==sinks and not routes()
             Path("restored").touch()
             wait(Path("recording").is_file,"explicit Start in second dialog",18)
-            expected=[restored[selected_source][0]] if late_output else sorted([restored[selected_source][0],monitor])
-            wait(lambda:sorted(routes())==expected,"named mic only" if late_output else "reconnected mic and named system playback")
+            expected=[restored[selected_source][0]] if late_output else [monitor] if late_mic else sorted([restored[selected_source][0],monitor])
+            wait(lambda:sorted(routes())==expected,"named mic only" if late_output else "system only" if late_mic else "reconnected mic and named system playback")
             deadline=time.monotonic()+1.8
             while time.monotonic()<deadline:
                 assert sorted(routes())==expected and playback()==sinks and app.poll() is None
@@ -483,10 +485,10 @@ def seat(stack,out,loss,x11,output,manual,quick):
                 assert count==frames
                 peak=check_colors(movie,count,count)
                 amplitudes=levels(pcm,count,(800,1200,1600))
-                if late_output:
+                if late:
                     # Include the first and last samples in the leakage checks.
-                    leakage=[max(bands(pcm,hz)) for hz in (800,1600)]
-                    assert amplitudes[1][0]>1000 and max(leakage)<300,(amplitudes,leakage)
+                    leakage=[max(bands(pcm,hz)) for hz in (800,1600 if late_output else 1200)]
+                    assert amplitudes[1 if late_output else 2][0]>1000 and max(leakage)<300,(amplitudes,leakage)
                     return count,len(pcm),peak,amplitudes,leakage
                 assert amplitudes[0][1]<300 and min(amplitudes[1][0],amplitudes[2][0])>1000,amplitudes
                 return count,len(pcm),peak,amplitudes
@@ -499,7 +501,8 @@ def seat(stack,out,loss,x11,output,manual,quick):
             source="Xvfb x11grab" if x11 else "Weston synthetic shared frames"
             event=(f"Removed output after READY, disabled system sound, restored tone1600 sink "
                    f"{old_output} to {new_sinks['tone1600']}, mic only, 800/1600 Hz leakage peaks appended"
-                   if late_output else "Restored mic at index 2 to 1")
+                   if late_output else "Removed mic after READY, disabled mic, restored mic, system only, 800/1200 Hz leakage peaks appended"
+                   if late_mic else "Restored mic at index 2 to 1")
             text=(f"{source}, private Pulse, routed UI. {reply}. {event}, "
                   f"explicit Start, sources {expected}, Stop and edit, export, cleanup. "
                   f"320x128 12fps, 48 kHz. Frames, samples, all-blue pixel peak, 800/1200/1600 Hz ranges: "
@@ -1088,9 +1091,9 @@ def isolated(binary,name,script,args,x11=False):
                    XDG_CACHE_HOME=temp+"/cache",XDG_SESSION_TYPE="wayland",WAYLAND_DISPLAY="flypin-audio",
                    PULSE_SERVER="unix:"+str(pulse/"native"),PULSE_RUNTIME_PATH=str(pulse),PULSE_STATE_PATH=str(pulse),
                    PULSE_COOKIE=str(pulse/"cookie"),LANG="C.UTF-8",NO_AT_BRIDGE="1",LIBGL_ALWAYS_SOFTWARE="1")
-        if os.getenv("FLYPIN_LATE_OUTPUT")=="1":
+        if os.getenv("FLYPIN_LATE_DEVICE") in ("output","mic"):
             assert args in (["x11-startup-export"],["weston-startup-export"]) and Path(script).resolve()==Path(__file__).resolve()
-            env["FLYPIN_LATE_OUTPUT"]="1"
+            env["FLYPIN_LATE_DEVICE"]=os.environ["FLYPIN_LATE_DEVICE"]
         if os.getenv("FLYPIN_DEFAULT_STREAM_LOSS")=="1":
             assert not x11 and args in (["loss"],["quick-mix-loss"]) and Path(script).resolve()==Path(__file__).resolve()
             env["FLYPIN_DEFAULT_STREAM_LOSS"]="1"

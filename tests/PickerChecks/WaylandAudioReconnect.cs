@@ -142,8 +142,9 @@ public partial class SaveWindow
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
         bool x11=page!=null;
-        bool lateOutput=Environment.GetEnvironmentVariable("FLYPIN_LATE_OUTPUT")=="1";
-        if (lateOutput) Check(WaylandAudioReconnect.StartupExport,"late output requires startup export");
+        string? removed=Environment.GetEnvironmentVariable("FLYPIN_LATE_DEVICE");
+        bool lateOutput=removed=="output", lateMic=removed=="mic", late=lateOutput || lateMic;
+        if (late) Check(WaylandAudioReconnect.StartupExport,"late removal requires startup export");
         bool defaultStream=Environment.GetEnvironmentVariable("FLYPIN_DEFAULT_STREAM_LOSS")=="1";
         if (defaultStream) Check(loss && !x11 && !output && !manual && !pipewire,"private default input test");
         bool defaultMonitor=defaultStream && Environment.GetEnvironmentVariable("FLYPIN_DEFAULT_MONITOR")=="1";
@@ -259,19 +260,19 @@ public partial class SaveWindow
             {
                 Check(++launches==1 && !acceptedDialog.IsVisible && Visible<RecordingOptions>()==null && acceptedDialog.Audio==wanted &&
                     Controller()!=null,"expected accepted mixed-device options before removal");
-                Step(lateOutput?"worker ready, awaiting private playback removal":"accepted options, awaiting private mic removal");
+                Step(late?"worker ready, awaiting "+removed+" removal":"accepted options, awaiting private mic removal");
                 File.WriteAllText("selected","");
                 await Wait(()=>File.Exists("removed"));
-                Step(lateOutput?"start with unavailable named output":"launching recorder with unavailable selected mic");
+                Step(late?"start with unavailable named "+removed:"launching recorder with unavailable selected mic");
             }
-            if (lateOutput) WaylandAudioReconnect.BeforeFirstStart=RemoveSelectedDevice;
+            if (late) WaylandAudioReconnect.BeforeFirstStart=RemoveSelectedDevice;
             else WaylandAudioReconnect.BeforeWorker=RemoveSelectedDevice;
             WaylandAudioReconnect.RejectedWorker=(worker,reply)=>
             {
                 Check(++rejected==1 && launches==1 && worker.StartInfo.FileName==RecordingToolbar.Backend &&
                     worker.StartInfo.Environment[RecordingAudioSelection.MicKey]==wanted.Mic &&
                     worker.StartInfo.Environment[RecordingAudioSelection.OutputKey]==wanted.Output &&
-                    reply==(lateOutput?"NO_MONITOR":"NO_AUDIO_DEVICE") && worker.ExitCode==3,"expected actual named-device rejection");
+                    reply==(lateOutput?"NO_MONITOR":lateMic?"NO_MICROPHONE":"NO_AUDIO_DEVICE") && worker.ExitCode==3,"expected actual named-device rejection");
                 File.WriteAllText("worker.txt",$"pid={worker.Id} reply={reply} exit={worker.ExitCode} output={wanted.Output} mic={wanted.Mic}\n");
             };
             try
@@ -291,21 +292,23 @@ public partial class SaveWindow
                 Check(rejected==1 && Retained() && !start.IsEffectivelyEnabled &&
                     hint.Text?.Contains(lateOutput?"系统声音设备已断开":"麦克风已断开")==true &&
                     (lateOutput?unused:devices).SelectedItem?.ToString()=="原设备不可用，请重新选择",State());
-                bool MicOnly()=>Empty() && dialog.Source==2 && !unused.IsEffectivelyEnabled && devices.IsEffectivelyEnabled &&
-                    devices.SelectedIndex==Named(devices,wanted.Mic!) && start.IsEffectivelyEnabled &&
+                bool SingleInput()=>Empty() && dialog.Source==(lateOutput?2:1) &&
+                    unused.IsEffectivelyEnabled==lateMic && devices.IsEffectivelyEnabled==lateOutput &&
+                    (lateOutput ? devices.SelectedIndex==Named(devices,wanted.Mic!) :
+                        unused.SelectedIndex==Named(unused,wanted.Output!)) && start.IsEffectivelyEnabled &&
                     hint.Text is { } message && !message.Contains("已断开") && !message.Contains("不可用") &&
                     !message.Contains("系统声音设备") && ToolTip.GetTip(hint) as string==message;
-                if (lateOutput)
+                if (late)
                 {
-                    var systemAudio=Field<CheckBox>("systemAudio");
-                    Check(systemAudio.IsEffectivelyEnabled && systemAudio.IsChecked==true,"missing output switch");
-                    systemAudio.IsChecked=false;
-                    Check(MicOnly(),State());
+                    var lost=Field<CheckBox>(lateOutput?"systemAudio":"microphone");
+                    Check(lost.IsEffectivelyEnabled && lost.IsChecked==true,"missing switch: "+removed);
+                    lost.IsChecked=false;
+                    Check(SingleInput(),State());
                 }
-                Step(lateOutput?"second dialog ready with named mic only":"second dialog blocked, restore same ID with a new name");
+                Step(late?"second dialog ready without "+removed:"second dialog blocked, restore same ID with a new name");
                 File.WriteAllText("rejected","");
                 await Wait(()=>File.Exists("restored"));
-                if (lateOutput) Check(MicOnly(),State());
+                if (late) Check(SingleInput(),State());
                 else
                 {
                     Check(!start.IsEffectivelyEnabled && Retained(),State());
@@ -380,7 +383,7 @@ public partial class SaveWindow
         Step(WaylandAudioReconnect.StartupExport?"start from restored second dialog":defaultMonitor?"Start before moving default output":defaultStream?"Start before default mic stream disconnect":output || pipewire?"Start before playback device removal":loss?"Start before live microphone removal":"explicit Start with reconnected microphone");
         Click(start);
         await Wait(()=>quickPaused ? PauseSharedScreen!=null && Controller()==null && video.Reads>=3 : Controller()!=null);
-        var expectedAudio=defaultStream?new RecordingAudioSelection():output?new RecordingAudioSelection("tone1200",null):new RecordingAudioSelection(quick || pipewire || mutedRetake || WaylandAudioReconnect.StartupExport && !lateOutput?"tone1600":null,"flypin_selected");
+        var expectedAudio=lateMic?new RecordingAudioSelection("tone1600",null):defaultStream?new RecordingAudioSelection():output?new RecordingAudioSelection("tone1200",null):new RecordingAudioSelection(quick || pipewire || mutedRetake || WaylandAudioReconnect.StartupExport && !lateOutput?"tone1600":null,"flypin_selected");
         Check(!dialog.IsVisible && dialog.Audio==expectedAudio,"wrong named ID");
         var bar=Controller()!;
         bool Recording()=>bar.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Name=="recordingStatus" &&
@@ -493,7 +496,7 @@ public partial class SaveWindow
                 if (count==1 || pipewire || mutedRetake)
                 {
                     Check(editor.Title=="剪辑录屏" && editor.ClientSize.Width>0 && !bar.IsVisible,"missing clip editor");
-                    Step(lateOutput?"inspect named mic only after playback rejection":WaylandAudioReconnect.StartupExport?"inspect single mixed clip after startup retry":mutedRetake?"inspect muted and unmuted replacement clips":retakeRace?"inspect original after failed retake":pipewire?"inspect two sealed PipeWire clips":pulseStop?"inspect sealed clip with Pulse offline":
+                    Step(late?"inspect single input after loss of "+removed:WaylandAudioReconnect.StartupExport?"inspect single mixed clip after startup retry":mutedRetake?"inspect muted and unmuted replacement clips":retakeRace?"inspect original after failed retake":pipewire?"inspect two sealed PipeWire clips":pulseStop?"inspect sealed clip with Pulse offline":
                         "inspect single sealed clip in editor without reconnecting playback");
                     File.WriteAllText("editing","");
                     await Wait(()=>File.Exists(pipewire?"clips-checked":"verified"));
@@ -506,9 +509,18 @@ public partial class SaveWindow
         }
         if (WaylandAudioReconnect.StartupExport)
         {
-            void CheckMicOnlyBar()
+            void CheckSingleInputBar()
             {
                 var buttons=bar.GetVisualDescendants().OfType<Button>().Where(b=>b.IsEffectivelyVisible).ToArray();
+                if (lateMic)
+                {
+                    Check(dialog.Source==1 && dialog.Audio==expectedAudio &&
+                        buttons.Any(b=>!b.IsEffectivelyEnabled && b.Content as string=="系统声音" &&
+                            ToolTip.GetTip(b) as string=="系统声音") &&
+                        !buttons.Any(b=>b.Classes.Contains("audioWarning") ||
+                            (b.Content as string)?.Contains("麦克风")==true),"expected only system audio and no microphone");
+                    return;
+                }
                 Check(dialog.Source==2 && dialog.Audio==new RecordingAudioSelection(null,"flypin_selected") &&
                     buttons.Any(b=>b.IsEffectivelyEnabled && b.Content as string=="关闭麦克风" &&
                         ToolTip.GetTip(b) as string=="点击关闭麦克风。") &&
@@ -517,11 +529,11 @@ public partial class SaveWindow
                         (t.Text?.Contains("已断开")==true || t.Text?.Contains("音源不可用")==true)),
                     "expected live named microphone only, with no stale output warning or mixed-route tooltip");
             }
-            Step(lateOutput?"inspect live named mic without output":"inspect restored live mix");
-            if (lateOutput) CheckMicOnlyBar();
+            Step(late?"inspect live audio without "+removed:"inspect restored live mix");
+            if (late) CheckSingleInputBar();
             File.WriteAllText("recording","");
             await Wait(()=>File.Exists("stop-ready"));
-            if (lateOutput) CheckMicOnlyBar();
+            if (late) CheckSingleInputBar();
             Check(Recording() && Controller()==bar && dialog.Audio==expectedAudio &&
                 bar.GetVisualDescendants().OfType<Button>().Any(b=>b.Name=="stop" && b.IsEffectivelyEnabled &&
                     b.Content as string=="停止并剪辑"),"restored inputs did not keep recording");
