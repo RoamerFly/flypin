@@ -2658,7 +2658,7 @@ jobs:
           fi
           if [[ "${{ contains(github.event.head_commit.message, '[x11-startup-export]') && contains(github.event.head_commit.message, '[weston-startup-export]') }}" == true ]]; then
             result=0
-            export FLYPIN_LATE_DEVICE="${{ contains(github.event.head_commit.message, '[late-output]') && 'output' || contains(github.event.head_commit.message, '[camera-mic]') && 'camera-mic' || contains(github.event.head_commit.message, '[late-mic]') && 'mic' || 'none' }}"
+            export FLYPIN_LATE_DEVICE="${{ contains(github.event.head_commit.message, '[late-output]') && 'output' || contains(github.event.head_commit.message, '[camera-mic]') && 'camera-mic' || contains(github.event.head_commit.message, '[late-mic]') && 'mic' || contains(github.event.head_commit.message, '[default-mic]') && 'default-mic' || 'none' }}"
             for mode in x11-startup-export weston-startup-export; do
               /usr/bin/python3 -Bu tests/PickerChecks/wayland_audio_reconnect.py "$PWD/artifacts/audio-reconnect/bin/FlyPin.Save/release" "$mode" || result=1
             done
@@ -3327,6 +3327,7 @@ jobs:
             contains(github.event.head_commit.message, '[empty-intel]') && '[{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"}]' ||
             contains(github.event.head_commit.message, '[empty-resume]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"capture-retake","wayland":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[mac-muted-reconnect]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"}]' ||
+            contains(github.event.head_commit.message, '[mac-audio-failure]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-normal"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-normal"}]' ||
             contains(github.event.head_commit.message, '[mac-audio-access]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-normal"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-normal"}]' ||
             contains(github.event.head_commit.message, '[mac-muted-retake]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"}]' ||
             contains(github.event.head_commit.message, '[quick-board]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-normal"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-normal"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"origin-x-bar-normal"}]' ||
@@ -3594,7 +3595,11 @@ jobs:
           if [[ "$FLYPIN_COMPACT_MIC" == 1 ]]; then
             xcrun clang -fobjc-arc -DFLYPIN_MIC_FIXTURE -framework Foundation -framework AVFoundation -framework CoreMedia -framework AudioToolbox prototypes/Recording/mac_microphone.m -o "$RUNNER_TEMP/flypin-mic-fixture"
           fi
-          if [[ "${{ contains(github.event.head_commit.message, '[mac-audio-access]') }}" == true ]]; then
+          if [[ "${{ contains(github.event.head_commit.message, '[mac-audio-failure]') }}" == true ]]; then
+            export FLYPIN_MAC_BAR_SCOPE=0 FLYPIN_MAC_BAR_NATIVE_FULLSCREEN=0
+            export FLYPIN_TEST_MIC=tone FLYPIN_TEST_MIC_OPEN=failure
+            python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
+          elif [[ "${{ contains(github.event.head_commit.message, '[mac-audio-access]') }}" == true ]]; then
             export FLYPIN_MAC_BAR_SCOPE=0 FLYPIN_MAC_BAR_NATIVE_FULLSCREEN=0
             export FLYPIN_TEST_MIC=tone FLYPIN_TEST_MIC_OPEN=denied
             python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES

@@ -37,11 +37,12 @@ public partial class SaveWindow
         if (encoderAudio && (!encoder || Env("FLYPIN_TEST_MIC")!="tone"))
             throw new IOException("Encoder audio requires the native portrait timer and virtual microphone");
         bool mutedRetake=Env("FLYPIN_MAC_MUTED_RETAKE")=="1";
-        bool micPermission=Env("FLYPIN_TEST_MIC_OPEN")=="denied";
-        if (micPermission && (mode!="normal" || Env("MAC_CASES")!="capture-mac-bar-normal" ||
+        bool micFailure=Env("FLYPIN_TEST_MIC_OPEN")=="failure";
+        bool micOpenTest=micFailure || Env("FLYPIN_TEST_MIC_OPEN")=="denied";
+        if (micOpenTest && (mode!="normal" || Env("MAC_CASES")!="capture-mac-bar-normal" ||
             Env("FLYPIN_TEST_MIC")!="tone"))
-            throw new IOException("Expected isolated Mac microphone permission fixture");
-        bool withMic=micLoss || encoderAudio || mutedRetake || micPermission;
+            throw new IOException("Expected isolated Mac microphone open fixture");
+        bool withMic=micLoss || encoderAudio || mutedRetake || micOpenTest;
         bool reconnect=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="reconnect";
         bool quickLoss=portrait && Env("FLYPIN_MAC_QUICK_LOSS")=="1";
         bool quickBoard=Env("FLYPIN_MAC_QUICK_BOARD")=="1";
@@ -74,7 +75,7 @@ public partial class SaveWindow
             if (input.LinkTarget!=null || Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(input.FullName)))!=hashes[index])
                 throw new IOException("Expected the staged native "+file);
         }
-        if (micPermission && File.ReadAllBytes(Path.Combine(tools,"FlyPin.Microphone")).AsSpan()
+        if (micOpenTest && File.ReadAllBytes(Path.Combine(tools,"FlyPin.Microphone")).AsSpan()
                 .IndexOf("FLYPIN_TEST_MIC_OPEN"u8)<0)
             throw new IOException("Refusing a non-fixture microphone helper");
         var screen=monitor.Bounds;
@@ -487,7 +488,7 @@ public partial class SaveWindow
                 mic.IsChecked=true;
                 var device=Field<ComboBox>("microphoneDevice");
                 await Until(()=>device.ItemCount==3 && device.IsEffectivelyEnabled,"two same-name microphones");
-                device.SelectedIndex=1;
+                device.SelectedIndex=micFailure ? 0 : 1;
             }
             var notice=Field<TextBlock>("deviceNotice").Text ?? "";
             Check(dialog.Source==(withMic?2:0) && dialog.Camera==null && Field<Button>("start").IsEffectivelyEnabled &&
@@ -543,8 +544,8 @@ public partial class SaveWindow
                 {
                     token.ThrowIfCancellationRequested();
                     var bounds=portrait && host!=dialog ? controlsWork : narrow ? work : screen;
-                    if ((!compact && !portrait && !quickBoard && !micPermission) || recordingPause!=null || !tool.IsEffectivelyVisible || !tool.IsEffectivelyEnabled ||
-                        (host==dialog ? !(narrow || confirms || quickBoard || micPermission) || tool!=Field<Button>("start") :
+                    if ((!compact && !portrait && !quickBoard && !micOpenTest) || recordingPause!=null || !tool.IsEffectivelyVisible || !tool.IsEffectivelyEnabled ||
+                        (host==dialog ? !(narrow || confirms || quickBoard || micOpenTest) || tool!=Field<Button>("start") :
                             (confirms || mutedRetake) && host!=bar ? host.Owner!=bar || !host.IsActive ||
                                 host.Title is not ("重新录制" or "退出录屏") || tool.Content as string!=caption :
                             host!=bar || !State().StartsWith(expectedState ?? (caption=="暂停" ? "录制中" : micLoss ? "音频设备中断" : encoder ? "编码器中断" : reconnect && caption=="继续" ? "屏幕布局已恢复" : disconnect && caption=="停止并剪辑" ? "屏幕布局已变化" : "已暂停")) || ButtonFor(caption)!=tool) ||
@@ -638,7 +639,7 @@ public partial class SaveWindow
                 }
                 Console.WriteLine($"::notice title=Mac F09-09 drag::{phase} {box} to {host.Position} via native pointer");
             }
-            if (micPermission)
+            if (micOpenTest)
             {
                 bool NoMicDraft()=>!Directory.EnumerateDirectories(Portable.Workspace("temp"),".FlyPin-*").Any() &&
                     !File.Exists(movie) && recordingPause==null && Visible<VideoExportDialog>()==null && bar?.IsVisible!=true;
@@ -647,8 +648,8 @@ public partial class SaveWindow
                     var initial=dialog;
                     var selector=Field<ComboBox>("microphoneDevice");
                     if (restricted) selector.SelectedIndex=0;
-                    var expectedIndex=restricted?0:1;
-                    var reason=restricted?"麦克风受限":"麦克风未授权";
+                    var expectedIndex=restricted || micFailure ? 0 : 1;
+                    var reason=micFailure?"麦克风打开失败":restricted?"麦克风受限":"麦克风未授权";
                     var guidance=restricted?"系统限制":"系统设置";
                     var goMic=Field<Button>("start");
                     Check(dialog.Source==2 && selector.IsEffectivelyEnabled && selector.SelectedIndex==expectedIndex &&
@@ -665,11 +666,59 @@ public partial class SaveWindow
                     var detail=ToolTip.GetTip(warning) as string;
                     var current=Field<ComboBox>("microphoneDevice");
                     Check(!initial.IsVisible && initial.Audio.Output==null &&
-                        (restricted ? initial.Audio.Mic==null : initial.Audio.Mic?.StartsWith("av:")==true) &&
+                        (expectedIndex==0 ? initial.Audio.Mic==null : initial.Audio.Mic?.StartsWith("av:")==true) &&
                         dialog.Source==2 && current.SelectedIndex==expectedIndex && current.IsEffectivelyEnabled &&
                         Field<Button>("cancel").IsEffectivelyEnabled && warning.IsEffectivelyVisible &&
-                        warning.Text?.Contains(reason)==true && detail?.Contains(guidance)==true && NoMicDraft(),
+                        warning.Text?.Contains(reason)==true && detail!=null && (micFailure ?
+                            detail.Contains("输入设备") && !new[]{"未授权","受限","系统限制","拒绝","系统设置"}.Any(term=>
+                                detail.Contains(term) || warning.Text?.Contains(term)==true) : detail.Contains(guidance)) && NoMicDraft(),
                         $"F09-07 {reason} index={current.SelectedIndex} notice={warning.Text} tooltip={detail}, no draft");
+                }
+                if (micFailure)
+                {
+                    await RejectMic(false);
+                    Field<CheckBox>("microphone").IsChecked=false;
+                    var retryStart=Field<Button>("start");
+                    var updated=Field<TextBlock>("deviceNotice");
+                    Check(dialog.Source==0 && !Field<ComboBox>("microphoneDevice").IsEffectivelyEnabled &&
+                        retryStart.IsEffectivelyEnabled && updated.Text?.Contains("麦克风打开失败")!=true &&
+                        (ToolTip.GetTip(updated) as string)?.Contains("麦克风打开失败")!=true,
+                        "F09-07 disabling the failed default mic clears its warning and enables silent recording");
+                    dialog.Activate();
+                    await Until(()=>dialog.IsActive && Accessible(dialog,retryStart),"native silent retry");
+                    await ClickNative(dialog,retryStart,"开始录制",false);
+                    await Until(()=>State().StartsWith("录制中") && OwnsSource() && bar is { IsVisible:true } &&
+                        ButtonFor("停止并剪辑") is { } stopSilent && Accessible(bar,stopSilent),"silent recording on original area");
+                    Geometry("暂停");
+                    Check(dialog.Audio==new RecordingAudioSelection() &&
+                        !bar!.GetVisualDescendants().OfType<Button>().Any(b=>b.IsEffectivelyVisible &&
+                            (b.Classes.Contains("audioWarning") || b.Content as string is "关闭麦克风" or "开启麦克风")),
+                        $"F09-07 silent retry retained {area} and source {pixels}, no active microphone");
+                    await Task.Delay(1500,token);
+                    await ClickNative(bar!,ButtonFor("停止并剪辑")!,"停止并剪辑",false,"录制中");
+                    await Until(()=>Visible<VideoExportDialog>()!=null,"silent recording editor");
+                    var silentEditor=Visible<VideoExportDialog>()!;
+                    await silentEditor.ClipReady(token);
+                    await silentEditor.Export(movie).WaitAsync(token);
+                    Check(await run.WaitAsync(token)==movie && File.Exists(movie) && recordingPause==null &&
+                        !Directory.EnumerateDirectories(Portable.Workspace("temp"),".FlyPin-*").Any(),
+                        "F09-07 silent recording exported after default microphone failure without leftover session");
+                    using var inspectSilent=Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg"))
+                    {
+                        UseShellExecute=false,RedirectStandardError=true,
+                        ArgumentList={"-hide_banner","-nostdin","-i",movie,"-map","0","-c","copy","-f","null","-"}
+                    }) ?? throw new IOException("Cannot inspect silent MP4");
+                    try
+                    {
+                        var report=await inspectSilent.StandardError.ReadToEndAsync(token);
+                        await inspectSilent.WaitForExitAsync(token);
+                        Check(inspectSilent.ExitCode==0 && report.Contains("Video:") &&
+                            report.Contains($"{pixels.Width}x{pixels.Height}") && !report.Contains("Audio:"),
+                            "F09-07 exported original dimensions, video stream only");
+                    }
+                    finally { if (!inspectSilent.HasExited) inspectSilent.Kill(); }
+                    await VerifyBarPixels(movie,"Mac default mic failure",pixels,token,blueOnly:true);
+                    return;
                 }
                 try
                 {

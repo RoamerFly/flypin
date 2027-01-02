@@ -537,23 +537,32 @@ internal sealed class RecordingOptions : Window
         if (IsVisible && refresh.IsEnabled) refresh.Focus();
     }
 
-    internal sealed record AudioAccess(bool Output, string Label, string Help)
+    internal sealed record AudioFailure(int Sources, string Label, string Help)
     {
-        internal static AudioAccess? FromReply(string? reply) => reply switch
+        internal static AudioFailure? Permission(string? reply) => reply switch
         {
-            "MIC_RESTRICTED" => new(false,"麦克风受限","系统限制了麦克风访问。可取消勾选麦克风后录制。"),
-            "MIC_ACCESS_DENIED" => new(false,"麦克风未授权",OperatingSystem.IsMacOS()
+            "MIC_RESTRICTED" => new(2,"麦克风受限","系统限制了麦克风访问。可取消勾选麦克风后录制。"),
+            "MIC_ACCESS_DENIED" => new(2,"麦克风未授权",OperatingSystem.IsMacOS()
                 ? "请在系统设置的“隐私与安全性”中检查麦克风权限，或取消勾选麦克风。"
                 : "请检查 Windows 麦克风隐私设置和桌面应用访问权限，或取消勾选麦克风。"),
-            "MONITOR_ACCESS_DENIED" => new(true,"系统声音访问被拒绝","请检查播放设备的访问权限，或取消勾选系统声音。"),
+            "MONITOR_ACCESS_DENIED" => new(1,"系统声音访问被拒绝","请检查播放设备的访问权限，或取消勾选系统声音。"),
             _ => null
+        };
+
+        internal static AudioFailure? AtStart(string reason, int sources) => reason switch
+        {
+            "NO_MICROPHONE" => new(2,"麦克风打开失败","请检查输入设备，选择其他麦克风或取消勾选麦克风。"),
+            "NO_MONITOR" => new(1,"系统声音打开失败","请检查播放设备，选择其他输出或取消勾选系统声音。"),
+            "NO_WINDOWS_AUDIO" => new(sources,"音源打开失败","请检查播放设备和麦克风，或关闭有问题的音源再试。"),
+            "NO_AUDIO_SERVICE" => new(sources,"音频服务不可用","请检查 PipeWire 或 PulseAudio，刷新设备或取消录音。"),
+            _ => Permission(reason)
         };
     }
 
-    private AudioAccess? access;
-    internal void ReportAccessFailure(AudioAccess failure)
+    private AudioFailure? openFailure;
+    internal void ReportAudioFailure(AudioFailure failure)
     {
-        access = failure;
+        openFailure = failure;
         UpdateDevices();
     }
 
@@ -603,11 +612,11 @@ internal sealed class RecordingOptions : Window
             if (cameraProblem==CameraDevices.MissingStableIdException.Notice) warnings.Insert(0,cameraProblem);
             else warnings.Add(cameraProblem);
         }
-        if (access != null && (Source & (access.Output ? 1 : 2)) == 0) access = null;
-        if (warnings.Count==0 && access != null)
+        if (openFailure != null && (Source & openFailure.Sources) != openFailure.Sources) openFailure = null;
+        if (warnings.Count==0 && openFailure != null)
         {
-            Notice(access.Label);
-            ToolTip.SetTip(hint, restoredHint == null ? access.Help : restoredHint+" "+access.Help);
+            Notice(openFailure.Label);
+            ToolTip.SetTip(hint, restoredHint == null ? openFailure.Help : restoredHint+" "+openFailure.Help);
         }
         else Notice(warnings.Count==0 ? normalHint : string.Join(" ",warnings));
     }

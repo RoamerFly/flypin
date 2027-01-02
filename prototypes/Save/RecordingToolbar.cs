@@ -183,7 +183,7 @@ internal static class RecordingToolbar
             audioMissing ? "录音组件缺失或损坏 · 可修复或静音录制" : micMissing ? "麦克风组件不可用 · 仍可录系统声" : compactNotice);
         bool canSample = cast == null && !windowsPattern && !RecordingHost.Fixture &&
             (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows() || RecordingHost.LocalX11);
-        async Task<RecordingOptions?> Configure(string? message, RecordingOptions? previous = null, RecordingOptions.AudioAccess? failure = null)
+        async Task<RecordingOptions?> Configure(string? message, RecordingOptions? previous = null, RecordingOptions.AudioFailure? failure = null)
         {
             RecordingAudioDevice[] devices = [];
             string? queryProblem = null;
@@ -215,7 +215,7 @@ internal static class RecordingToolbar
                 });
             if (previous != null) await dialog.RestoreAfterDeviceLoss(previous,devices);
             if (queryProblem != null) dialog.ReportAudioQueryFailure(queryProblem);
-            if (failure != null) dialog.ReportAccessFailure(failure);
+            if (failure != null) dialog.ReportAudioFailure(failure);
             using var cancel = cast?.Revoked.Register(() => Dispatcher.UIThread.Post(() => {
                 if (dialog.IsVisible) dialog.Close(false);
             }));
@@ -267,7 +267,7 @@ internal static class RecordingToolbar
         bool showCommands = settings.SupportsCommands;
         var sound = new Button { Width = 138, IsVisible = false, Height = 30, Padding = new(3,0), FontSize = 12,
             HorizontalContentAlignment = HorizontalAlignment.Center };
-        RecordingOptions.AudioAccess? denied = null;
+        RecordingOptions.AudioFailure? denied = null;
         bool muted = false, micLost = false, outputLost = false, routing = false, inputUnavailable = false;
         // Only a definitive disconnect in the current segment counts.
         // Ordinary recordings pause for recovery. Quick MP4 seals the readable
@@ -697,7 +697,7 @@ internal static class RecordingToolbar
                 throw new IOException("无法开始有声录屏。请检查屏幕与系统音频录制权限及输出设备，或选择不录声音。");
             if (reply == "NO_MAC_SCREEN")
                 throw new IOException("无法录制选中的显示器。请检查屏幕录制权限和显示器布局。");
-            if (state == "READY" && reply == "NO_AUDIO_DEVICE") return reply;
+            if (state == "READY" && (reply == "NO_AUDIO_DEVICE" || (source > 0 && reply == "NO_AUDIO_SERVICE"))) return reply;
             if (state == "READY" && CanRetryAudio() && reply is ("NO_AUDIO_SERVICE" or
                 "MISSING_AUDIO pactl" or "MISSING_AUDIO pacat" or "BROKEN_AUDIO pactl" or "BROKEN_AUDIO pacat"))
                 return "NO_AUDIO_DEVICE";
@@ -706,17 +706,17 @@ internal static class RecordingToolbar
 #endif
             // Only errors reported before opening the new clip can be
             // retried here. A started encoder requires the recovery protocol.
-            if (state == "RECORDING" && !recording && RecordingOptions.AudioAccess.FromReply(reply) != null)
+            if (state == "RECORDING" && !recording && RecordingOptions.AudioFailure.Permission(reply) != null)
                 return reply!;
             if (state == "RECORDING" && CanRetryAudio() &&
                 reply is ("NO_WINDOWS_AUDIO" or "NO_AUDIO_DEVICE" or "NO_MONITOR" or "NO_MICROPHONE"))
                 return "NO_INPUT";
-            // Even after READY, a named endpoint can disappear while
-            // opening the first audio stream, before any encoder is started.
+            // No clip exists yet. Both default and explicit devices can fail
+            // between the initial inventory and opening their streams.
             if (state == "RECORDING" && !recording && !pausedForInput && clock.SealedCount == 0 &&
-                ((reply == "NO_MONITOR" && selectedAudio.Output != null) ||
-                 (reply == "NO_MICROPHONE" && selectedAudio.Mic != null) ||
-                 (reply == "NO_WINDOWS_AUDIO" && (selectedAudio.Output != null || selectedAudio.Mic != null))))
+                ((reply == "NO_MONITOR" && (source & 1) != 0) ||
+                 (reply == "NO_MICROPHONE" && (source & 2) != 0) ||
+                 (reply == "NO_WINDOWS_AUDIO" && source != 0)))
                 return reply;
             if (reply == "NO_WINDOWS_AUDIO")
                 throw new IOException("无法打开所选音源。请检查播放设备和麦克风权限，或选择不录声音。");
@@ -777,7 +777,7 @@ internal static class RecordingToolbar
                 encoderLost = true;
                 return;
             }
-            denied = RecordingOptions.AudioAccess.FromReply(reason);
+            denied = RecordingOptions.AudioFailure.Permission(reason);
             if (denied != null) micLost = outputLost = routing = false;
             inputUnavailable = reason == "NO_INPUT" || denied != null;
             Display();
@@ -850,7 +850,7 @@ internal static class RecordingToolbar
                 RecordingDraft.Cleanup(session,ink.Timeline);
             }
             if (ShareEnded() || completed.Task.IsCompleted) return;
-            var retry = await Configure("请核对录音设备后重新开始。",settings,RecordingOptions.AudioAccess.FromReply(reason));
+            var retry = await Configure("请核对录音设备后重新开始。",settings,RecordingOptions.AudioFailure.AtStart(reason,source));
             if (retry == null) { completed.TrySetResult(null); return; }
             settings = retry;
             source = retry.Source;
@@ -1056,7 +1056,7 @@ internal static class RecordingToolbar
                 }
                 child.StandardInput.AutoFlush = true;
                 var welcome = await Expect("READY");
-                if (welcome == "NO_AUDIO_DEVICE")
+                if (welcome is "NO_AUDIO_DEVICE" or "NO_AUDIO_SERVICE")
                 {
                     if (pausedForInput || CanRetryAudio()) { await StartUnavailable(); return; }
                     await ReselectAudio(welcome, false);
@@ -1141,7 +1141,7 @@ internal static class RecordingToolbar
 #endif
             try { reply = await Expect("RECORDING", startCommand); }
             finally { startingSegment = false; }
-            bool permissionFailure = RecordingOptions.AudioAccess.FromReply(reply) != null;
+            bool permissionFailure = RecordingOptions.AudioFailure.Permission(reply) != null;
             if ((permissionFailure && !pausedForInput && clock.SealedCount == 0 && replacement == null) ||
                 reply is "NO_MONITOR" or "NO_MICROPHONE" or "NO_WINDOWS_AUDIO")
             {

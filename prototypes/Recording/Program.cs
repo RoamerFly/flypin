@@ -552,7 +552,7 @@ try
                 microphone.SetMuted(muted);
                 // A cold Pulse source can take longer than one mixer buffer to
                 // produce its first samples. Do not start with a silent selected mic.
-                if (selection.Mic != null || replacingAudio || (store.Frames > 0 || confirmAudio || confirmCamera) && !muted)
+                if (!muted || selection.Mic != null || replacingAudio)
                 {
                     try { await microphone.Ready.WaitAsync(TimeSpan.FromSeconds(4)); }
                     catch (Exception e) when (e is IOException or TimeoutException)

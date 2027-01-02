@@ -104,10 +104,12 @@ internal sealed class WindowsAudio : IAsyncDisposable
                         Frequency = system ? (id == "B" ? 1600 : 800) : 1200, Gain = 0.4, Type = SignalGeneratorType.Sin
                     };
 #if FLYPIN_DIAGNOSTICS
-                    if (Environment.GetEnvironmentVariable("FLYPIN_TEST_AUDIO_DENIED") == (system ? "output" : "mic") &&
+                    var fault = Environment.GetEnvironmentVariable("FLYPIN_TEST_AUDIO_DENIED");
+                    if ((system ? fault is "output" or "failure" : fault == "mic") &&
                         Environment.GetCommandLineArgs().Contains("--windows-pattern"))
                     {
                         openingCapture = true;
+                        if (fault == "failure") throw new InvalidOperationException("Pattern loopback failed to open");
                         if (system) throw new System.Runtime.InteropServices.COMException("Pattern loopback denied", unchecked((int)0x80070005));
                         throw new UnauthorizedAccessException("Pattern microphone denied");
                     }

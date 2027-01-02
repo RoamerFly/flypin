@@ -34,7 +34,7 @@ public partial class SaveWindow
         ProfileTestDesktop.Require();
         string[] all = ["standard","quick","full","narrow","palette"];
         var cases = Environment.GetEnvironmentVariable("FLYPIN_RECORD_CONTROLS_WIN")?.Split(',') ?? all;
-        if (cases.Except(all).Any(c=>c is not ("quick-board" or "audio-denied" or "retake-denied")) || cases.Distinct().Count() != cases.Length)
+        if (cases.Except(all).Any(c=>c is not ("quick-board" or "audio-denied" or "audio-failure" or "retake-denied")) || cases.Distinct().Count() != cases.Length)
             throw new IOException("Unknown or repeated recording controls case");
         if (!OperatingSystem.IsWindows() || app.MainWindow != this || !workbench || IsVisible || registered.Count != 0 ||
             canReactivate || tray != null || source != null || TestRecordDialog || capturing || editingVideo ||
@@ -114,8 +114,9 @@ public partial class SaveWindow
                 }
                 if (route=="retake-denied")
                     options.GetVisualDescendants().OfType<CheckBox>().Single(b=>b.Name=="microphone").IsChecked=true;
-                if (route=="audio-denied")
+                if (route is "audio-denied" or "audio-failure")
                 {
+                    bool ordinary=route=="audio-failure";
                     T Field<T>(string name) where T:Control =>
                         options.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
                     RecordingOptions? Settings()=>app.Windows.OfType<RecordingOptions>().SingleOrDefault(w=>w.IsVisible);
@@ -124,18 +125,22 @@ public partial class SaveWindow
                     {
                         Field<CheckBox>("microphone").IsChecked=true;
                         Field<CheckBox>("systemAudio").IsChecked=true;
-                        foreach (string channel in new[]{"mic","output"})
+                        foreach (string channel in ordinary ? new[]{"failure"} : new[]{"mic","output"})
                         {
                             Environment.SetEnvironmentVariable(variable,channel);
                             Check(options.Source==3,"F09-07 mixed pattern before "+channel);
+                            if (ordinary)
+                                Check(Field<ComboBox>("systemAudioDevice").SelectedIndex==0 &&
+                                    Field<ComboBox>("microphoneDevice").SelectedIndex==0,"F09-07 both default endpoints");
                             Press(Field<Button>("start"));
-                            await Wait(()=>Settings() is { } next && next!=options && next.ClientSize.Width>0,"access denial "+channel);
+                            await Wait(()=>Settings() is { } next && next!=options && next.ClientSize.Width>0,"audio open "+channel);
                             options=Settings()!;
                             options.UpdateLayout();
                             var notice=Field<TextBlock>("deviceNotice");
-                            string expected=channel=="mic"?"麦克风未授权":"系统声音访问被拒绝";
+                            string expected=ordinary?"音源打开失败":channel=="mic"?"麦克风未授权":"系统声音访问被拒绝";
+                            string help=ToolTip.GetTip(notice) as string ?? "";
                             Check(options.Source==3 && notice.Text==expected && notice.IsEffectivelyVisible &&
-                                ToolTip.GetTip(notice) is string help && help.Contains(channel=="mic"?"Windows":"播放设备") &&
+                                (ordinary ? !help.Contains("未授权") && !help.Contains("拒绝") : help.Contains(channel=="mic"?"Windows":"播放设备")) &&
                                 !Directory.EnumerateDirectories(Root,".FlyPin-*",SearchOption.AllDirectories).Any(),
                                 "F09-07 "+channel+" notice="+notice.Text+" help="+ToolTip.GetTip(notice));
                         }
@@ -152,7 +157,7 @@ public partial class SaveWindow
                         await running.WaitAsync(token);
                         Check(lastRecording==Path.Combine(folder,"mic.mp4") && File.Exists(lastRecording) &&
                             !Directory.EnumerateDirectories(Root,".FlyPin-*",SearchOption.AllDirectories).Any(),
-                            "F09-07 mic-only export after two denials, no orphan session");
+                            "F09-07 mic-only export after "+(ordinary?"default playback failure":"two denials")+", no orphan session");
                         continue;
                     }
                     finally { Environment.SetEnvironmentVariable(variable,null); }
