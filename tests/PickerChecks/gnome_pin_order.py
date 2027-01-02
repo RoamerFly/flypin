@@ -42,6 +42,7 @@ if left and (left not in ("seam","edge","selector") or not fraction):
 high=env.get("FLYPIN_GNOME_175")=="1"
 zoom_series=env.get("FLYPIN_GNOME_ZOOM_SERIES")=="1"
 zoom_toggle=zoom_series and env.get("FLYPIN_GNOME_ZOOM_TOGGLE")=="1"
+zoom_move=edge_grip and env.get("FLYPIN_GNOME_ZOOM_MOVE")=="1"
 if zoom_series and not edge_grip: raise SystemExit("Expected secondary pin zoom fixture")
 if high and not edge_grip: raise SystemExit("Expected left-edge selector")
 secondary=(2240,1260,1.75) if high else (1600,900,1.25) if fraction or (pixel and pixel_scale=="125") else (2560,1440,2.)
@@ -351,6 +352,9 @@ def check_screenshot():
             return (image.crop(bounds) if full else image).convert("RGB")
     ref=load(result/"reference.png")
     if left: ref.save(result/"reference-crop.png")
+    if zoom_move:
+        assert not ImageChops.difference(ref,load(saved,False)).getbbox(),"pin file changed"
+        return
     if edge_grip:
         # 288x144 logical pixels, inset 12, anchored at bottom right.
         with Image.open(root/"grip.png") as screen:
@@ -515,7 +519,18 @@ per-window=false
                                     expected=requested,observed=actual[1:],above=actual[0])))
                             assert target==requested
                         assert actual==(1,*target)
-                        if env.get("FLYPIN_GNOME_SEAM_GRIP")=="1":
+                        if zoom_move:
+                            (root/"begin-grip").touch()
+                            for _ in range(140):
+                                if (root/"cross-24").exists(): break
+                                time.sleep(.05)
+                            def moved(t):
+                                return tuple(map(int,(root/f"cross-{t}").read_text().split()))
+                            before,after=moved(18),moved(24)
+                            print(f"::notice title=GNOME moved pin::{before} middle click {after}")
+                            assert before[1]>=1280 and before[3:]==(384,204),before
+                            assert before[:3]==after[:3] and after[3:]==(round(360*secondary[2])+24,round(180*secondary[2])+24),after
+                        elif env.get("FLYPIN_GNOME_SEAM_GRIP")=="1":
                             assert real and fraction and (not left or edge_grip) and not unplug
                             (root/"begin-grip").touch()
                             for _ in range(100):

@@ -236,6 +236,18 @@ export default class Selection extends Extension {
             }
             if (grip && stable>9 && w.get_wm_class()==='org.flypin.pin' && w.is_above() &&
                 GLib.file_test(root+'/begin-grip',GLib.FileTest.EXISTS)) {
+                if (edgeGrip && GLib.getenv('FLYPIN_GNOME_ZOOM_MOVE')==='1') {
+                    const tick=++motion;
+                    if (tick===1) pointer.notify_absolute_motion(now,160,320);
+                    if (tick===2) pointer.notify_button(now,1,Clutter.ButtonState.PRESSED);
+                    if (tick>=3 && tick<=11) pointer.notify_absolute_motion(now,160+180*(tick-2),320);
+                    if (tick===12) pointer.notify_button(now,1,Clutter.ButtonState.RELEASED);
+                    if (tick===17) pointer.notify_absolute_motion(now,r.x+100,r.y+80);
+                    if (tick===18 || tick===24)
+                        GLib.file_set_contents(root+'/cross-'+tick,[w.get_monitor(),r.x,r.y,r.width,r.height].join(' '));
+                    if (tick===19 || tick===20) pointer.notify_button(now,2,tick===19?Clutter.ButtonState.PRESSED:Clutter.ButtonState.RELEASED);
+                    return GLib.SOURCE_CONTINUE;
+                }
                 const x=left+13, y=top+13;
                 if (edgeGrip && motion===16 && !GLib.file_test(root+'/return-grip',GLib.FileTest.EXISTS))
                     return GLib.SOURCE_CONTINUE;
