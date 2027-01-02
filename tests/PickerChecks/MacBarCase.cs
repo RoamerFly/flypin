@@ -659,6 +659,9 @@ public partial class SaveWindow
                     !layer.IsHitTestVisible && layer.HasMarks && layer.CanRedo &&
                     ButtonFor("操作桌面")?.Classes.Contains("accent")==true && ButtonFor("继续")!=null,
                     "Retina Escape returns to desktop while paused with arrow and redo intact");
+                Check(ButtonFor("继续") is { } resume && Accessible(bar!,resume) &&
+                    ButtonFor("重做") is { } redo && Accessible(bar!,redo),
+                    "Escape restored native key window, resume and redo targets");
                 layer.PropertyChanged+=(_,change)=>{
                     if (change.Property==IsVisibleProperty && !layer.IsVisible) hiddenAfterUndo++;
                 };
