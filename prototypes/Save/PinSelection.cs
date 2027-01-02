@@ -90,12 +90,16 @@ internal sealed partial class PinWindow
             Position = new PixelPoint(bounds.X - inset, bounds.Y - inset);
     }
 
+    // A Portal bitmap can contain several source pixels per logical point
+    // even when the Wayland window reports a scale of one.
+    private double PinZoomScale => rasterScale != 1 ? rasterScale : RenderScaling;
+
     private void ToggleOriginalView()
     {
         if (locked || paths != null || Editing || cropping != null || resizing != null) return;
         var previous = originalView;
         originalView = previous == null ? (zoom, normalOpacity) : null;
-        ResizeTo(previous?.Zoom ?? 1 / RenderScaling);
+        ResizeTo(previous?.Zoom ?? 1 / PinZoomScale);
         ChangeOpacity(previous?.Opacity ?? 1);
     }
 
@@ -126,9 +130,7 @@ internal sealed partial class PinWindow
         double w = Width, h = Height;
         var start = InputOrigin();
         double stepSize = e.KeyModifiers.HasFlag(KeyModifiers.Alt) ? .01 : .1;
-        // GNOME's portal image may contain more than one source pixel per
-        // logical point even when the Wayland window reports scale 1.
-        double scale = rasterScale != 1 ? rasterScale : RenderScaling;
+        double scale = PinZoomScale;
         ResizeTo(Math.Clamp(zoom * scale + stepSize * e.Delta.Y, .1, 8) / scale);
         if (locked) return;
         if (DesktopCapture.UsesPortal)

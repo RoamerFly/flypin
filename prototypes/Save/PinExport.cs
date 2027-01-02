@@ -50,7 +50,7 @@ internal sealed partial class PinWindow
             effectsMenu.Items.Add(raw);
             effectsMenu.Items.Add(Output("原图另存为…", PinOutput.Original));
             var actual = new MenuItem { Header = "原始大小" };
-            actual.Click += (_,_) => ResizeTo(1 / RenderScaling);
+            actual.Click += (_,_) => ResizeTo(1 / PinZoomScale);
             toggleView.Click += (_,_) => ToggleOriginalView();
             effectsMenu.Items.Add(actual);
             effectsMenu.Items.Add(toggleView);

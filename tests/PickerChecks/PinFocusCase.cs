@@ -211,6 +211,8 @@ public partial class SaveWindow
                 Console.WriteLine($"Projected pin {shown.Bounds} scale={shown.RenderScaling} content={(shown.Content as Border)?.Margin}");
             }
             while (!File.Exists(Path.Combine(Root,"done"))) await Task.Delay(60,limit.Token);
+            if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_ZOOM_TOGGLE")=="1")
+                await app.Windows.OfType<PinWindow>().Single().CheckOriginalPinMenu(limit.Token);
             Check(Directory.GetFiles(Path.Combine(Portable.Data,"auto-pins"),"*.png").Length==1,
                 "GNOME secondary display one persisted pin");
             return;
@@ -467,6 +469,17 @@ internal sealed partial class PinWindow
 {
     internal bool StoredTop(bool expected) => persisted && automatic && Topmost==expected &&
         topItem.IsChecked==expected && JsonSerializer.Deserialize<Layout>(File.ReadAllBytes(FileName(".json")))?.TopMost==expected;
+
+    internal async Task CheckOriginalPinMenu(CancellationToken token)
+    {
+        var command=effectsMenu!.Items.OfType<MenuItem>().Single(m=>m.Header?.ToString()=="原始大小");
+        Check(command.IsEnabled && ClientSize==new Size(384,204),"GNOME original selection dimensions");
+        ResizeTo(288d/SnapshotSize.Width);
+        while (ClientSize!=new Size(312,168)) await Task.Delay(30,token);
+        command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        while (ClientSize!=new Size(384,204)) await Task.Delay(30,token);
+        Check(Width==384 && Height==204,"GNOME original size menu restores 360x180 image and 12pt inset");
+    }
 
     internal async Task ObserveGnomeKeys(Func<Task>? afterMapped=null)
     {
