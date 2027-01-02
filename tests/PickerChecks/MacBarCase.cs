@@ -50,9 +50,11 @@ public partial class SaveWindow
             throw new IOException("Quick board requires the isolated normal Mac controller");
         bool disconnect=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="recordchange";
         bool wholeSide=portrait && Env("FLYPIN_PORTRAIT_FULL")=="1";
+        bool retinaBar=portrait && Env("FLYPIN_RETINA_BAR")=="1";
+        bool wideRetina=retinaBar && rid=="osx-arm64";
         var native=MacPointer.ActiveDisplays();
         var monitor=Screens.All.SingleOrDefault(m=>portrait
-            ? m.Bounds.Width==390 && m.Bounds.Height==840 : m.Bounds.Position==default);
+            ? m.Bounds.Size==(wideRetina ? new PixelSize(800,600) : new PixelSize(390,840)) : m.Bounds.Position==default);
         if (!OperatingSystem.IsMacOS() || mode is not ("normal" or "full" or "narrow") || rid!=Env("RID") ||
             Path.GetFileName(Root)!="capture-mac-bar-"+mode ||
             Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=
@@ -63,7 +65,8 @@ public partial class SaveWindow
             Directory.EnumerateFileSystemEntries(Portable.Data).Any() || !MacPointer.MacPauseAllowed() ||
             monitor==null || Screens.All.Count!=(portrait?2:1) || native.Length!=Screens.All.Count ||
             !native.Contains(monitor.Bounds) || monitor.Scaling is not (1 or 2) ||
-            portrait && (monitor.WorkingArea.Width>=446 || monitor.Bounds.Position==default))
+            retinaBar && (monitor.Scaling!=2 || wholeSide || Screens.All.Single(s=>s.Bounds.Position==default).Scaling!=1) ||
+            portrait && (!wideRetina && monitor.WorkingArea.Width>=446 || monitor.Bounds.Position==default))
             throw new IOException("Isolated Mac recording desktop required");
         // Require the preflight-only ScreenCaptureKit child and virtual mic
         // built by mac_pause_audio.py. No test on the user's installed app.
@@ -1255,7 +1258,7 @@ public partial class SaveWindow
                 else if (reconnect) Console.WriteLine("::notice title=Mac F09-15::original layout restored, explicit resume click, both segments verified");
                 else if (encoder) Console.WriteLine("::notice title=Mac F09-15::two real encoder exits, resume then stop and edit, all MP4 pixels checked");
                 else if (disconnect) Console.WriteLine($"::notice title=Mac F09-15::disconnected {area}, auto paused, primary {controlsWork}, stop and edit, complete blue and green MP4");
-                else if (portrait) Console.WriteLine($"::notice title=Portrait F09-09::source={area}, options on {work}, toolbar 446x192 within {controlsWork}, native start/pause/resume/stop, ink={!wholeSide}, all MP4 pixels checked");
+                else if (portrait) Console.WriteLine($"::notice title=Portrait F09-09::source={area}, pixels={pixels}, scale={scale}, simulatedWork={simulated}, options on {work}, toolbar 446x192 within {controlsWork}, native start/pause/resume/stop, ink={!wholeSide}, all MP4 pixels checked");
             }
             catch (IOException error) when ((full || wholeSide) && error.Message.Contains("contamination frame"))
             {

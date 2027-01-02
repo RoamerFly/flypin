@@ -3362,6 +3362,7 @@ jobs:
             contains(github.event.head_commit.message, '[board-hint]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"wayland":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[retake-commit]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"capture-retake","wayland":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[small-pip]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"device-options"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"device-options"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-options","wayland":"device-options"}]' ||
+            contains(github.event.head_commit.message, '[mac-retina-bar]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-mac-bar-narrow","audio_mode":"side-drag"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow","audio_mode":"side-drag"}]' ||
             contains(github.event.head_commit.message, '[mac-side]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-mac-bar-narrow","audio_mode":"side-drag"}]' ||
             contains(github.event.head_commit.message, '[mac-arm-only]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"}]' ||
             contains(github.event.head_commit.message, '[mac-intel-only]') && '[{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"}]' ||
@@ -3381,7 +3382,8 @@ jobs:
       FLYPIN_COMPACT_MIC: ${{ contains(github.event.head_commit.message, '[compact-mic]') && '1' || '0' }}
       FLYPIN_MAC_BAR_STAGES: ${{ matrix.audio_mode == 'side-drag' && contains(github.event.head_commit.message, '[mac-side-stages]') && '1' || '0' }}
       FLYPIN_MAC_BAR_SCOPE: ${{ matrix.audio_mode == 'side-drag' && '0' || '1' }}
-      FLYPIN_PORTRAIT_FULL: ${{ matrix.audio_mode == 'side-drag' && '1' || '0' }}
+      FLYPIN_PORTRAIT_FULL: ${{ matrix.audio_mode == 'side-drag' && !contains(github.event.head_commit.message, '[mac-retina-bar]') && '1' || '0' }}
+      FLYPIN_RETINA_BAR: ${{ contains(github.event.head_commit.message, '[mac-retina-bar]') && '1' || '0' }}
       FLYPIN_MAC_BAR_NATIVE_FULLSCREEN: ${{ matrix.audio_mode == 'side-drag' && '0' || '1' }}
       FLYPIN_MAC_BAR_CONFIRM: ${{ contains(github.event.head_commit.message, '[mac-bar-confirm]') && '1' || '0' }}
       FLYPIN_MAC_BAR_INK_CANCEL: ${{ contains(github.event.head_commit.message, '[mac-bar-ink-cancel]') && '1' || '0' }}

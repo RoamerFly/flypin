@@ -98,6 +98,7 @@ int main(void) {
         BOOL retina=multi && [@[@"nudge2x",@"retakecombined",@"retakechange",@"retakereturn"] containsObject:env[@"FLYPIN_MAC_MULTI_ROUTE"] ?: @""];
         if (multi && [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"seam"] &&
             [env[@"FLYPIN_SEAM_MIXED"] isEqual:@"1"]) retina=YES;
+        if (!multi && [env[@"FLYPIN_RETINA_BAR"] isEqual:@"1"]) retina=YES;
         unsigned width=390, height=840;
 #if defined(__arm64__)
         if (retina) { width=800; height=600; }
