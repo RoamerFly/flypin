@@ -2636,7 +2636,7 @@ jobs:
           fi
           if [[ "${{ contains(github.event.head_commit.message, '[x11-startup-export]') && contains(github.event.head_commit.message, '[weston-startup-export]') }}" == true ]]; then
             result=0
-            export FLYPIN_LATE_DEVICE="${{ contains(github.event.head_commit.message, '[late-output]') && 'output' || contains(github.event.head_commit.message, '[late-mic]') && 'mic' || 'none' }}"
+            export FLYPIN_LATE_DEVICE="${{ contains(github.event.head_commit.message, '[late-output]') && 'output' || contains(github.event.head_commit.message, '[camera-mic]') && 'camera-mic' || contains(github.event.head_commit.message, '[late-mic]') && 'mic' || 'none' }}"
             for mode in x11-startup-export weston-startup-export; do
               /usr/bin/python3 -Bu tests/PickerChecks/wayland_audio_reconnect.py "$PWD/artifacts/audio-reconnect/bin/FlyPin.Save/release" "$mode" || result=1
             done

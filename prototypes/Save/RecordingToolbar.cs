@@ -196,6 +196,9 @@ internal static class RecordingToolbar
             }
             var dialog = new RecordingOptions(availability,region,folder,windowsPattern,fixture,canSample,
                 hasAudio && !audioMissing,hasAudio && !audioMissing && !micMissing && issue?.Tool != "pacat",message,devices,
+#if FLYPIN_STARTUP_OBSERVER
+                cameraQuery: WaylandAudioReconnect.CameraQuery,
+#endif
                 boardCues: DesktopCapture.UsesPortal && cast != null && !monitor, compactHint: compactNotice);
             if (OperatingSystem.IsMacOS() && MacRecordingWorkspace.Narrow(owner,area) is { } work)
                 MacRecordingWorkspace.Fit(dialog,work);
@@ -844,6 +847,9 @@ internal static class RecordingToolbar
             settings = retry;
             source = retry.Source;
             selectedAudio = retry.Audio;
+            // Camera warm-up can already have failed before the first
+            // audio stream opens. The new worker owns the next warning.
+            cameraWarning.IsVisible = false;
             camera = retry.Camera;
             corner = retry.Corner;
             fastPath = retry.FastPath;

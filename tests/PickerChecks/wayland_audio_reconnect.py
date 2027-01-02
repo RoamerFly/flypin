@@ -205,7 +205,7 @@ def seat(stack,out,loss,x11,output,manual,quick):
     mute_reconnect=sys.argv[-1] in ("mute-reconnect","x11-mute-reconnect")
     startup_export=sys.argv[-1] in ("x11-startup-export","weston-startup-export")
     late_output=os.getenv("FLYPIN_LATE_DEVICE")=="output"
-    late_mic=os.getenv("FLYPIN_LATE_DEVICE")=="mic"
+    late_mic=os.getenv("FLYPIN_LATE_DEVICE") in ("mic","camera-mic")
     late=late_output or late_mic
     if late:
         assert startup_export and not sys.flags.optimize
@@ -503,6 +503,8 @@ def seat(stack,out,loss,x11,output,manual,quick):
                    f"{old_output} to {new_sinks['tone1600']}, mic only, 800/1600 Hz leakage peaks appended"
                    if late_output else "Removed mic after READY, disabled mic, restored mic, system only, 800/1200 Hz leakage peaks appended"
                    if late_mic else "Restored mic at index 2 to 1")
+            if os.getenv("FLYPIN_LATE_DEVICE")=="camera-mic":
+                event+="; missing camera warning present before reselect, absent after disabling camera"
             text=(f"{source}, private Pulse, routed UI. {reply}. {event}, "
                   f"explicit Start, sources {expected}, Stop and edit, export, cleanup. "
                   f"320x128 12fps, 48 kHz. Frames, samples, all-blue pixel peak, 800/1200/1600 Hz ranges: "
@@ -1091,7 +1093,7 @@ def isolated(binary,name,script,args,x11=False):
                    XDG_CACHE_HOME=temp+"/cache",XDG_SESSION_TYPE="wayland",WAYLAND_DISPLAY="flypin-audio",
                    PULSE_SERVER="unix:"+str(pulse/"native"),PULSE_RUNTIME_PATH=str(pulse),PULSE_STATE_PATH=str(pulse),
                    PULSE_COOKIE=str(pulse/"cookie"),LANG="C.UTF-8",NO_AT_BRIDGE="1",LIBGL_ALWAYS_SOFTWARE="1")
-        if os.getenv("FLYPIN_LATE_DEVICE") in ("output","mic"):
+        if os.getenv("FLYPIN_LATE_DEVICE") in ("output","mic","camera-mic"):
             assert args in (["x11-startup-export"],["weston-startup-export"]) and Path(script).resolve()==Path(__file__).resolve()
             env["FLYPIN_LATE_DEVICE"]=os.environ["FLYPIN_LATE_DEVICE"]
         if os.getenv("FLYPIN_DEFAULT_STREAM_LOSS")=="1":

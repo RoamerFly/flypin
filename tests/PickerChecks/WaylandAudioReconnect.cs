@@ -17,6 +17,7 @@ internal sealed class WaylandAudioReconnect : Application
 {
     internal static Func<Task>? BeforeWorker;
     internal static Func<Task>? BeforeFirstStart;
+    internal static Func<Task<Dictionary<string,string>>>? CameraQuery;
     internal static Action<System.Diagnostics.Process,string>? RejectedWorker;
     internal static bool StartupRetry { get; private set; }
     internal static bool StartupExport { get; private set; }
@@ -143,7 +144,15 @@ public partial class SaveWindow
         }
         bool x11=page!=null;
         string? removed=Environment.GetEnvironmentVariable("FLYPIN_LATE_DEVICE");
-        bool lateOutput=removed=="output", lateMic=removed=="mic", late=lateOutput || lateMic;
+        bool cameraLoss=removed=="camera-mic";
+        const string absent="/dev/v4l/by-id/flypin-absent-video-index0";
+        if (cameraLoss)
+        {
+            Check(!File.Exists(absent),"test camera must not exist");
+            WaylandAudioReconnect.CameraQuery=()=>Task.FromResult(File.Exists("removed")
+                ? new Dictionary<string,string>() : new() { [absent]="Temporary camera" });
+        }
+        bool lateOutput=removed=="output", lateMic=removed=="mic" || cameraLoss, late=lateOutput || lateMic;
         if (late) Check(WaylandAudioReconnect.StartupExport,"late removal requires startup export");
         bool defaultStream=Environment.GetEnvironmentVariable("FLYPIN_DEFAULT_STREAM_LOSS")=="1";
         if (defaultStream) Check(loss && !x11 && !output && !manual && !pipewire,"private default input test");
@@ -253,6 +262,13 @@ public partial class SaveWindow
         }
         if (WaylandAudioReconnect.StartupRetry)
         {
+            if (cameraLoss)
+            {
+                Click(Field<Button>("loadCameras"));
+                await Wait(()=>Field<ComboBox>("cameraDevice").IsVisible && start.IsEffectivelyEnabled);
+                Field<ComboBox>("cameraDevice").SelectedIndex=1;
+                Check(dialog.Camera==absent && start.IsEffectivelyEnabled,"temporary camera selection failed");
+            }
             int launches=0,rejected=0;
             var acceptedDialog=dialog;
             var wanted=new RecordingAudioSelection("tone1600","flypin_selected");
@@ -273,6 +289,9 @@ public partial class SaveWindow
                     worker.StartInfo.Environment[RecordingAudioSelection.MicKey]==wanted.Mic &&
                     worker.StartInfo.Environment[RecordingAudioSelection.OutputKey]==wanted.Output &&
                     reply==(lateOutput?"NO_MONITOR":lateMic?"NO_MICROPHONE":"NO_AUDIO_DEVICE") && worker.ExitCode==3,"expected actual named-device rejection");
+                if (cameraLoss)
+                    Check(Controller()!.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Name=="recordingCamera" &&
+                        t.IsVisible && t.Text=="摄像头不可用"),"missing worker camera warning before reselect");
                 File.WriteAllText("worker.txt",$"pid={worker.Id} reply={reply} exit={worker.ExitCode} output={wanted.Output} mic={wanted.Mic}\n");
             };
             try
@@ -300,6 +319,13 @@ public partial class SaveWindow
                     !message.Contains("系统声音设备") && ToolTip.GetTip(hint) as string==message;
                 if (late)
                 {
+                    if (cameraLoss)
+                    {
+                        var camera=Field<ComboBox>("cameraDevice");
+                        Check(camera.SelectedItem?.ToString()=="原设备不可用，请重新选择","missing camera placeholder");
+                        camera.SelectedIndex=0;
+                        Check(dialog.Camera==null && !start.IsEffectivelyEnabled,"mic must still block start");
+                    }
                     var lost=Field<CheckBox>(lateOutput?"systemAudio":"microphone");
                     Check(lost.IsEffectivelyEnabled && lost.IsChecked==true,"missing switch: "+removed);
                     lost.IsChecked=false;
@@ -512,6 +538,9 @@ public partial class SaveWindow
             void CheckSingleInputBar()
             {
                 var buttons=bar.GetVisualDescendants().OfType<Button>().Where(b=>b.IsEffectivelyVisible).ToArray();
+                if (cameraLoss)
+                    Check(!bar.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Name=="recordingCamera").IsVisible,
+                        "previous camera warning survived the new recording");
                 if (lateMic)
                 {
                     Check(dialog.Source==1 && dialog.Audio==expectedAudio &&
