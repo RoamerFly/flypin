@@ -152,7 +152,7 @@ public partial class SaveWindow
             WaylandAudioReconnect.CameraQuery=()=>Task.FromResult(File.Exists("removed")
                 ? new Dictionary<string,string>() : new() { [absent]="Temporary camera" });
         }
-        bool defaultMic=removed=="default-mic";
+        bool defaultMic=removed is "default-mic" or "no-pcm";
         bool lateOutput=removed=="output", lateMic=removed=="mic" || defaultMic || cameraLoss, late=lateOutput || lateMic;
         if (late) Check(WaylandAudioReconnect.StartupExport,"late removal requires startup export");
         bool defaultStream=Environment.GetEnvironmentVariable("FLYPIN_DEFAULT_STREAM_LOSS")=="1";
@@ -315,7 +315,7 @@ public partial class SaveWindow
                 if (defaultMic)
                 {
                     string help=ToolTip.GetTip(hint) as string ?? "";
-                    Check(rejected==1 && Retained() && devices.ItemCount==1 && hint.IsEffectivelyVisible &&
+                    Check(rejected==1 && Retained() && devices.ItemCount==(removed=="no-pcm"?2:1) && hint.IsEffectivelyVisible &&
                         hint.Text is { } notice && notice.Contains("麦克风打开失败") && help.Contains("输入设备") &&
                         !new[]{"权限","未授权","拒绝","受限","已断开"}.Any(word=>(notice+help).Contains(word)),State()+" "+help);
                     File.WriteAllText("retry-notice.txt",hint.Text+" / "+help);

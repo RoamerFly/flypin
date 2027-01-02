@@ -205,7 +205,8 @@ def seat(stack,out,loss,x11,output,manual,quick):
     mute_reconnect=sys.argv[-1] in ("mute-reconnect","x11-mute-reconnect")
     startup_export=sys.argv[-1] in ("x11-startup-export","weston-startup-export")
     late_output=os.getenv("FLYPIN_LATE_DEVICE")=="output"
-    default_mic=os.getenv("FLYPIN_LATE_DEVICE")=="default-mic"
+    no_pcm=os.getenv("FLYPIN_LATE_DEVICE")=="no-pcm"
+    default_mic=no_pcm or os.getenv("FLYPIN_LATE_DEVICE")=="default-mic"
     late_mic=default_mic or os.getenv("FLYPIN_LATE_DEVICE") in ("mic","camera-mic")
     late=late_output or late_mic
     if late:
@@ -448,10 +449,32 @@ def seat(stack,out,loss,x11,output,manual,quick):
                         endpoints["tone1600.monitor"]==monitor and ctl("get-default-source") in endpoints and
                         ctl("get-default-sink")==expected_sink)
             wait(only_monitors,"remove both microphone inputs after READY")
+            if no_pcm:
+                # A source exists and accepts a real pacat connection, but
+                # no writer opens this private FIFO. No PCM can reach the worker.
+                assert x11
+                fifo=home/"empty-input"
+                pipe_module=ctl("load-module","module-pipe-source","source_name=empty_input",
+                                "file="+str(fifo),"format=s16le","rate=48000","channels=2")
+                assert fifo.is_fifo()
+                ctl("set-default-source","empty_input")
+                assert ctl("get-default-source")=="empty_input"
+                pipe_id,=[s["index"] for s in json.loads(ctl("-f","json","list","sources"))
+                          if s["name"]=="empty_input"]
         else:
             ctl("unload-module",selected)
             wait(lambda:sources()=={default_source:initial[default_source]},"remove only the named mic")
         Path("removed").touch()
+        if no_pcm:
+            def connected():
+                for stream in json.loads(ctl("-f","json","list","source-outputs")):
+                    if stream["source"]!=pipe_id: continue
+                    proc=Path("/proc")/stream["properties"]["application.process.id"]
+                    if (proc/"exe").samefile("/usr/bin/pacat"):
+                        return True
+                return False
+            wait(connected,"live pacat connected to empty source",9)
+            assert not list(Path.cwd().rglob("*.mkv"))
         reason="NO_MONITOR" if late_output else "NO_MICROPHONE" if late_mic else "NO_AUDIO_DEVICE"
         wait(Path("rejected").is_file,reason+" and second dialog",18)
         empty()
@@ -469,6 +492,10 @@ def seat(stack,out,loss,x11,output,manual,quick):
             restored=sources()
             assert restored==initial
         elif default_mic:
+            if no_pcm:
+                assert ctl("get-default-source")=="empty_input"
+                ctl("unload-module",pipe_module)
+                wait(only_monitors,"unload stalled microphone")
             assert only_monitors()
             retry_notice=Path("retry-notice.txt").read_text()
             assert "麦克风打开失败" in retry_notice and "权限" not in retry_notice,retry_notice
@@ -529,6 +556,8 @@ def seat(stack,out,loss,x11,output,manual,quick):
                 event+="; missing camera warning present before reselect, absent after disabling camera"
             if default_mic:
                 event=f"Removed both mics after READY, monitor-only default rejected. {retry_notice}. Restored both inputs after disabling mic, 1600 Hz only, 800/1200 Hz leakage peaks appended"
+            if no_pcm:
+                event=f"Default FIFO mic present, pacat connected but no PCM. {retry_notice}. No clip before retry; 1600 Hz only after disabling mic"
             text=(f"{source}, private Pulse, routed UI. {reply}. {event}, "
                   f"explicit Start, sources {expected}, Stop and edit, export, cleanup. "
                   f"320x128 12fps, 48 kHz. Frames, samples, all-blue pixel peak, 800/1200/1600 Hz ranges: "
@@ -1117,7 +1146,7 @@ def isolated(binary,name,script,args,x11=False):
                    XDG_CACHE_HOME=temp+"/cache",XDG_SESSION_TYPE="wayland",WAYLAND_DISPLAY="flypin-audio",
                    PULSE_SERVER="unix:"+str(pulse/"native"),PULSE_RUNTIME_PATH=str(pulse),PULSE_STATE_PATH=str(pulse),
                    PULSE_COOKIE=str(pulse/"cookie"),LANG="C.UTF-8",NO_AT_BRIDGE="1",LIBGL_ALWAYS_SOFTWARE="1")
-        if os.getenv("FLYPIN_LATE_DEVICE") in ("output","mic","camera-mic","default-mic"):
+        if os.getenv("FLYPIN_LATE_DEVICE") in ("output","mic","camera-mic","default-mic","no-pcm"):
             assert args in (["x11-startup-export"],["weston-startup-export"]) and Path(script).resolve()==Path(__file__).resolve()
             env["FLYPIN_LATE_DEVICE"]=os.environ["FLYPIN_LATE_DEVICE"]
         if os.getenv("FLYPIN_DEFAULT_STREAM_LOSS")=="1":
