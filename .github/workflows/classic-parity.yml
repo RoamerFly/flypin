@@ -459,6 +459,7 @@ jobs:
             contains(github.event.head_commit.message, '[pin-resume-arm26]') && '[{"runner":"macos-26","rid":"osx-arm64","route":"pinreturn"}]' ||
             contains(github.event.head_commit.message, '[pin-resume]') && '[{"runner":"macos-15","rid":"osx-arm64","route":"pinreturn"},{"runner":"macos-15-intel","rid":"osx-x64","route":"pinreturn"}]' ||
             contains(github.event.head_commit.message, '[mac-retake-combined]') && '[{"runner":"macos-15","rid":"osx-arm64","route":"retakecombined"},{"runner":"macos-15-intel","rid":"osx-x64","route":"retakecombined"}]' ||
+            contains(github.event.head_commit.message, '[mac-retake-offset]') && '[{"runner":"macos-26","rid":"osx-arm64","route":"retake"}]' ||
             contains(github.event.head_commit.message, '[mac-retake-drag]') && '[{"runner":"macos-15","rid":"osx-arm64","route":"retake"},{"runner":"macos-15-intel","rid":"osx-x64","route":"retake"}]' ||
             contains(github.event.head_commit.message, '[mac-combined-nudge]') && '[{"runner":"macos-15","rid":"osx-arm64","route":"nudge2x"},{"runner":"macos-15-intel","rid":"osx-x64","route":"nudge2x"}]' ||
             contains(github.event.head_commit.message, '[seam-mixed]') && '[{"runner":"macos-15","rid":"osx-arm64","route":"seam"},{"runner":"macos-15-intel","rid":"osx-x64","route":"seam"}]' ||
@@ -478,7 +479,8 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           export MAC_CASES=native-multi FLYPIN_MAC_MULTI_ROUTE="${{ matrix.route }}" RID="${{ matrix.rid }}"
-          export FLYPIN_MAC_RETAKE_DRAG="${{ contains(github.event.head_commit.message, '[mac-retake-drag]') && '1' || '0' }}"
+          export FLYPIN_MAC_RETAKE_DRAG="${{ contains(github.event.head_commit.message, '[mac-retake-offset]') && '1' || contains(github.event.head_commit.message, '[mac-retake-drag]') && '1' || '0' }}"
+          export FLYPIN_MAC_RETAKE_OFFSET="${{ contains(github.event.head_commit.message, '[mac-retake-offset]') && '1' || '0' }}"
           export FLYPIN_SEAM_REVERSE="${{ contains(github.event.head_commit.message, '[seam-reverse]') && '1' || '0' }}"
           export FLYPIN_SEAM_MIXED="${{ contains(github.event.head_commit.message, '[seam-mixed]') && '1' || '0' }}"
           export FLYPIN_SEAM_PIN_GRIP="${{ contains(github.event.head_commit.message, '[seam-pin-grip]') && '1' || '0' }}"

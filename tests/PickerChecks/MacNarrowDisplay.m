@@ -218,13 +218,15 @@ int main(void) {
                 [env[@"FLYPIN_SEAM_REVERSE"] isEqual:@"1"];
             BOOL resumePin=[env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"pinreturn"] &&
                 [env[@"FLYPIN_PIN_RESUME"] isEqual:@"1"];
-            if (multi && ([env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"edgekey"] || negativeSeam || resumePin)) {
+            BOOL offsetReview=[env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"retake"] &&
+                [env[@"FLYPIN_MAC_RETAKE_OFFSET"] isEqual:@"1"];
+            if (multi && ([env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"edgekey"] || negativeSeam || resumePin || offsetReview)) {
                 if (sid==main || count!=2 || CGMainDisplayID()!=main || CGDisplayIsInMirrorSet(sid))
                     return fail(@"No isolated side screen");
-                if (CGDisplayBounds(sid).origin.x>=0) {
+                if (offsetReview || CGDisplayBounds(sid).origin.x>=0) {
                     CGDisplayConfigRef config=NULL;
                     if (CGBeginDisplayConfiguration(&config)!=kCGErrorSuccess) return fail(@"Display transaction unavailable");
-                    if (CGConfigureDisplayOrigin(config,sid,-390,0)!=kCGErrorSuccess) {
+                    if (CGConfigureDisplayOrigin(config,sid,-390,offsetReview ? -96 : 0)!=kCGErrorSuccess) {
                         CGCancelDisplayConfiguration(config);
                         return fail(@"Negative origin unavailable");
                     }
@@ -233,6 +235,7 @@ int main(void) {
                     [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.0]];
                 }
                 if (CGDisplayBounds(sid).origin.x!=-390) return fail(@"Secondary screen did not move to -390");
+                if (offsetReview && CGDisplayBounds(sid).origin.y!=-96) return fail(@"Missing vertical offset");
             }
             if (retina && (count!=2 || !useRetinaMode(sid,main,width,height))) return fail(@"No native 2x mode");
             printf("::notice title=Display ids::before=%u after=%u now=%s added=%u CG=%u AppKit=%lu\n",
