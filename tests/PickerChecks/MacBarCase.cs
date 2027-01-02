@@ -51,6 +51,7 @@ public partial class SaveWindow
         bool disconnect=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="recordchange";
         bool wholeSide=portrait && Env("FLYPIN_PORTRAIT_FULL")=="1";
         bool retinaBar=portrait && Env("FLYPIN_RETINA_BAR")=="1";
+        bool retinaInk=retinaBar && Env("FLYPIN_RETINA_INK")=="1";
         bool wideRetina=retinaBar && rid=="osx-arm64";
         var native=MacPointer.ActiveDisplays();
         var monitor=Screens.All.SingleOrDefault(m=>portrait
@@ -192,7 +193,10 @@ public partial class SaveWindow
         string State()=>bar?.GetVisualDescendants().OfType<TextBlock>()
             .FirstOrDefault(t=>t.Name=="recordingStatus")?.Text?.Replace(" ","") ?? "";
         bool OwnsSource()=>page.IsVisible && page.PointToScreen(default)==area.Position &&
-            PixelSize.FromSize(page.ClientSize,1)==area.Size && MacPointer.MacPauseOwns(page,area,portrait,wideRetina ? screen : null);
+            PixelSize.FromSize(page.ClientSize,1)==area.Size &&
+            (retinaInk && Visible<RecordingInkBoard>() is { IsHitTestVisible:false, HasMarks:true } marks
+                ? MacPointer.RetinaInkAbove(page,marks,area,screen)
+                : MacPointer.MacPauseOwns(page,area,portrait,wideRetina ? screen : null));
         bool InSpace()=>MacPointer.MacBarNativeSpace(page) && MacPointer.MacBarNormalSource(page) &&
             page.PointToScreen(default)==screen.Position && PixelSize.FromSize(page.ClientSize,1)==screen.Size;
         void SpaceState(string stage)
@@ -583,6 +587,63 @@ public partial class SaveWindow
             }
             Task ClickTool(string caption)=>ClickNative(bar ?? throw new IOException("No toolbar"),
                 ButtonFor(caption) ?? throw new IOException("Missing "+caption),caption,true);
+            async Task DrawRetinaMarks(RecordingInkBoard layer)
+            {
+                Check(layer.RenderScaling==2 && MacPointer.BarBacking(layer)==2 &&
+                    pixels.Size==new PixelSize(520,256),"2x annotation layer above video");
+                async Task DragAt(int y)
+                {
+                    PixelPoint At(int x)=>new(area.X+x,area.Y+y);
+                    void Post(uint kind,PixelPoint at)=>MacPointer.InkMouse(kind,at,()=>{
+                        if (!layer.IsVisible || !layer.IsHitTestVisible || layer.MacRecordingArea!=area ||
+                            !area.Contains(at) || !MacPointer.MacPauseAllowed() ||
+                            !MacPointer.ActiveDisplays().Contains(screen) ||
+                            MacPointer.ScrollWindowAt(at)!=MacPointer.MacBarIdentity(layer))
+                            throw new IOException("Lost Retina drawing target "+at);
+                    });
+                    Post(5,At(50));
+                    await Until(()=>MacPointer.InkCursor()==At(50) && layer.IsPointerOver,"ink hover");
+                    var cursor=At(50);
+                    Post(1,cursor);
+                    try
+                    {
+                        await Task.Delay(90,token);
+                        for (int x=70;x<=210;x+=20)
+                        {
+                            cursor=At(x);
+                            Post(6,cursor);
+                            await Task.Delay(32,token);
+                        }
+                        await Until(()=>MacPointer.InkCursor()==At(210),"ink endpoint");
+                    }
+                    finally { Post(2,cursor); }
+                    await Until(()=>layer.CanUndo && ButtonFor("撤销")!=null,"native stroke committed");
+                }
+                async Task Inspect(bool pen)
+                {
+                    await Task.Delay(300,token);
+                    using var shot=await DesktopCapture.Grab(area,true,token) ?? throw new IOException("Missing ink frame");
+                    int Red(int y)
+                    {
+                        int count=0;
+                        for (int x=110;x<370;x++)
+                        {
+                            var pixel=shot.GetPixel(x,y);
+                            if (pixel.Red>140 && pixel.Green<140 && pixel.Blue<132) count++;
+                        }
+                        return count;
+                    }
+                    Check(shot.Width==520 && shot.Height==256 && Red(128)>=250 && Red(60)==(pen?260:0),
+                        $"Retina arrow={Red(128)} pen={Red(60)} expectedPen={pen}");
+                }
+                await DragAt(64);
+                await ClickTool("画笔");
+                await DragAt(30);
+                await Inspect(true);
+                await ClickNative(bar!,ButtonFor("撤销")!,"撤销",false);
+                await Until(()=>layer.CanRedo && layer.HasMarks,"undo pen, retain arrow");
+                await Inspect(false);
+            }
             async Task MoveController(Window host)
             {
                 // Do not give the test a better starting position than a real F8 pause.
@@ -1181,8 +1242,12 @@ public partial class SaveWindow
                     Geometry("继续");
                     Check(Visible<RecordingInkBoard>()?.MacRecordingArea==area,label+" full-size layer"+InkState());
                     if (narrow) await ClickTool("箭头");
+                    if (retinaInk) await DrawRetinaMarks(Visible<RecordingInkBoard>()!);
                     await ClickTool("操作桌面");
-                    await Until(()=>Visible<RecordingInkBoard>()==null,"empty overlay gone");
+                    if (retinaInk)
+                        await Until(()=>Visible<RecordingInkBoard>() is { IsHitTestVisible:false, HasMarks:true }
+                            && OwnsSource(),"retained marks above original desktop");
+                    else await Until(()=>Visible<RecordingInkBoard>()==null,"empty overlay gone");
                     Geometry("继续");
                     Check(ButtonFor("画笔")?.Classes.Contains("accent")==false,
                         label+" native pen, foreground controls above ink, return to desktop");
@@ -1209,8 +1274,8 @@ public partial class SaveWindow
             // still held, retaining only the positions of errors above 12.
             var masks=new List<byte[]>();
             int split=0;
-            int audioFrames=0;
-            if (mutedReconnect || stages || nativeSpace)
+            int audioFrames=0,inkFrames=0;
+            if (mutedReconnect || stages || nativeSpace || retinaInk)
             {
                 var session=Directory.GetDirectories(Portable.Workspace("temp"),".FlyPin-*").Single();
                 var clips=Directory.GetFiles(session,"clip-*.mkv").Order(StringComparer.Ordinal).ToArray();
@@ -1223,6 +1288,7 @@ public partial class SaveWindow
                         if (split>0) await CheckMuteCut(clip,count,0,false);
                         audioFrames+=count;
                     }
+                    else if (retinaInk) inkFrames+=count;
                     else await ReadBarStage(clip,pixels,masks,split==0?count:0,count,false,token);
                     if (split==0) split=count;
                 }
@@ -1256,6 +1322,11 @@ public partial class SaveWindow
                 {
                     await VerifyMicTrack();
                     Console.WriteLine("::notice title=Mac F09-15::native microphone off, retake confirmed, replacement MP4 silent throughout");
+                    return;
+                }
+                if (retinaInk)
+                {
+                    await VerifyRetinaMarks(movie,split,inkFrames,token);
                     return;
                 }
                 await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
@@ -1368,6 +1439,55 @@ public partial class SaveWindow
     internal sealed record BarSurface(string Kind,int Level,double X,double Y,double W,double H);
     private sealed record BarSnapshot(int Segment,long Begin,long End,bool Found,PixelPoint? Cursor,List<BarSurface> Layers);
     private sealed record BarDelta(int Segment,int Number,int Count,int Peak,PixelRect Box,string Rgb);
+
+    private static async Task VerifyRetinaMarks(string movie,int split,int total,CancellationToken token)
+    {
+        var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg"))
+        {
+            UseShellExecute=false, RedirectStandardOutput=true,
+            ArgumentList={"-nostdin","-v","error","-xerror","-i",movie,"-map","0:v:0","-threads","1",
+                "-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","pipe:1"}
+        };
+        using var decoder=Process.Start(info)!;
+        var frame=new byte[520*256*3];
+        var samples=new List<string>();
+        int bad=0,peak=0;
+        try
+        {
+            var input=decoder.StandardOutput.BaseStream;
+            while (await input.ReadAsync(frame.AsMemory(0,1),token)>0)
+            {
+                await input.ReadExactlyAsync(frame.AsMemory(1),token);
+                bool after=samples.Count>=split;
+                int shaft=0,head=0,left=520,right=-1,top=256,bottom=-1,extra=0;
+                for (int y=0,i=0;y<256;y++)
+                for (int x=0;x<520;x++,i+=3)
+                {
+                    int r=frame[i],g=frame[i+1],b=frame[i+2];
+                    if (r>140 && g<140 && b<132)
+                    {
+                        if (x==200) shaft++;
+                        if (x is >=380 and <=416 && Math.Abs(y-128)>5) head++;
+                        left=Math.Min(left,x); right=Math.Max(right,x);
+                        top=Math.Min(top,y); bottom=Math.Max(bottom,y);
+                        if (x<90 || x>426 || Math.Abs(y-128)>(x<360?6:30)) extra++;
+                    }
+                    if (!after || x<80 || x>=448 || y<88 || y>=168)
+                        peak=Math.Max(peak,Math.Max(r,Math.Max(after?255-g:g,after?b:255-b)));
+                }
+                bool ok=after ? left is >=94 and <=104 && right is >=414 and <=425 &&
+                    top<123 && bottom>133 && Math.Abs(top+bottom-255)<=4 && shaft is >=5 and <=11 &&
+                    head>20 && extra==0 : right<0;
+                if (!ok) bad++;
+                samples.Add($"{samples.Count} {left},{top}-{right},{bottom} shaft={shaft} head={head} extra={extra} ok={ok}");
+            }
+            await decoder.WaitForExitAsync(token);
+            File.WriteAllLines(Path.Combine(Path.GetDirectoryName(movie)!,"ink-frames.txt"),samples);
+            Check(decoder.ExitCode==0 && split>=5 && total-split>=5 && samples.Count==total && bad==0 && peak<=12,
+                $"Retina MP4 split={split}/{total} decoded={samples.Count} bad={bad} backgroundPeak={peak} first={samples.ElementAtOrDefault(split)} last={samples.LastOrDefault()}");
+        }
+        finally { if (!decoder.HasExited) decoder.Kill(); }
+    }
 
     private static async Task DescribeMacBarError(string movie,PixelRect pixels,int scale,
         HashSet<PixelRect> bars,HashSet<PixelRect> system,List<BarSnapshot> timeline,long[] stops,CancellationToken token,
@@ -1554,6 +1674,26 @@ internal static partial class MacPointer
 {
     [DllImport(Obj, EntryPoint="objc_msgSend")]
     private static extern double ReadBarScale(nint window,nint selector);
+    internal static bool RetinaInkAbove(Window page,RecordingInkBoard layer,PixelRect area,PixelRect screen)
+    {
+        var displays=ActiveDisplays();
+        if (displays.Length!=2 || !displays.Contains(screen) || !screen.Contains(area) ||
+            layer.MacRecordingArea!=area || !MacPauseAllowed() ||
+            InkFlag(NativeWindow(layer),sel_registerName("ignoresMouseEvents"))==0) return false;
+        var main=displays.Single(d=>d.Position==default);
+        var lower=MacBarIdentity(page);
+        var upper=MacBarIdentity(layer);
+        if (lower<=0 || upper<=0) return false;
+        foreach (int x in new[]{area.X+2,area.X+area.Width/2,area.Right-3})
+        foreach (int y in new[]{area.Y+2,area.Y+area.Height/2,area.Bottom-3})
+        {
+            var hit=ScrollWindowAt(new(x,y));
+            if (hit!=lower && (hit!=upper || AtPoint(objc_getClass("NSWindow"),
+                sel_registerName("windowNumberAtPoint:belowWindowWithWindowNumber:"),
+                new Pair { X=x,Y=main.Height-y },upper)!=lower)) return false;
+        }
+        return true;
+    }
     internal static double BarBacking(Window window) =>
         ReadBarScale(NativeWindow(window),sel_registerName("backingScaleFactor"));
 
