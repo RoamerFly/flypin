@@ -24,6 +24,7 @@ export default class Selection extends Extension {
         const layout=GLib.getenv('FLYPIN_GNOME_LEFT');
         const secondary=fractional && layout==='selector';
         const edgeGrip=secondary && grip;
+        const wheelSeries=edgeGrip && GLib.getenv('FLYPIN_GNOME_ZOOM_SERIES')==='1';
         const reversed=fractional && (layout==='seam' || layout==='edge' || secondary);
         const trace=[];
         const primaryX=reversed?1280:0;
@@ -240,6 +241,18 @@ export default class Selection extends Extension {
                 if (motion>=(edgeGrip?32:16)) return GLib.SOURCE_CONTINUE;
                 const back=motion>=16;
                 const tick=++motion-(back?16:0);
+                if (wheelSeries && tick<16) {
+                    // Start 240,80 inside the image, scroll twice without
+                    // moving the pointer and reverse at the same desktop point.
+                    if (tick===1 || tick===2) pointer.notify_absolute_motion(now,220,328);
+                    if (tick===3) pointer.notify_absolute_motion(now,240,328);
+                    if (tick===5 || tick===8) {
+                        note('wheel '+motion+' at '+global.get_pointer().join(',')+' frame '+[r.x,r.y,r.width,r.height].join(','));
+                        pointer.notify_discrete_scroll(now,back?Clutter.ScrollDirection.UP:Clutter.ScrollDirection.DOWN,Clutter.ScrollSource.WHEEL);
+                    }
+                    if (tick===12) pointer.notify_absolute_motion(now,520,490);
+                    return GLib.SOURCE_CONTINUE;
+                }
                 switch (tick) {
                     case 1: pointer.notify_absolute_motion(now,x+(back?72:0),y+(back?36:0)); break;
                     case 2: pointer.notify_button(now,1,Clutter.ButtonState.PRESSED); break;

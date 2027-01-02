@@ -40,6 +40,8 @@ edge_grip=left=="selector" and env.get("FLYPIN_GNOME_SEAM_GRIP")=="1"
 if left and (left not in ("seam","edge","selector") or not fraction):
     raise SystemExit("Expected a fractional secondary display on the left, seam, edge or selector")
 high=env.get("FLYPIN_GNOME_175")=="1"
+zoom_series=env.get("FLYPIN_GNOME_ZOOM_SERIES")=="1"
+if zoom_series and not edge_grip: raise SystemExit("Expected secondary pin zoom fixture")
 if high and not edge_grip: raise SystemExit("Expected left-edge selector")
 secondary=(2240,1260,1.75) if high else (1600,900,1.25) if fraction or (pixel and pixel_scale=="125") else (2560,1440,2.)
 if mixed and (not real or case!="select" or env.get("FLYPIN_GNOME_SEAM")!="1" or no_file):
@@ -352,7 +354,8 @@ def check_screenshot():
         # 288x144 logical pixels, inset 12, anchored at bottom right.
         with Image.open(root/"grip.png") as screen:
             assert screen.size==(2880*factor,1000*factor)
-            small=screen.crop(tuple(round(v*factor) for v in (72,284,360,428))).convert("RGB")
+            small_box=(48,264,336,408) if zoom_series else (72,284,360,428)
+            small=screen.crop(tuple(round(v*factor) for v in small_box)).convert("RGB")
         small.save(result/"shrunk-crop.png")
         spots=[(40,40),(100,51),(160,65),(300,100),(312,145),(230,90)]
         spots=[(round(x*factor/1.25),round(y*factor/1.25)) for x,y in spots]
@@ -520,7 +523,7 @@ per-window=false
                             assert (root/"grip.png").exists(),"Missing compositor grip screenshot"
                             observed=tuple(map(int,(root/"grip-rect").read_text().split()))
                             x,y,w,h=target
-                            expected=(x+72,y+36,w-72,h-36)
+                            expected=(x+48,y+16,w-72,h-36) if zoom_series else (x+72,y+36,w-72,h-36)
                             print(f"::notice title=GNOME mixed grip::{observed} expected={expected} original={target}")
                             assert observed==expected,(observed,expected)
                             if edge_grip:
@@ -534,7 +537,8 @@ per-window=false
                                 corners=[(a+c,b+d) for a,b,c,d in frames]
                                 (result/"grip.json").write_text(json.dumps(dict(frames=frames,bottom_right=corners)))
                                 print(f"::notice title=GNOME left grip::{frames} bottom right={corners}")
-                                assert restored==target and corners==[(372,440)]*3,frames
+                                expected_corners=[(372,440),(348,420),(372,440)] if zoom_series else [(372,440)]*3
+                                assert restored==target and corners==expected_corners,frames
                             else:
                                 assert observed[0]<1600<observed[0]+observed[2]
                         if unplug: removable.detach(child)
