@@ -219,7 +219,7 @@ internal sealed partial class SnapTargets
         // Several separate letters can line up at all five sample points.
         // For pixel-only desktops retry a failed hit with an unbroken edge.
         if (result == null && Elements && VisualOnly)
-            result = Edges(image,point,limit,true,9,continuous:true);
+            result = Edges(image,point,limit,true,12,continuous:true);
         return result ?? native;
     }
 

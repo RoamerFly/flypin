@@ -1241,7 +1241,20 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
                     for point,lit in [((410,300),True),((550,330),True),((345,370),outer),((640,235),outer),((740,375),False)]:
                         assert (shot.getpixel(point)==reference.getpixel(point))==lit,(label,point,observed())
                     assert page_title()==before and not focus_changes,(page_title(),focus_changes)
-                for px in (400,480):
+                if chrome_case:
+                    # With only one distant edge, a click beside the panel must
+                    # neither stick to the last control nor reach the source.
+                    xd("mousemove",480,310)
+                    settle(.35)
+                    check_page("center-before-blank",False)
+                    xd("mousemove",220,310,"sleep",.35,"click",1)
+                    settle(.35)
+                    blank=snap("blank-beside-panel")
+                    assert blank.getpixel((410,300))!=reference.getpixel((410,300))
+                    assert not any(v.startswith("toolbar ") or v=="closed" for v in observed()),observed()
+                    assert page_title()==before
+                # The Chrome glyph baseline at x=434 also mimics a long border.
+                for px in ((400,480,434) if chrome_case else (400,480)):
                     xd("mousemove",px,310)
                     settle(.35)
                     check_page("button-"+str(px),False)
