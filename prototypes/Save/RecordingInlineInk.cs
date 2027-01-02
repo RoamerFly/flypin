@@ -26,12 +26,19 @@ internal sealed partial class RecordingInkBoard
     [DllImport("user32")]
     private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
 
+    [DllImport("user32")]
+    private static extern nint GetForegroundWindow();
+    [DllImport("user32")]
+    private static extern nint SetActiveWindow(nint hwnd);
+    private Window? inkController;
+
     private void KeepControllerAccessible(Window controller)
     {
         // A full-screen stroke must not activate the surface or put it in
         // front of the recording controls, even where the windows overlap.
         if (OperatingSystem.IsMacOS()) MacPointer.KeepRecordingControlsAbove(controller,this);
         if (!OperatingSystem.IsWindows()) return;
+        inkController = controller;
         var surface = TryGetPlatformHandle()?.Handle ?? 0;
         var bar = controller.TryGetPlatformHandle()?.Handle ?? 0;
         const int extended = -20, noActivate = 0x08000000;
@@ -56,8 +63,21 @@ internal sealed partial class RecordingInkBoard
             // Explicitly retain focus on the controller during a native drag.
             // WS_EX_NOACTIVATE alone did not prevent mouse activation.
             Win32Properties.AddWndProcHookCallback(this,
-                static (nint hwnd, uint message, nint wParam, nint lParam, ref bool handled) =>
+                (nint hwnd, uint message, nint wParam, nint lParam, ref bool handled) =>
                 {
+                    // Avalonia 12 calls SetFocus on mouse down even after
+                    // MA_NOACTIVATE. Restore only our own previous controller
+                    // after the native press has completed, never another app.
+                    if (message == 7 && wParam != 0 && inkController?.TryGetPlatformHandle()?.Handle == wParam)
+                    {
+                        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                        {
+                            if (drawing && IsVisible && inkController is { IsVisible: true } controller &&
+                                controller.TryGetPlatformHandle()?.Handle == wParam &&
+                                TryGetPlatformHandle()?.Handle == hwnd && GetForegroundWindow() == hwnd)
+                                SetActiveWindow(wParam);
+                        }, Avalonia.Threading.DispatcherPriority.Send);
+                    }
                     // WM_MOUSEACTIVATE and WM_POINTERACTIVATE take separate
                     // paths when Windows promotes mouse events to pointers.
                     if (message is not (0x0021 or 0x024B)) return 0;
