@@ -473,11 +473,17 @@ internal sealed partial class PinWindow
     internal async Task CheckOriginalPinMenu(CancellationToken token)
     {
         var command=effectsMenu!.Items.OfType<MenuItem>().Single(m=>m.Header?.ToString()=="原始大小");
+        void Trace(string stage) => File.AppendAllText(Path.Combine(Root,"zoom-menu.txt"),
+            $"{stage}: raster={rasterScale} window={RenderScaling} source={SnapshotSize} zoom={zoom} client={ClientSize}\n");
+        Trace("before");
         Check(command.IsEnabled && ClientSize==new Size(384,204),"GNOME original selection dimensions");
         ResizeTo(288d/SnapshotSize.Width);
         while (ClientSize!=new Size(312,168)) await Task.Delay(30,token);
+        Trace("reduced");
         command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Trace("requested");
         while (ClientSize!=new Size(384,204)) await Task.Delay(30,token);
+        Trace("restored");
         Check(Width==384 && Height==204,"GNOME original size menu restores 360x180 image and 12pt inset");
     }
 
