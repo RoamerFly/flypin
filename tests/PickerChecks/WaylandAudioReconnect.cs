@@ -18,6 +18,7 @@ internal sealed class WaylandAudioReconnect : Application
     internal static Func<Task>? BeforeWorker;
     internal static Action<System.Diagnostics.Process,string>? RejectedWorker;
     internal static bool StartupRetry { get; private set; }
+    internal static bool StartupExport { get; private set; }
     private static bool loss,x11,output,manual,quick,pipewire,pulseStop,retakeRace,mutedRetake,muteReconnect,quickPaused;
     private static bool VirtualDisplay(string home)
     {
@@ -42,8 +43,9 @@ internal sealed class WaylandAudioReconnect : Application
         mutedRetake=args is ["retake-muted" or "x11-retake-muted"];
         muteReconnect=args is ["mute-reconnect" or "x11-mute-reconnect"];
         quickPaused=args is ["quick-paused-loss"];
-        StartupRetry=args is ["x11-startup-retry" or "weston-startup-retry"];
-        x11=args is ["x11-startup-retry"] || pulseStop || retakeRace || args is ["x11-mute-reconnect" or "x11-retake-muted" or "x11-loss" or "x11-output-stop" or "x11-quick-mix-loss"];
+        StartupExport=args is ["x11-startup-export" or "weston-startup-export"];
+        StartupRetry=StartupExport || args is ["x11-startup-retry" or "weston-startup-retry"];
+        x11=args is ["x11-startup-retry" or "x11-startup-export"] || pulseStop || retakeRace || args is ["x11-mute-reconnect" or "x11-retake-muted" or "x11-loss" or "x11-output-stop" or "x11-quick-mix-loss"];
         output=args is ["output-loss" or "x11-output-stop"];
         manual=args is ["paused-loss"];
         quick=quickPaused || args is ["quick-mix-loss" or "x11-quick-mix-loss"];
@@ -290,12 +292,15 @@ public partial class SaveWindow
                 Click(refresh);
                 await Wait(()=>refresh.IsEffectivelyEnabled && start.IsEffectivelyEnabled);
                 Check(Retained() && devices.SelectedIndex==1 && devices.SelectedItem?.ToString()=="FlyPin-A1200",State());
-                Click(Field<Button>("cancel"));
-                Check(await run.WaitAsync(token)==null && launches==1 && rejected==1 && Empty() &&
-                    Visible<RecordingOptions>()==null && Visible<VideoExportDialog>()==null && !File.Exists(movie),
-                    "cancel after worker rejection must leave no take");
-                Step("done");
-                return;
+                if (!WaylandAudioReconnect.StartupExport)
+                {
+                    Click(Field<Button>("cancel"));
+                    Check(await run.WaitAsync(token)==null && launches==1 && rejected==1 && Empty() &&
+                        Visible<RecordingOptions>()==null && Visible<VideoExportDialog>()==null && !File.Exists(movie),
+                        "cancel after worker rejection must leave no take");
+                    Step("done");
+                    return;
+                }
             }
             finally
             {
@@ -350,10 +355,10 @@ public partial class SaveWindow
             Check(Labels()=="默认麦克风|FlyPin-A1200|FlyPin-M800" && devices.SelectedIndex==1 &&
                 start.IsEffectivelyEnabled && hint.Text=="同时勾选可混录两路声音，MP4 保留音轨。",State());
         }
-        Step(defaultMonitor?"Start before moving default output":defaultStream?"Start before default mic stream disconnect":output || pipewire?"Start before playback device removal":loss?"Start before live microphone removal":"explicit Start with reconnected microphone");
+        Step(WaylandAudioReconnect.StartupExport?"start from restored second dialog":defaultMonitor?"Start before moving default output":defaultStream?"Start before default mic stream disconnect":output || pipewire?"Start before playback device removal":loss?"Start before live microphone removal":"explicit Start with reconnected microphone");
         Click(start);
         await Wait(()=>quickPaused ? PauseSharedScreen!=null && Controller()==null && video.Reads>=3 : Controller()!=null);
-        var expectedAudio=defaultStream?new RecordingAudioSelection():output?new RecordingAudioSelection("tone1200",null):new RecordingAudioSelection(quick || pipewire || mutedRetake?"tone1600":null,"flypin_selected");
+        var expectedAudio=defaultStream?new RecordingAudioSelection():output?new RecordingAudioSelection("tone1200",null):new RecordingAudioSelection(quick || pipewire || mutedRetake || WaylandAudioReconnect.StartupExport?"tone1600":null,"flypin_selected");
         Check(!dialog.IsVisible && dialog.Audio==expectedAudio,"wrong named ID");
         var bar=Controller()!;
         bool Recording()=>bar.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Name=="recordingStatus" &&
@@ -455,13 +460,18 @@ public partial class SaveWindow
             if (loss)
             {
                 var clips=SealedClips(count);
+                if (WaylandAudioReconnect.StartupExport)
+                {
+                    first=clips.Single();
+                    digest=Hash(first);
+                }
                 Check(clips.Length==count && clips[0]==first && Hash(clips[0])==digest,"first clip changed");
                 var lengths=clips.Select(path=>int.Parse(Path.GetFileNameWithoutExtension(path).Split('-')[2]));
                 File.WriteAllText("segments.txt",string.Join(" ",lengths));
                 if (count==1 || pipewire || mutedRetake)
                 {
                     Check(editor.Title=="剪辑录屏" && editor.ClientSize.Width>0 && !bar.IsVisible,"missing clip editor");
-                    Step(mutedRetake?"inspect muted and unmuted replacement clips":retakeRace?"inspect original after failed retake":pipewire?"inspect two sealed PipeWire clips":pulseStop?"inspect sealed clip with Pulse offline":
+                    Step(WaylandAudioReconnect.StartupExport?"inspect single mixed clip after startup retry":mutedRetake?"inspect muted and unmuted replacement clips":retakeRace?"inspect original after failed retake":pipewire?"inspect two sealed PipeWire clips":pulseStop?"inspect sealed clip with Pulse offline":
                         "inspect single sealed clip in editor without reconnecting playback");
                     File.WriteAllText("editing","");
                     await Wait(()=>File.Exists(pipewire?"clips-checked":"verified"));
@@ -471,6 +481,18 @@ public partial class SaveWindow
             }
             await editor.Export(movie);
             Check(await run.WaitAsync(token)==movie && File.Exists(movie) && Empty(),"export or cleanup");
+        }
+        if (WaylandAudioReconnect.StartupExport)
+        {
+            Step("inspect restored live mix");
+            File.WriteAllText("recording","");
+            await Wait(()=>File.Exists("stop-ready"));
+            Check(Recording() && Controller()==bar && dialog.Audio==expectedAudio &&
+                bar.GetVisualDescendants().OfType<Button>().Any(b=>b.Name=="stop" && b.IsEffectivelyEnabled &&
+                    b.Content as string=="停止并剪辑"),"restored inputs did not keep recording");
+            await StopAndExport(1);
+            Step("done");
+            return;
         }
         if (loss)
         {

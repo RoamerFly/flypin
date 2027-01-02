@@ -203,7 +203,8 @@ def seat(stack,out,loss,x11,output,manual,quick):
     muted_retake=sys.argv[-1] in ("retake-muted","x11-retake-muted")
     quick_paused=sys.argv[-1]=="quick-paused-loss"
     mute_reconnect=sys.argv[-1] in ("mute-reconnect","x11-mute-reconnect")
-    startup_retry=sys.argv[-1] in ("x11-startup-retry","weston-startup-retry")
+    startup_export=sys.argv[-1] in ("x11-startup-export","weston-startup-export")
+    startup_retry=startup_export or sys.argv[-1] in ("x11-startup-retry","weston-startup-retry")
     mixed=quick or muted_retake or startup_retry
     retake_default=os.getenv("FLYPIN_RETAKE_DEFAULT")=="1"
     modal_loss=os.getenv("FLYPIN_MODAL_DEFAULT")=="1"
@@ -395,8 +396,16 @@ def seat(stack,out,loss,x11,output,manual,quick):
         if not default_stream: active.append(monitor)
         sinks=sorted(s["index"] for s in json.loads(ctl("-f","json","list","sinks")))
         assert len(sinks)==3
+    def start_players():
+        for hz in ((800,1200,1600) if mixed and not follow else (800,1200)):
+            wave=array.array("h",(round(8400*math.sin(math.tau*hz*n/48000)) for n in range(48000//hz)))
+            raw=home/f"{hz}.raw"
+            raw.write_bytes(wave.tobytes()*hz*60)
+            players.append(play(hz))
+        time.sleep(.7)
+
     if startup_retry:
-        assert not default_stream and not output and x11==(sys.argv[-1]=="x11-startup-retry")
+        assert not default_stream and not output and x11==sys.argv[-1].startswith("x11-")
         app=launch("app","./FlyPin.Save",sys.argv[-1])
         wait(Path("selected").is_file,"first dialog closed after successful device checks",18)
         def empty():
@@ -416,6 +425,46 @@ def seat(stack,out,loss,x11,output,manual,quick):
         restored=sources()
         assert restored[default_source]==initial[default_source] and restored[selected_source][1]=="FlyPin-A1200"
         assert restored[selected_source][0]!=initial[selected_source][0]
+        if startup_export:
+            start_players()
+            assert playback()==sinks and not routes()
+            Path("restored").touch()
+            wait(Path("recording").is_file,"explicit Start in second dialog",18)
+            expected=sorted([restored[selected_source][0],monitor])
+            wait(lambda:sorted(routes())==expected,"reconnected mic and named system playback")
+            deadline=time.monotonic()+1.8
+            while time.monotonic()<deadline:
+                assert sorted(routes())==expected and playback()==sinks and app.poll() is None
+                time.sleep(.1)
+            root=Path("env/temp")
+            assert len(list(root.glob(".FlyPin-*/pending-*.part.mkv")))==1
+            Path("stop-ready").touch()
+            wait(Path("editing").is_file,"Stop and edit with one recovered recording",18)
+            assert not routes() and sources()==restored and not Path("named.mp4").exists()
+            clip,=root.glob(".FlyPin-*/clip-*.mkv")
+            frames=int(Path("segments.txt").read_text())
+            assert frames==int(clip.stem.split("-")[2])
+            def verify_mix(movie):
+                count,pcm=decode_samples(movie)
+                assert count==frames
+                peak=check_colors(movie,count,count)
+                amplitudes=levels(pcm,count,(800,1200,1600))
+                assert amplitudes[0][1]<300 and min(amplitudes[1][0],amplitudes[2][0])>1000,amplitudes
+                return count,len(pcm),peak,amplitudes
+            raw_report=verify_mix(shutil.copy2(clip,out/clip.name))
+            Path("verified").touch()
+            assert app.wait(timeout=24)==0 and Path("step.txt").read_text()=="done"
+            assert not routes() and not list(Path.cwd().rglob(".FlyPin-*")) and sources()==restored
+            assert all(p.poll() is None for p in players)
+            mp4_report=verify_mix(shutil.copy2("named.mp4",out/"named.mp4"))
+            source="Xvfb x11grab" if x11 else "Weston synthetic shared frames"
+            text=(f"{source}, private Pulse, routed UI. {reply}. Restored mic at index 2 to 1, "
+                  f"explicit Start, sources {expected}, Stop and edit, export, cleanup. "
+                  f"320x128 12fps, 48 kHz. Frames, samples, all-blue pixel peak, 800/1200/1600 Hz ranges: "
+                  f"MKV {raw_report}, MP4 {mp4_report}.")
+            (out/"result.txt").write_text(text+"\n")
+            print(f"::notice title={platform} F09-07 startup export::"+text)
+            return
         Path("restored").touch()
         assert app.wait(timeout=18)==0 and Path("step.txt").read_text()=="done"
         empty()
@@ -426,12 +475,7 @@ def seat(stack,out,loss,x11,output,manual,quick):
         (out/"result.txt").write_text(text+"\n")
         print(f"::notice title={platform} F09-07 startup retry::"+text)
         return
-    for hz in ((800,1200,1600) if mixed and not follow else (800,1200)):
-        wave=array.array("h",(round(8400*math.sin(math.tau*hz*n/48000)) for n in range(48000//hz)))
-        raw=home/f"{hz}.raw"
-        raw.write_bytes(wave.tobytes()*hz*60)
-        players.append(play(hz))
-    time.sleep(.7)
+    start_players()
     app=launch("app","./FlyPin.Save",*([sys.argv[-1]] if loss else []))
     wait(Path("selected").is_file,"select named "+kind,18)
     if loss:
@@ -1033,11 +1077,11 @@ if __name__=="__main__":
     if not (__debug__ and sys.platform=="linux" and os.geteuid() and os.getenv("RUNNER_ENVIRONMENT")=="github-hosted"
             and os.getenv("GITHUB_ACTIONS")=="true"):
         sys.exit("Requires a disposable GitHub-hosted Linux runner")
-    x11=sys.argv[-1] in ("x11-startup-retry","x11-mute-reconnect","x11-retake-muted","x11-loss","x11-output-stop","x11-quick-mix-loss","x11-pulse-stop","retake-audio-race")
+    x11=sys.argv[-1] in ("x11-startup-export","x11-startup-retry","x11-mute-reconnect","x11-retake-muted","x11-loss","x11-output-stop","x11-quick-mix-loss","x11-pulse-stop","retake-audio-race")
     output=sys.argv[-1] in ("output-loss","x11-output-stop")
     manual=sys.argv[-1]=="paused-loss"
     quick=sys.argv[-1] in ("quick-paused-loss","quick-mix-loss","x11-quick-mix-loss")
-    loss=x11 or output or manual or quick or sys.argv[-1] in ("loss","retake-muted","mute-reconnect","weston-startup-retry")
+    loss=x11 or output or manual or quick or sys.argv[-1] in ("loss","retake-muted","mute-reconnect","weston-startup-retry","weston-startup-export")
     try:
         if len(sys.argv)==2+int(loss):
             supervise(Path(sys.argv[1]).resolve(strict=True),loss,x11)
