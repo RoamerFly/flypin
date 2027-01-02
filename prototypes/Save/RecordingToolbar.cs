@@ -1544,9 +1544,13 @@ internal static class RecordingToolbar
             // timeline. Keep the separate board and its pending gesture alive.
             if (!changeMic || cast == null || monitor)
                 ink.Transition(true, recording);
-            inline?.Suspend(true);
             try
             {
+                // The recorder sees desktop ink before RECORDING is acknowledged
+                // and until PAUSED. Disable drawing without removing committed
+                // strokes from these frames. Shared monitors use a separate track.
+                inline?.Suspend(true,keepMarks: cast == null && !layoutLost && !restart && !discard &&
+                    (recording || !done) && !windowsPattern && !RecordingHost.Fixture);
                 if (restart || discard) { await ConfirmChange(discard); return; }
                 if (changeMic)
                 {
@@ -1566,6 +1570,7 @@ internal static class RecordingToolbar
                 else status.Text = "正在处理录制片段…";
                 interrupted |= !recording && (encoderLost || layoutInterrupted || (resized || ShareEnded()) && clock.SealedCount > 0) && fastPath != null;
                 if (!done && !interrupted) return;
+                inline?.Suspend(true);
                 if (child == null && !pausedForInput) { completed.TrySetResult(null); return; }
                 await FinishAndReport(interrupted);
             }

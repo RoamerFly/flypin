@@ -280,12 +280,18 @@ internal sealed class RecordingInlineInk : IDisposable
     internal bool ShowLiveCue(PixelPoint? point, bool right, string? command) =>
         !blocked && overlay.ShowLiveCue(bar,point,right,command);
 
-    internal void Suspend(bool value)
+    internal void Suspend(bool value, bool keepMarks = false)
     {
         blocked = value;
         Panel.IsEnabled = !value;
         if (!value) Refresh();
-        else { overlay.ClearLiveCues(); overlay.Hide(); }
+        else
+        {
+            overlay.ClearLiveCues();
+            if (!keepMarks || !overlay.HasMarks || !overlay.IsVisible) overlay.Hide();
+            else if (overlay.IsHitTestVisible)
+                overlay.SelectInline(bar,null,colors[shade],widths[line]);
+        }
     }
 
     public void Dispose()

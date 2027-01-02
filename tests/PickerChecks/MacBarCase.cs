@@ -587,6 +587,7 @@ public partial class SaveWindow
             }
             Task ClickTool(string caption)=>ClickNative(bar ?? throw new IOException("No toolbar"),
                 ButtonFor(caption) ?? throw new IOException("Missing "+caption),caption,true);
+            int hiddenAfterUndo=0;
             async Task DrawRetinaMarks(RecordingInkBoard layer)
             {
                 Check(layer.RenderScaling==2 && MacPointer.BarBacking(layer)==2 &&
@@ -643,6 +644,9 @@ public partial class SaveWindow
                 await ClickNative(bar!,ButtonFor("撤销")!,"撤销",false);
                 await Until(()=>layer.CanRedo && layer.HasMarks,"undo pen, retain arrow");
                 await Inspect(false);
+                layer.PropertyChanged+=(_,change)=>{
+                    if (change.Property==IsVisibleProperty && !layer.IsVisible) hiddenAfterUndo++;
+                };
             }
             async Task MoveController(Window host)
             {
@@ -1258,6 +1262,7 @@ public partial class SaveWindow
                 if (wholeSide) MacPointer.MacBarBackdrop(page,screen,true,activate:false);
                 await Task.Delay(320,token);
             }
+            if (retinaInk) Check(hiddenAfterUndo==0,$"committed marks hidden {hiddenAfterUndo} times before stop");
             if (wholeSide) MacPointer.MacBarBackdrop(page,screen,false);
             if (narrow || drag) await ClickNative(bar!,ButtonFor("停止并剪辑")!,"停止并剪辑",false);
             else Press("停止并剪辑");
@@ -1882,7 +1887,9 @@ internal static partial class MacPointer
                 bar.Owner is Window { Title:"FlyPin · 录屏" } && bar.Title is "重新录制" or "退出录屏")) &&
             (bar.IsActive && Send(app,sel_registerName("keyWindow"))==window ||
                 drawing is { IsActive:true,IsVisible:true,IsHitTestVisible:true } &&
-                InkNumber(drawing)>0 && Send(app,sel_registerName("keyWindow"))==NativeWindow(drawing)) &&
+                MacBarIdentity(drawing)>0 &&
+                WithObject(app,sel_registerName("windowWithWindowNumber:"),MacBarIdentity(drawing))==NativeWindow(drawing) &&
+                Send(app,sel_registerName("keyWindow"))==NativeWindow(drawing)) &&
             number>0 && ScrollWindowAt(point)==number;
     }
 
