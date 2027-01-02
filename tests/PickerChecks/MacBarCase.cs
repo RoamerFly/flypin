@@ -641,9 +641,16 @@ public partial class SaveWindow
                 await ClickTool("画笔");
                 await DragAt(30);
                 await Inspect(true);
-                await ClickNative(bar!,ButtonFor("撤销")!,"撤销",false);
+                Window KeyTarget()=>layer.IsActive ? layer : bar ?? throw new IOException("No toolbar");
+                var target=KeyTarget();
+                Trace($"Retina Cmd+Z after native drag, key window={(target==layer ? "ink" : "bar")}");
+                MacPointer.MacBarUndo(target);
                 await Until(()=>layer.CanRedo && layer.HasMarks,"undo pen, retain arrow");
                 await Inspect(false);
+                MacPointer.MacBarEscape(KeyTarget());
+                await Until(()=>!layer.IsHitTestVisible && layer.HasMarks && layer.CanRedo &&
+                    ButtonFor("操作桌面")?.Classes.Contains("accent")==true && ButtonFor("继续")!=null,
+                    "Retina Escape returns to desktop while paused with arrow and redo intact");
                 layer.PropertyChanged+=(_,change)=>{
                     if (change.Property==IsVisibleProperty && !layer.IsVisible) hiddenAfterUndo++;
                 };
@@ -1247,7 +1254,7 @@ public partial class SaveWindow
                     Check(Visible<RecordingInkBoard>()?.MacRecordingArea==area,label+" full-size layer"+InkState());
                     if (narrow) await ClickTool("箭头");
                     if (retinaInk) await DrawRetinaMarks(Visible<RecordingInkBoard>()!);
-                    await ClickTool("操作桌面");
+                    else await ClickTool("操作桌面");
                     if (retinaInk)
                         await Until(()=>Visible<RecordingInkBoard>() is { IsHitTestVisible:false, HasMarks:true }
                             && OwnsSource(),"retained marks above original desktop");
@@ -1843,7 +1850,8 @@ internal static partial class MacPointer
 
     internal static void MacBarF8(Window page)=>PostBarKey(page,0x64,"F8");
     internal static void MacBarEscape(Window bar)=>PostBarKey(bar,0x35,"Escape");
-    private static void PostBarKey(Window page,ushort code,string key)
+    internal static void MacBarUndo(Window page)=>PostBarKey(page,0x06,"Cmd+Z",1UL<<20);
+    private static void PostBarKey(Window page,ushort code,string key,ulong modifiers=0)
     {
         var app=Send(objc_getClass("NSApplication"),sel_registerName("sharedApplication"));
         var workspace=Send(objc_getClass("NSWorkspace"),sel_registerName("sharedWorkspace"));
@@ -1859,6 +1867,7 @@ internal static partial class MacPointer
             try
             {
                 if ((BarEventFlags(evt)&0x1F0000)!=0) throw new IOException("Unexpected "+key+" modifier");
+                if (modifiers!=0) CGEventSetFlags(evt,modifiers);
                 CGEventPost(0,evt);
             }
             finally { CFRelease(evt); }
