@@ -2527,6 +2527,7 @@ jobs:
           FLYPIN_SNAP_APPS: ${{ contains(github.event.head_commit.message, '[gnome-apps]') && '1' || '0' }}
           FLYPIN_SNAP_PAGE: ${{ contains(github.event.head_commit.message, '[snap-page]') && '1' || '0' }}
           FLYPIN_SNAP_WHOLE: ${{ contains(github.event.head_commit.message, '[snap-whole]') && '1' || '0' }}
+          FLYPIN_SNAP_DUAL: ${{ contains(github.event.head_commit.message, '[snap-dual]') && '1' || '0' }}
           FLYPIN_SNAP_CHROME: ${{ contains(github.event.head_commit.message, '[snap-chrome]') && '1' || '0' }}
           FLYPIN_FROZEN_SOURCE: ${{ contains(github.event.head_commit.message, '[gnome-frozen]') && '1' || '0' }}
         run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" focus-fullscreen

@@ -268,7 +268,8 @@ def seat(name, out):
             os.environ.pop("WAYLAND_DISPLAY")
         env = gnome.profile(host,out,resident=name in RESIDENT_SCENARIOS)
         command = ["gnome-shell","--headless","--virtual-monitor=1600x1000@60"]
-        if name=="record-gnome-ink" and os.getenv("FLYPIN_GNOME_INK_SECONDARY")=="1":
+        if (name=="record-gnome-ink" and os.getenv("FLYPIN_GNOME_INK_SECONDARY")=="1" or
+            name=="focus-fullscreen" and os.getenv("FLYPIN_SNAP_DUAL")=="1"):
             command.append("--virtual-monitor=1280x720@60")
         options = sp.check_output(["gnome-shell","--help-all"],env=env,text=True,timeout=4)
         command.extend(flag for flag in ("--wayland","--no-x11") if flag in options)
@@ -503,7 +504,8 @@ def exercise(name, out, host, win):
     recording = name in RECORD_SCENARIOS
     handoff = name in RESIDENT_SCENARIOS
     headless = compositor_for(name)=="gnome"
-    secondary_ink=name=="record-gnome-ink" and os.getenv("FLYPIN_GNOME_INK_SECONDARY")=="1"
+    dual_snap=name=="focus-fullscreen" and os.getenv("FLYPIN_SNAP_DUAL")=="1"
+    dual_screen=dual_snap or name=="record-gnome-ink" and os.getenv("FLYPIN_GNOME_INK_SECONDARY")=="1"
     if headless:
         import wayland_gnome_input as gnome
         assert win is None and not host
@@ -589,7 +591,7 @@ def exercise(name, out, host, win):
         requested.append(opts["interactive"])
         if name in FOCUS_SCENARIOS or nested:
             reference = snap("source-"+str(len(requested)))
-            if secondary_ink: reference=reference.crop((0,0,1600,1000))
+            if dual_screen: reference=reference.crop((0,0,1600,1000))
             offered = reference
             if name=="refresh-size" and len(requested)>1:
                 offered = reference.crop((0,0,1200,750))
@@ -805,8 +807,8 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
             sp.run(["scrot","-o",str(capture)],env=host,timeout=4,check=True)
         with Image.open(capture) as desktop:
             if headless:
-                assert desktop.size==((2880,1000) if secondary_ink else SIZE),desktop.size
-            screen = desktop.crop((x,y,x+(2880 if secondary_ink else 1600),y+1000)).convert("RGB")
+                assert desktop.size==((2880,1000) if dual_screen else SIZE),desktop.size
+            screen = desktop.crop((x,y,x+(2880 if dual_screen else 1600),y+1000)).convert("RGB")
         capture.unlink()
         if label:
             screen.save(out/(label+".png"))
@@ -1229,6 +1231,25 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
             assert any(line.startswith("open Avalonia.Wayland ") for line in observed()), observed()
             passive = "open Avalonia.Wayland passive=True" in observed()
             assert (source_ready() if chrome_case else origin.is_active())==passive, (observed(),focus_changes)
+            if dual_snap:
+                # Even an exact primary-sized portal frame cannot establish a
+                # single fullscreen target when another output is present.
+                assert headless and not passive and not origin.is_active(),observed()
+                assert reference.size==SIZE and reference.getpixel((375,250))==(34,114,223)
+                xd("mousemove",388,266)
+                settle(.35)
+                key("F2")
+                wait(lambda:"up F2" in observed(),"dual-screen F2")
+                settle(.3)
+                shot=snap("dual-outer")
+                assert shot.size==(2880,1000) and shot.getpixel((325,335))==reference.getpixel((325,335))
+                assert shot.getpixel((915,385))!=reference.getpixel((915,385))
+                xd("click",1)
+                wait(lambda:"toolbar 310,205,185,154" in observed(),"two outputs retain visual panel")
+                key("Escape")
+                wait(lambda:"closed" in observed(),"cancel dual monitor capture")
+                assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
+                return "F01-06 GNOME 1600x1000 + 1280x720 primary frame, F2 selects 185x154 panel, never whole desktop"
             if os.getenv("FLYPIN_CHECK_PASSIVE")=="1":
                 assert passive==full and (not full or focus_changes==[]), (observed(),focus_changes)
             if snap_page or chrome_case:
