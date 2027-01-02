@@ -32,7 +32,7 @@ public partial class SaveWindow
             await CheckWindowsInventory();
             return;
         }
-        if (list.Except(all).Any(s=>s is not ("startup-retry" or "narrow-label" or "stable-label" or "renamed-label" or "audio-label" or "removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
+        if (list.Except(all).Any(s=>s is not ("startup-retry" or "endpoint-retry" or "narrow-label" or "stable-label" or "renamed-label" or "audio-label" or "removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
             !(s=="linux-camera-id" && OperatingSystem.IsLinux()) &&
             (s is not ("partial-dshow" or "scan-failed" or "compact-repaired") || !OperatingSystem.IsWindows())) || list.Distinct().Count()!=list.Length)
             throw new ArgumentException("Unknown or duplicate device-choice case");
@@ -155,6 +155,63 @@ public partial class SaveWindow
                 }
                 switch (route)
                 {
+                    case "endpoint-retry":
+                    {
+                        speaker.IsChecked=mic.IsChecked=true;
+                        var normal=notice.Text;
+                        RecordingOptions.AudioFailure Reject(string reason)
+                        {
+                            var failure=RecordingOptions.AudioFailure.AtStart(reason,options.Source)
+                                ?? throw new IOException("Unexpected audio failure code");
+                            options.ReportAudioFailure(failure);
+                            return failure;
+                        }
+                        bool Shows(RecordingOptions.AudioFailure failure)=>notice.Text==failure.Label &&
+                            ToolTip.GetTip(notice) as string==failure.Help;
+                        bool Clear()=>notice.Text==normal && ToolTip.GetTip(notice) as string==normal &&
+                            start.IsEffectivelyEnabled && options.Source==3;
+                        var failed=Reject("NO_MICROPHONE");
+                        if (!shared) output.SelectedIndex=1;
+                        else { speaker.IsChecked=false; speaker.IsChecked=true; }
+                        Check(Shows(failed),"F09-07 changing the output retains the microphone warning");
+                        await Open(input,Key.Enter);
+                        Press(input,Key.Down);
+                        await Close(input,Key.Escape,0);
+                        Check(Shows(failed),"F09-07 cancelling the endpoint menu retains the warning");
+                        await Open(input,Key.Enter);
+                        Press(input,Key.Down);
+                        await Close(input,Key.Enter,1);
+                        Check(Clear(),"F09-07 committing a named microphone clears the default microphone warning and help");
+                        failed=Reject("NO_MICROPHONE");
+                        Click("refreshDevices");
+                        await Wait(()=>refresh.IsEffectivelyEnabled && audioReads==1,"refresh selected endpoint");
+                        Check(Shows(failed) && input.SelectedIndex==1,"F09-07 same ID after refresh retains the warning");
+                        input.SelectedIndex=2;
+                        Check(Clear(),"F09-07 another same-name microphone ID clears the previous failure");
+                        if (!shared)
+                        {
+                            failed=Reject("NO_MONITOR");
+                            input.SelectedIndex=1;
+                            Check(Shows(failed),"F09-07 changing the microphone retains the output warning");
+                            output.SelectedIndex=2;
+                            Check(Clear(),"F09-07 a new output ID clears the output failure");
+                        }
+                        if (OperatingSystem.IsWindows())
+                        {
+                            Reject("NO_WINDOWS_AUDIO");
+                            input.SelectedIndex=0;
+                            Check(Clear(),"F09-07 changing the mix clears the previous Windows route failure");
+                        }
+                        failed=Reject("MIC_ACCESS_DENIED");
+                        input.SelectedIndex=input.SelectedIndex==2 ? 1 : 2;
+                        Check(Shows(failed),"F09-07 changing microphone keeps permission denial");
+                        failed=Reject("NO_AUDIO_SERVICE");
+                        input.SelectedIndex=0;
+                        Check(Shows(failed),"F09-07 changing microphone keeps audio service failure");
+                        Click("cancel");
+                        if (await modal.WaitAsync(stop.Token)) throw new IOException("Cancelled retry accepted");
+                        break;
+                    }
                     case "startup-retry":
                     {
                         speaker.IsChecked=mic.IsChecked=true;

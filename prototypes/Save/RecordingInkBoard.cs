@@ -141,14 +141,14 @@ internal sealed partial class RecordingInkBoard : Window
         Refresh();
         KeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape)
+            if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None)
             {
                 if (pointer != null) CancelStroke();
                 else if (nextClick.HasValue) SelectClick(null);
                 else Close();
             }
-            else if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0 && e.Key is Key.Z or Key.Y)
-                History(e.Key == Key.Y || e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            else if (TryHistoryKey(e, out bool redo))
+                History(redo);
             else
             {
                 // Only unconsumed canvas keys may reach the recorded hints.
@@ -159,6 +159,16 @@ internal sealed partial class RecordingInkBoard : Window
         };
         Closing += (_, _) => CancelGesture();
         Closed += (_, _) => Replace(backdrop, null);
+    }
+
+    internal static bool TryHistoryKey(KeyEventArgs e, out bool redo)
+    {
+        // Ctrl+Alt may be AltGr. Never cancel a stroke on a text chord.
+        bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        redo = e.Key == Key.Y || shift;
+        if (e.Key != Key.Z && (e.Key != Key.Y || shift)) return false;
+        var modifier = e.KeyModifiers & ~KeyModifiers.Shift;
+        return modifier == KeyModifiers.Control || (OperatingSystem.IsMacOS() && modifier == KeyModifiers.Meta);
     }
 
     private WrapPanel Toolbar()

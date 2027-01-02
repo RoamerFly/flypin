@@ -537,7 +537,7 @@ internal sealed class RecordingOptions : Window
         if (IsVisible && refresh.IsEnabled) refresh.Focus();
     }
 
-    internal sealed record AudioFailure(int Sources, string Label, string Help)
+    internal sealed record AudioFailure(int Sources, string Label, string Help, bool DeviceSpecific = false)
     {
         internal static AudioFailure? Permission(string? reply) => reply switch
         {
@@ -551,17 +551,19 @@ internal sealed class RecordingOptions : Window
 
         internal static AudioFailure? AtStart(string reason, int sources) => reason switch
         {
-            "NO_MICROPHONE" => new(2,"麦克风打开失败","请检查输入设备，选择其他麦克风或取消勾选麦克风。"),
-            "NO_MONITOR" => new(1,"系统声音打开失败","请检查播放设备，选择其他输出或取消勾选系统声音。"),
-            "NO_WINDOWS_AUDIO" => new(sources,"音源打开失败","请检查播放设备和麦克风，或关闭有问题的音源再试。"),
+            "NO_MICROPHONE" => new(2,"麦克风打开失败","请检查输入设备，选择其他麦克风或取消勾选麦克风。",true),
+            "NO_MONITOR" => new(1,"系统声音打开失败","请检查播放设备，选择其他输出或取消勾选系统声音。",true),
+            "NO_WINDOWS_AUDIO" => new(sources,"音源打开失败","请检查播放设备和麦克风，或关闭有问题的音源再试。",true),
             "NO_AUDIO_SERVICE" => new(sources,"音频服务不可用","请检查 PipeWire 或 PulseAudio，刷新设备或取消录音。"),
             _ => Permission(reason)
         };
     }
 
     private AudioFailure? openFailure;
+    private RecordingAudioSelection failedSelection = new();
     internal void ReportAudioFailure(AudioFailure failure)
     {
+        failedSelection = SoundSelection();
         openFailure = failure;
         UpdateDevices();
     }
@@ -612,7 +614,16 @@ internal sealed class RecordingOptions : Window
             if (cameraProblem==CameraDevices.MissingStableIdException.Notice) warnings.Insert(0,cameraProblem);
             else warnings.Add(cameraProblem);
         }
-        if (openFailure != null && (Source & openFailure.Sources) != openFailure.Sources) openFailure = null;
+        if (openFailure is { } failure)
+        {
+            // A device open error belongs to the rejected route. A refresh can
+            // reorder or rename endpoints without changing that route.
+            var current = SoundSelection();
+            if ((Source & failure.Sources) != failure.Sources ||
+                failure.DeviceSpecific && ((failure.Sources & 1) != 0 && current.Output != failedSelection.Output ||
+                                           (failure.Sources & 2) != 0 && current.Mic != failedSelection.Mic))
+                openFailure = null;
+        }
         if (warnings.Count==0 && openFailure != null)
         {
             Notice(openFailure.Label);

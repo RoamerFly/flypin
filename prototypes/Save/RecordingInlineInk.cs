@@ -311,9 +311,9 @@ internal sealed class RecordingInlineInk : IDisposable
     private void Keys(object? sender, KeyEventArgs e)
     {
         if (blocked) return;
-        if (e.Key == Key.Escape && selected != 0) Choose(0);
-        else if ((e.KeyModifiers & (KeyModifiers.Control|KeyModifiers.Meta)) != 0 && e.Key is Key.Z or Key.Y)
-            overlay.InlineHistory(e.Key == Key.Y || e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+        if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && selected != 0) Choose(0);
+        else if (RecordingInkBoard.TryHistoryKey(e, out bool redo))
+            overlay.InlineHistory(redo);
         else return;
         e.Handled = true;
     }

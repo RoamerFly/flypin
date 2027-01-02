@@ -146,9 +146,21 @@ def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,obs
                     settle(.1)
                     move(px+92,py+28)
                     settle(.2)
-                    snap("draft-before-escape")
+                    # AltGr may reach the board as Ctrl+Alt. A history
+                    # action would discard the draft even with an empty stack.
+                    def arrow_pixels(label):
+                        roi=np.asarray(snap(label))[py-5:py+35,px+30:px+72,:]
+                        return int(np.all(roi==(216,74,47),axis=2).sum())
+                    before=arrow_pixels("draft-before-altgr")
+                    assert before>32,("missing arrow draft",before)
+                    for chord in ("ctrl+alt+z","ctrl+alt+y"):
+                        key(chord)
+                        remaining=arrow_pixels("draft-after-"+chord)
+                        assert remaining==before,(chord,"changed arrow draft",before,remaining)
                     key("Escape")
                     settle(.2)
+                    assert arrow_pixels("draft-after-escape")==0,"Escape left draft visible"
+                    (out/"draft-keys.txt").write_text(f"Ctrl+Alt+Z/Y preserved {before} red draft pixels, Escape cleared all")
                 finally:
                     xd("mouseup",1)
                 settle(1.3)
