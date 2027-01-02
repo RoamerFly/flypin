@@ -37,8 +37,8 @@ if fraction and (pixel or not mixed): raise SystemExit("Expected a fractional mi
 left=env.get("FLYPIN_GNOME_LEFT","")
 if left=="0": left=""
 span=env.get("FLYPIN_GNOME_SPAN")=="1"
-if span and (not fraction or left or env.get("FLYPIN_GNOME_SEAM_GRIP")=="1"):
-    raise SystemExit("Expected a right-hand 125% display for an in-place cross-monitor drag")
+if span and (not fraction or left not in ("","seam") or env.get("FLYPIN_GNOME_SEAM_GRIP")=="1"):
+    raise SystemExit("Expected a 125% display for an in-place cross-monitor drag")
 edge_grip=left=="selector" and env.get("FLYPIN_GNOME_SEAM_GRIP")=="1"
 if left and (left not in ("seam","edge","selector") or not fraction):
     raise SystemExit("Expected a fractional secondary display on the left, seam, edge or selector")
@@ -337,10 +337,12 @@ def check_screenshot():
         points=[(event["x"],event["y"]) for event in trace[1:6]]
         # The seam is x=1600. Read back the press, both motion events
         # while held and the release on the other output.
-        assert points==[(1440,248),(1440,248),(1580,330),(1800,428),(1800,428)],trace
+        expected=[(1440,428),(1440,428),(1300,330),(1080,248),(1080,248)] if left else [
+            (1440,248),(1440,248),(1580,330),(1800,428),(1800,428)]
+        assert points==expected and [bool(t["modifiers"]&256) for t in trace[1:6]]==[False,True,True,True,False],trace
         assert "native screenshot Ctrl+T opens only one pin" in (root/"checks.txt").read_text()
         assert (root/"selection.png").is_file()
-        print(f"::notice title=GNOME F01-03::in-place 2880x1000 drag across x=1600: {points}, Ctrl+T")
+        print(f"::notice title=GNOME F01-03::in-place 2880x1000 drag across x={1280 if left else 1600}: {points}, Ctrl+T")
     if left:
         bounds=(1080,248,1440,428) if left=="seam" else (36,248,396,428)
         if edge_grip: bounds=(0,248,360,428)

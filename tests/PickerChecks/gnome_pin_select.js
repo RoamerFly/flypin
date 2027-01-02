@@ -201,7 +201,8 @@ export default class Selection extends Extension {
                     trace.push({step,x,y,modifiers,frame:[r.x,r.y,r.width,r.height]});
                     GLib.file_set_contents(parent+'/selector.json',JSON.stringify(trace));
                     if (step===0 || step===2 || step===3) {
-                        const [a,b]=step===0?[1440,248]:step===2?[1580,330]:[1800,428];
+                        const [a,b]=reversed ? (step===0?[1440,428]:step===2?[1300,330]:[1080,248])
+                            : (step===0?[1440,248]:step===2?[1580,330]:[1800,428]);
                         pointer.notify_absolute_motion(now,a,b);
                         step++;
                         return GLib.SOURCE_CONTINUE;
