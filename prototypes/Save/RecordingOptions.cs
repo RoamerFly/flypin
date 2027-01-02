@@ -226,7 +226,13 @@ internal sealed class RecordingOptions : Window
                 var selected = SoundSelection();
                 if (selected.Output!=null || selected.Mic!=null)
                 {
-                    var current = await audioDevices();
+                    RecordingAudioDevice[] current;
+                    try { current = await audioDevices(); }
+                    catch (Exception error)
+                    {
+                        if (IsVisible) ReportAudioQueryFailure(error.Message);
+                        return;
+                    }
                     if (!IsVisible) return;
                     audioProblem = null;
                     if (!selected.Matches(current))
@@ -238,7 +244,17 @@ internal sealed class RecordingOptions : Window
                 }
                 if (Camera is string id)
                 {
-                    var connected = await ReadCameraChoices();
+                    Dictionary<string,string> connected;
+                    try { connected = await ReadCameraChoices(); }
+                    catch (Exception error)
+                    {
+                        if (!IsVisible) return;
+                        // Preserve the latest preflight result across unrelated
+                        // changes, without treating a failed query as removal.
+                        cameraProblem=error.Message;
+                        UpdateDevices();
+                        return;
+                    }
                     if (!IsVisible) return;
                     if (!connected.ContainsKey(id))
                     {

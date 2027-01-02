@@ -3335,7 +3335,7 @@ jobs:
             contains(github.event.head_commit.message, '[camera-linux-id]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-choice","wayland":"device-choice"}]' ||
             contains(github.event.head_commit.message, '[record-question]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"record-question"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"record-question"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"record-question","wayland":"record-question"}]' ||
             contains(github.event.head_commit.message, '[renamed-label]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"device-choice transfer-privacy"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"device-choice transfer-privacy"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-choice transfer-privacy","wayland":"device-choice transfer-privacy"}]' ||
-            (contains(github.event.head_commit.message, '[startup-retry]') || contains(github.event.head_commit.message, '[endpoint-retry]')) && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"device-choice"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"device-choice"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-choice","wayland":"device-choice"}]' ||
+            (contains(github.event.head_commit.message, '[startup-retry]') || contains(github.event.head_commit.message, '[endpoint-retry]') || contains(github.event.head_commit.message, '[camera-start-retry]')) && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"device-choice"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"device-choice"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-choice","wayland":"device-choice"}]' ||
             contains(github.event.head_commit.message, '[device-rescan]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"device-choice"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"device-choice"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-choice","wayland":"device-choice"}]' ||
             contains(github.event.head_commit.message, '[camera-open-mac]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[retake-arm15]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-retake"}]' ||
@@ -3412,6 +3412,9 @@ jobs:
       - name: Check endpoint-specific failure recovery on selection change
         if: contains(github.event.head_commit.message, '[endpoint-retry]')
         run: echo "FLYPIN_DEVICE_CHOICE=endpoint-retry" >> "$GITHUB_ENV"
+      - name: Check failed camera and audio preflight recovery
+        if: contains(github.event.head_commit.message, '[camera-start-retry]')
+        run: echo "FLYPIN_DEVICE_CHOICE=camera-start-retry" >> "$GITHUB_ENV"
       - name: Check only a failed rescan after removal
         if: contains(github.event.head_commit.message, '[device-rescan]')
         run: echo "FLYPIN_DEVICE_CHOICE=${{ contains(github.event.head_commit.message, '[narrow-label]') && 'narrow-label' || contains(github.event.head_commit.message, '[stable-label]') && 'stable-label' || contains(github.event.head_commit.message, '[audio-label]') && 'audio-label' || 'removed-scan-failed' }}" >> "$GITHUB_ENV"

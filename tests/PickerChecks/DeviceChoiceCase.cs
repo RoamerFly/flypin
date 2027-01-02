@@ -32,7 +32,7 @@ public partial class SaveWindow
             await CheckWindowsInventory();
             return;
         }
-        if (list.Except(all).Any(s=>s is not ("startup-retry" or "endpoint-retry" or "narrow-label" or "stable-label" or "renamed-label" or "audio-label" or "removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
+        if (list.Except(all).Any(s=>s is not ("startup-retry" or "endpoint-retry" or "camera-start-retry" or "narrow-label" or "stable-label" or "renamed-label" or "audio-label" or "removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
             !(s=="linux-camera-id" && OperatingSystem.IsLinux()) &&
             (s is not ("partial-dshow" or "scan-failed" or "compact-repaired") || !OperatingSystem.IsWindows())) || list.Distinct().Count()!=list.Length)
             throw new ArgumentException("Unknown or duplicate device-choice case");
@@ -56,6 +56,7 @@ public partial class SaveWindow
             var delayed=new TaskCompletionSource<Dictionary<string,string>>();
             int audioReads=0, videoReads=0;
             bool audioFailed=false, videoFailed=false;
+            string? cameraFailure=null;
             string? mockDev=null;
             Task<RecordingAudioDevice[]> ReadAudio()
             {
@@ -67,6 +68,7 @@ public partial class SaveWindow
             Task<Dictionary<string,string>> ReadVideo()
             {
                 videoReads++;
+                if (cameraFailure!=null) return Task.FromException<Dictionary<string,string>>(new IOException(cameraFailure));
                 if (route=="pending") return delayed.Task;
                 if (route=="linux-camera-id" && videoFailed)
                 {
@@ -155,6 +157,50 @@ public partial class SaveWindow
                 }
                 switch (route)
                 {
+                    case "camera-start-retry":
+                    {
+                        await LoadVideo();
+                        corner.SelectedIndex=2;
+                        mic.IsChecked=true;
+                        input.SelectedIndex=2;
+                        var normal=notice.Text;
+                        bool Ready()=>options.IsVisible && !modal.IsCompleted && start.IsEffectivelyEnabled &&
+                            options.Camera=="cam-b" && corner.IsEnabled && options.Corner==2 && input.SelectedIndex==2;
+                        bool Shows(string? value)=>notice.Text==value && ToolTip.GetTip(notice) as string==value;
+                        audioFailed=true;
+                        Click("start");
+                        await Wait(()=>audioReads==1 && Ready(),"audio preflight failed before video");
+                        camera.SelectedIndex=1;
+                        camera.SelectedIndex=2;
+                        Check(Ready() && Shows(audioRetry) && videoReads==1,
+                            "F09-07 a camera change retains the named audio preflight failure");
+                        audioFailed=false;
+                        foreach (var warning in new[]{"摄像头访问被拒绝，请在系统设置中允许后刷新设备。","系统限制了摄像头访问，可关闭摄像头继续录屏。"})
+                        {
+                            cameraFailure=warning;
+                            int before=videoReads;
+                            Click("start");
+                            await Wait(()=>videoReads==before+1 && Ready(),"video preflight returned");
+                            speaker.IsChecked=true;
+                            speaker.IsChecked=false;
+                            Check(Ready() && Shows(warning),
+                                "F09-08 latest preflight warning retained after audio changes: "+warning);
+                        }
+                        cameraFailure=null;
+                        Click("refreshDevices");
+                        await Wait(()=>videoReads==4 && refresh.IsEffectivelyEnabled,"camera reconnected");
+                        Check(Ready() && Shows(normal),"F09-08 refresh clears warnings and retains the camera ID and corner");
+                        cameraFailure=videoRetry;
+                        Click("start");
+                        await Wait(()=>videoReads==5 && Ready(),"final camera preflight failed");
+                        camera.SelectedIndex=0;
+                        Check(options.Camera==null && !corner.IsEnabled && start.IsEffectivelyEnabled,
+                            "F09-08 disabling camera after failure permits recording");
+                        Click("start");
+                        Check(await modal.WaitAsync(stop.Token) && videoReads==5 && options.Camera==null &&
+                            options.Audio.Mic=="mic-b","F09-08 no more camera queries when accepting audio without camera");
+                        break;
+                    }
                     case "endpoint-retry":
                     {
                         speaker.IsChecked=mic.IsChecked=true;
