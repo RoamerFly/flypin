@@ -17,6 +17,8 @@ public partial class SaveWindow
         RequirePinXvfb();
         string mode = Environment.GetEnvironmentVariable("FLYPIN_X11_BAR") ?? "";
         bool narrow = mode=="narrow", compact = mode!="normal";
+        bool quickBoard = Environment.GetEnvironmentVariable("FLYPIN_X_QUICK_BOARD")=="1";
+        if (quickBoard && compact) throw new IOException("Expected origin-x-bar-normal");
         var screen = DesktopCapture.Displays(Screens,false).Areas.Single();
         if (mode is not ("normal" or "full" or "narrow") || app.MainWindow!=this || IsVisible ||
             !RecordingHost.LocalX11 || DesktopCapture.UsesPortal ||
@@ -31,7 +33,10 @@ public partial class SaveWindow
         }
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(29));
         var token = timeout.Token;
-        var area = mode=="full" ? screen : new PixelRect(50,60,narrow ? 260 : 320,128);
+        // 300 px on either side, 100 above and 250 below. The 446x192 bar
+        // fits below the crop, but no side can hold a live annotation board.
+        var area = quickBoard ? new PixelRect(300,100,1000,650) :
+            mode=="full" ? screen : new PixelRect(50,60,narrow ? 260 : 320,128);
         var movie = Path.Combine(Root,"toolbar.mp4");
         var page = new Window { Title="FlyPin Xvfb background", WindowDecorations=WindowDecorations.None,
             WindowStartupLocation=WindowStartupLocation.Manual, Position=screen.Position,
@@ -59,13 +64,15 @@ public partial class SaveWindow
             var dialog = Visible<RecordingOptions>()!;
             dialog.UpdateLayout();
             T Field<T>(string name) where T:Control => dialog.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
-            Field<CheckBox>("quick").IsChecked=false;
+            if (quickBoard) dialog.ChooseQuickPath=()=>Task.FromResult<string?>(movie);
+            Field<CheckBox>("quick").IsChecked=quickBoard;
             Field<CheckBox>("inputCues").IsChecked=false;
             var notice=Field<TextBlock>("deviceNotice").Text ?? "";
             Check(dialog.Source==0 && dialog.Camera==null && Field<Button>("start").IsEffectivelyEnabled,
                 $"F09-09 {mode} silent start {screen} {notice}");
             Field<Button>("start").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Until(()=> (bar=app.Windows.FirstOrDefault(w=>w.Title=="FlyPin · 录屏"))!=null,"controller");
+            string title=quickBoard ? "FlyPin · 快速 MP4" : "FlyPin · 录屏";
+            await Until(()=> (bar=app.Windows.FirstOrDefault(w=>w.Title==title))!=null,"controller");
             Button? ButtonFor(string caption)=>bar!.GetVisualDescendants().OfType<Button>()
                 .FirstOrDefault(b=>b.Content as string==caption && b.IsEffectivelyVisible && b.IsEffectivelyEnabled);
             void Press(string caption)
@@ -82,6 +89,63 @@ public partial class SaveWindow
                     ButtonFor(caption)!=null && ButtonFor("重录")!=null && ButtonFor("停止并剪辑")!=null &&
                     ButtonFor("画笔")!=null && ButtonFor("箭头")!=null && ButtonFor("操作桌面")!=null,
                     $"F09-09 {mode} {caption} {State()} {box}");
+            }
+            if (quickBoard)
+            {
+                const string stop="停止并保存";
+                async Task NativeClick(string caption)
+                {
+                    var button=ButtonFor(caption) ?? throw new IOException("Missing "+caption+" in "+State());
+                    var at=button.PointToScreen(new Point(button.Bounds.Width/2,button.Bounds.Height/2));
+                    if (!screen.Contains(at) || area.Contains(at)) throw new IOException("Unexpected hit point "+at);
+                    using var click=Process.Start("/usr/bin/xdotool",$"mousemove {at.X} {at.Y} sleep 0.12 click 1")!;
+                    await click.WaitForExitAsync(token);
+                    if (click.ExitCode!=0) throw new IOException("Unable to click "+caption);
+                }
+                int CheckActions(bool paused)
+                {
+                    bar!.UpdateLayout();
+                    var box=new PixelRect(bar.Position,PixelSize.FromSize(bar.ClientSize,bar.RenderScaling));
+                    var finish=ButtonFor(stop) ?? throw new IOException("Missing quick save");
+                    var toggle=bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="pause");
+                    int x=finish.PointToScreen(default).X;
+                    Check(bar.IsVisible && bar.Topmost && screen.Intersect(box)==box && box.Y>=area.Bottom &&
+                        box.Size==new PixelSize(446,192) && toggle.IsEffectivelyVisible==paused &&
+                        (!paused || ButtonFor("继续")==toggle) && x==box.X+155 && finish.Bounds.Width==150,
+                        $"F09-09 quick board {State()} bar={box} stopX={x} continue={toggle.IsEffectivelyVisible}");
+                    return x;
+                }
+                bool Running()=>State().StartsWith("录制中") && ButtonFor(stop)!=null && ButtonFor("提示…")!=null;
+                await Until(Running,"quick recording");
+                await Task.Delay(1150,token);
+                int stopX=CheckActions(false);
+                await NativeClick("提示…");
+                await Until(()=>State().StartsWith("已暂停") && Visible<RecordingInkBoard>()?.ClientSize.Width>0 &&
+                    ButtonFor("继续")!=null,"automatic pause for board");
+                page.Background=Brushes.Magenta;
+                await Task.Delay(460,token);
+                // Bare Xvfb has no window manager to handle activation requests.
+                var board=Visible<RecordingInkBoard>() ?? throw new IOException("Missing paused board");
+                var handle=board.TryGetPlatformHandle() ?? throw new IOException("Missing paused board XID");
+                using (var escape=Process.Start("/usr/bin/xdotool",$"windowfocus {handle.Handle} key Escape")!)
+                {
+                    await escape.WaitForExitAsync(token);
+                    if (escape.ExitCode!=0) throw new IOException("Board Escape failed");
+                }
+                await Until(()=>Visible<RecordingInkBoard>()==null && ButtonFor("继续")!=null,"closed board");
+                Check(State().StartsWith("已暂停") && CheckActions(true)==stopX,"F09-09 quick board paused after Escape");
+                page.Background=Brushes.Lime;
+                await Task.Delay(320,token);
+                await NativeClick("继续");
+                await Until(Running,"quick resume");
+                await Task.Delay(1150,token);
+                Check(CheckActions(false)==stopX,"F09-09 quick board resumed without moving Stop");
+                await NativeClick(stop);
+                await Until(()=>run.IsCompleted || Visible<VideoExportDialog>()!=null,"quick save");
+                Check(run.IsCompleted && await run.WaitAsync(token)==movie && File.Exists(movie) && recordingPause==null,
+                    "F09-09 quick board direct MP4 without editor");
+                await VerifyBarPixels(movie,"quick-board",area,token);
+                return;
             }
             for (int pass=0;pass<2;pass++)
             {

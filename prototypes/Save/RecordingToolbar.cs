@@ -344,15 +344,22 @@ internal static class RecordingToolbar
             tips.Text = message;
             ToolTip.SetTip(tips,message);
         }
+        void ArrangeActions(bool paused)
+        {
+            // Fast MP4 normally has only Stop. When the separate ink board
+            // requires a pause, reserve room for Continue without moving Stop.
+            bool fast = fastPath != null;
+            toggle.IsVisible = !fast || compact || paused;
+            finish.Margin = new(fast ? (toggle.IsVisible ? 72 : 152) : 4,0,0,0);
+        }
         void SetMode()
         {
             bool fast = fastPath != null;
             bar.Title = fast ? "FlyPin · 快速 MP4" : "FlyPin · 录屏";
-            toggle.IsVisible = !fast || compact;
+            ArrangeActions(false);
             retake.IsVisible = !fast;
             finish.Content = fast ? "停止并保存" : "停止并剪辑";
             finish.Width = fast ? 150 : 138;
-            finish.Margin = new(fast ? (compact ? 72 : 152) : 4,0,0,0);
             Hint(fast ? "快速 MP4 · " + Path.GetFileName(fastPath) : compact ? pauseHint :
                 cast != null ? "点“标注”打开实时标注画布" : "按 Esc 返回操作桌面");
         }
@@ -1144,6 +1151,7 @@ internal static class RecordingToolbar
             recording = true;
             layoutInterrupted |= layoutLost;
             retake.IsVisible = fastPath == null;
+            ArrangeActions(false);
             toggle.Content = "暂停";
             Display();
             timer.Start();
@@ -1275,6 +1283,7 @@ internal static class RecordingToolbar
             }
             if (layoutLost) windowsControls?.RecoverPosition(bar,true);
             toggle.Content = "继续";
+            ArrangeActions(true);
             if (pausedForInput) UpdateAudio();
             Display();
         }

@@ -40,6 +40,9 @@ public partial class SaveWindow
         bool withMic=micLoss || encoderAudio || mutedRetake;
         bool reconnect=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="reconnect";
         bool quickLoss=portrait && Env("FLYPIN_MAC_QUICK_LOSS")=="1";
+        bool quickBoard=Env("FLYPIN_MAC_QUICK_BOARD")=="1";
+        if (quickBoard && (mode!="normal" || withMic || Env("MAC_CASES")!="capture-mac-bar-normal"))
+            throw new IOException("Quick board requires the isolated normal Mac controller");
         bool disconnect=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="recordchange";
         bool wholeSide=portrait && Env("FLYPIN_PORTRAIT_FULL")=="1";
         var native=MacPointer.ActiveDisplays();
@@ -88,9 +91,9 @@ public partial class SaveWindow
             : new PixelRect(work.X+52,work.Y+65,320,128);
         var pixels=new PixelRect((area.X-screen.X)*scale,(area.Y-screen.Y)*scale,area.Width*scale,area.Height*scale);
         var size=new PixelSize(screen.Width*scale,screen.Height*scale);
-        bool scope=Env("FLYPIN_MAC_BAR_SCOPE")=="1";
+        bool scope=!quickBoard && Env("FLYPIN_MAC_BAR_SCOPE")=="1";
         bool stages=Env("FLYPIN_MAC_BAR_STAGES")=="1";
-        bool nativeSpace=Env("FLYPIN_MAC_BAR_NATIVE_FULLSCREEN")=="1";
+        bool nativeSpace=!quickBoard && Env("FLYPIN_MAC_BAR_NATIVE_FULLSCREEN")=="1";
         bool drag=Env("FLYPIN_MAC_BAR_DRAG")=="1";
         bool confirms=Env("FLYPIN_MAC_BAR_CONFIRM")=="1";
         bool inkCancel=Env("FLYPIN_MAC_BAR_INK_CANCEL")=="1";
@@ -162,7 +165,7 @@ public partial class SaveWindow
         var presence=new List<(int Segment,long Time,bool Visible)>();
         nint controlNumber=0;
         using var observer=Window.WindowOpenedEvent.AddClassHandler<Window>((w,_)=>{
-            if (w.Title==(quickLoss?"FlyPin · 快速 MP4":"FlyPin · 录屏")) bar??=w;
+            if (w.Title==(quickLoss || quickBoard?"FlyPin · 快速 MP4":"FlyPin · 录屏")) bar??=w;
             if (scope && w==bar)
             {
                 if (!drag) w.Position=control.Position;
@@ -468,8 +471,8 @@ public partial class SaveWindow
                 dialog.Closed+=(_,_)=>MacPointer.MacBarBackdrop(page,screen,true,activate:false);
             dialog.UpdateLayout();
             T Field<T>(string name) where T:Control=>dialog.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
-            if (quickLoss) dialog.ChooseQuickPath=()=>Task.FromResult<string?>(movie);
-            Field<CheckBox>("quick").IsChecked=quickLoss;
+            if (quickLoss || quickBoard) dialog.ChooseQuickPath=()=>Task.FromResult<string?>(movie);
+            Field<CheckBox>("quick").IsChecked=quickLoss || quickBoard;
             Field<CheckBox>("inputCues").IsChecked=false;
             if (withMic)
             {
@@ -533,8 +536,8 @@ public partial class SaveWindow
                 {
                     token.ThrowIfCancellationRequested();
                     var bounds=portrait && host!=dialog ? controlsWork : narrow ? work : screen;
-                    if ((!compact && !portrait) || recordingPause!=null || !tool.IsEffectivelyVisible || !tool.IsEffectivelyEnabled ||
-                        (host==dialog ? !(narrow || confirms) || tool!=Field<Button>("start") :
+                    if ((!compact && !portrait && !quickBoard) || recordingPause!=null || !tool.IsEffectivelyVisible || !tool.IsEffectivelyEnabled ||
+                        (host==dialog ? !(narrow || confirms || quickBoard) || tool!=Field<Button>("start") :
                             (confirms || mutedRetake) && host!=bar ? host.Owner!=bar || !host.IsActive ||
                                 host.Title is not ("重新录制" or "退出录屏") || tool.Content as string!=caption :
                             host!=bar || !State().StartsWith(expectedState ?? (caption=="暂停" ? "录制中" : micLoss ? "音频设备中断" : encoder ? "编码器中断" : reconnect && caption=="继续" ? "屏幕布局已恢复" : disconnect && caption=="停止并剪辑" ? "屏幕布局已变化" : "已暂停")) || ButtonFor(caption)!=tool) ||
@@ -627,6 +630,56 @@ public partial class SaveWindow
                         });
                 }
                 Console.WriteLine($"::notice title=Mac F09-09 drag::{phase} {box} to {host.Position} via native pointer");
+            }
+            if (quickBoard)
+            {
+                var beginQuick=Field<Button>("start");
+                await Until(()=>dialog.IsActive && Accessible(dialog,beginQuick),"native quick options");
+                await ClickNative(dialog,beginQuick,"开始录制",false);
+                await Until(()=>bar is { IsVisible:true } && State().StartsWith("录制中") && OwnsSource() &&
+                    ButtonFor("提示…") is { } prompt && Accessible(bar,prompt),"visible quick controller");
+                var controller=bar!;
+                async Task QuickAction(string caption,string phase)
+                {
+                    await Until(()=>controller==bar && State().StartsWith(phase) && OwnsSource() &&
+                        ButtonFor(caption) is { } action && Accessible(controller,action) &&
+                        ButtonFor("停止并保存") is { } save && Accessible(controller,save),"quick "+caption);
+                    var saveButton=ButtonFor("停止并保存")!;
+                    var saveAt=saveButton.PointToScreen(default)-controller.PointToScreen(default);
+                    var paused=phase=="已暂停";
+                    var visibleButtons=controller.GetVisualDescendants().OfType<Button>()
+                        .Where(b=>b.IsEffectivelyVisible).Select(b=>b.Content as string).ToArray();
+                    Check(recordingPause==null && dialog.FastPath==movie && !File.Exists(movie) &&
+                        controller.ClientSize==new Size(446,192) && saveAt.X==155 && saveAt.Y==28 &&
+                        saveButton.Bounds.Size==new Size(150,34) && !visibleButtons.Contains("重录") &&
+                        !visibleButtons.Contains("暂停") && visibleButtons.Contains("继续")==paused,
+                        $"F09-09 Mac quick {phase} before {caption}, save at {saveAt}, controls {controller.ClientSize}");
+                    await ClickNative(controller,ButtonFor(caption)!,caption,false,phase);
+                }
+                await Task.Delay(1450,token);
+                await QuickAction("提示…","录制中");
+                await Until(()=>State().StartsWith("已暂停") &&
+                    Visible<RecordingInkBoard>() is { IsActive:true },"quick board paused");
+                var quickCanvas=Visible<RecordingInkBoard>()!;
+                page.Background=Brushes.Magenta;
+                await Task.Delay(400,token);
+                MacPointer.MacBarEscape(quickCanvas);
+                await Until(()=>!quickCanvas.IsVisible && OwnsSource() && State().StartsWith("已暂停"),
+                    "Escape closed board while paused");
+                Check(ButtonFor("继续")!=null && ButtonFor("停止并保存")!=null,
+                    "F09-09 quick board left an enabled Continue and Stop and save");
+                page.Background=Brushes.Lime;
+                await Task.Delay(400,token);
+                await QuickAction("继续","已暂停");
+                await Until(()=>State().StartsWith("录制中") && OwnsSource(),"quick resume");
+                await Task.Delay(1450,token);
+                await QuickAction("停止并保存","录制中");
+                Check(await run.WaitAsync(token)==movie && File.Exists(movie) &&
+                    Visible<VideoExportDialog>()==null && recordingPause==null &&
+                    Directory.GetDirectories(Root,".FlyPin-*").Length==0,
+                    "F09-09 native quick board resume saved one MP4 without editor or draft");
+                await VerifyBarPixels(movie,"Mac quick board",pixels,token);
+                return;
             }
             if (confirms)
             {
