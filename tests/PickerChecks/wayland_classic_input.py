@@ -458,18 +458,24 @@ def bind_focus_portal(bus, root, origin, startup):
             actions.append(repr(error))
             reply.return_dbus_error("org.freedesktop.portal.Error.InvalidArgument",str(error))
 
+    def activate():
+        actions.append("F1")
+        bus.emit_signal(client,root,iface,"Activated",
+                        V("(osta{sv})",(session,"capture",GLib.get_monotonic_time()//1000,{})))
+
     def release(widget,event):
         if event.keyval==Gdk.KEY_F1 and widget.is_active() and "BindShortcuts" in actions:
-            actions.append("F1")
-            bus.emit_signal(client,root,iface,"Activated",
-                            V("(osta{sv})",(session,"capture",GLib.get_monotonic_time()//1000,{})))
+            activate()
         return False
 
     bus.register_object(root,node.interfaces[0],receive)
     if os.getenv("FLYPIN_SNAP_PAGE")=="1":
         # Consume the bound shortcut before WebKit can redispatch it to GTK.
         origin.connect("key-press-event",lambda _,e:e.keyval==Gdk.KEY_F1 and "BindShortcuts" in actions)
-    origin.connect("key-release-event",release)
+    if os.getenv("FLYPIN_SNAP_CHROME")=="1":
+        origin.activate_capture=activate
+    else:
+        origin.connect("key-release-event",release)
     if os.getenv("FLYPIN_MONITOR_REOPEN")=="1":
         def unbind():
             assert session and client and actions==["CreateSession","BindShortcuts","F1"]
@@ -665,13 +671,9 @@ def exercise(name, out, host, win):
         paint(panel,"#384a62")
         snap_apps=os.getenv("FLYPIN_SNAP_APPS")=="1"
         snap_page=os.getenv("FLYPIN_SNAP_PAGE")=="1"
-        if snap_page:
-            import gi
-            gi.require_version("WebKit2","4.1")
-            from gi.repository import WebKit2
-            web=WebKit2.WebView.new_with_context(WebKit2.WebContext.new_ephemeral())
-            web.set_size_request(1600,1000)
-            web.load_html("""<!doctype html><meta charset="utf-8">
+        chrome_case=os.getenv("FLYPIN_SNAP_CHROME")=="1"
+        if snap_page or chrome_case:
+            document="""<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>body{margin:0;background:#e9e9e9}section{position:absolute;left:300px;top:200px;width:400px;height:260px;background:#aacafe}
 button{position:absolute;left:80px;top:70px;width:200px;height:80px;background:#185fa3;color:white;
@@ -685,8 +687,15 @@ for (const kind of ['keydown','keyup','pointerdown','pointerup','click','blur'])
     document.title=document.hasFocus()+' '+log.join(',');
   });
 document.title='ready';
-</script>""",None)
-            content.put(web,0,0)
+</script>"""
+            if snap_page:
+                import gi
+                gi.require_version("WebKit2","4.1")
+                from gi.repository import WebKit2
+                web=WebKit2.WebView.new_with_context(WebKit2.WebContext.new_ephemeral())
+                web.set_size_request(1600,1000)
+                web.load_html(document,None)
+                content.put(web,0,0)
         elif snap_apps:
             import gi
             gi.require_version("WebKit2","4.1")
@@ -1101,7 +1110,9 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
                 f"frozen and Ctrl+C {result.size} RGB={expected} arrow={ink} unchanged points={len(line)} "
                 f"requests={requested} late={late} GTK keys={events}/{released} clicks={clicks} focus={focus_changes}")
 
+    chrome=None
     def check_focus():
+        nonlocal chrome
         only = os.getenv("FLYPIN_FOCUS_ONLY","both")
         assert only in ("both","finish")
         commands = ("Escape",) if release_case else ("Return",) if only=="finish" else ("Escape","Return")
@@ -1109,7 +1120,13 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
             state = origin.get_window().get_state()
             return (bool(state & Gdk.WindowState.FULLSCREEN),bool(state & Gdk.WindowState.MAXIMIZED),
                     panel.get_allocated_width(),panel.get_allocated_height())
+        states=out/"shell-state.txt"
+        def shell():
+            return states.read_text().splitlines() if states.is_file() else []
         def source_ready():
+            if chrome is not None:
+                rows=shell()
+                return rows and rows[-1].startswith(f"focus=page page=full pid={chrome.pid} doc=FlyPinPage-")
             fullscreen,maximized,width,height = geometry()
             return origin.is_active() and width==1600 and (
                 fullscreen and height==1000 if full else not fullscreen and maximized and 850<height<1000)
@@ -1138,6 +1155,27 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
             baseline = outputs()
             assert all(baseline.get(p)==raw for p,raw in historical.items()), "startup changed profile"
             assert not (Path("env/data")/"region-release-toolbar").exists()
+        elif chrome_case:
+            assert headless and full and not snap_page and "DISPLAY" not in os.environ
+            binary=shutil.which("google-chrome")
+            assert binary,"Chrome unavailable on runner"
+            print(sp.check_output([binary,"--version"],text=True))
+            path_doc=Path.home()/"snap.html"
+            path_doc.write_text(document.replace("document.title=", "document.title='FlyPinPage-'+")
+                                .replace("+' '+log", "+'_'+log").replace(" && e.key!=='F1'", ""))
+            with (out/"chrome.log").open("wb") as log:
+                chrome=sp.Popen([binary,"--ozone-platform=wayland","--no-first-run","--no-default-browser-check",
+                    "--disable-background-networking","--disable-sync","--disable-extensions","--disable-component-update",
+                    "--user-data-dir="+str(Path.home()/"chrome-test"),"--force-device-scale-factor=1",
+                    "--kiosk",path_doc.as_uri()],stdout=log,stderr=sp.STDOUT)
+            wait(source_ready,"standalone Chrome fullscreen",15)
+            settle(.7)
+            def doc_title():
+                return shell()[-1].split("doc=FlyPinPage-")[-1].split(" ")[0]
+            key("z")
+            before="true_keydown-z,keyup-z"
+            wait(lambda:doc_title()==before,"Chrome trusted input")
+            first=len(shell())-1
         elif snap_page:
             wait(lambda:web.get_title()=="ready" and not web.is_loading(),"WebKit page loaded")
             web.grab_focus()
@@ -1175,17 +1213,23 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
             def observed():
                 return picker_events()[start:]
             key("F1")
+            if chrome_case:
+                hits=out/"owner-hits"
+                wait(lambda:hits.exists() and hits.read_text()=="1","Shell captured F1")
+                assert source_ready() and doc_title()==before
+                origin.activate_capture()
             wait(lambda:len(requested)==step and any(line.startswith("open ") for line in observed()),
                  "source F1 -> private shortcuts portal -> screenshot -> native picker",14)
             settle(.9)
             assert requested==[True]*step and actions==["CreateSession","BindShortcuts"]+["F1"]*step, actions
-            assert events==released==["F1"] and not wheels, (events,released,wheels)
+            assert events==released==([] if chrome_case else ["F1"]) and not wheels, (events,released,wheels)
             assert any(line.startswith("open Avalonia.Wayland ") for line in observed()), observed()
             passive = "open Avalonia.Wayland passive=True" in observed()
-            assert origin.is_active()==passive, (observed(),focus_changes)
+            assert (source_ready() if chrome_case else origin.is_active())==passive, (observed(),focus_changes)
             if os.getenv("FLYPIN_CHECK_PASSIVE")=="1":
                 assert passive==full and (not full or focus_changes==[]), (observed(),focus_changes)
-            if snap_page:
+            if snap_page or chrome_case:
+                page_title=doc_title if chrome_case else web.get_title
                 assert passive and full and headless
                 assert reference.getpixel((410,300))==(24,95,163)
                 assert reference.getpixel((345,370))==(170,202,254)
@@ -1193,7 +1237,7 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
                     shot=snap(label)
                     for point,lit in [((410,300),True),((550,330),True),((345,370),outer),((640,235),outer),((740,375),False)]:
                         assert (shot.getpixel(point)==reference.getpixel(point))==lit,(label,point,observed())
-                    assert web.get_title()==before and not focus_changes,(web.get_title(),focus_changes)
+                    assert page_title()==before and not focus_changes,(page_title(),focus_changes)
                 for px in (400,480):
                     xd("mousemove",px,310)
                     settle(.35)
@@ -1211,10 +1255,16 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
                 key("Escape")
                 wait(lambda:"closed" in observed() and source_ready(),"cancel back to page")
                 key("F2")
-                wait(lambda:web.get_title()==before+",keydown-F2,keyup-F2","page receives F2 again")
+                wait(lambda:page_title()==before+",keydown-F2,keyup-F2","page receives F2 again")
+                if chrome_case:
+                    rows=shell()[first:]
+                    assert all(row.startswith(f"focus=page page=full pid={chrome.pid} ") for row in rows),rows
+                    assert any("appId=true" in row and " selector" in row for row in rows),rows
+                    assert hits.read_text()=="1" and " selector" not in rows[-1],rows
                 assert observed().count("down F2")==observed().count("up F2")==2 and not focus_changes
                 assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
-                return "F01-06 GNOME focused WebKit page, rounded button 200x80, F2 to 400x260 panel and back, text click, Escape, trusted F2 returned"
+                engine="standalone Chrome" if chrome_case else "WebKit"
+                return f"F01-06 GNOME focused {engine} page, rounded button 200x80, F2 to 400x260 panel and back, text click, Escape, trusted F2 returned"
             if snap_apps:
                 assert passive and full and headless
                 assert reference.getpixel((875,330))==(24,95,163)
@@ -2099,6 +2149,9 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
             for log in [Path("input-events.txt"),Path("wayland-input.txt"),*Path().glob("chat-*.png")]:
                 if log.exists():
                     shutil.copyfile(log,out/log.name)
+        if chrome is not None and chrome.poll() is None:
+            chrome.terminate()
+            chrome.wait(timeout=8)
         if app is not None and app.poll() is None:
             app.terminate()
             app.wait(timeout=5)

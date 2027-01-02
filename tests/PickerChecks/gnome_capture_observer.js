@@ -67,7 +67,8 @@ export default class CaptureObserver extends Extension {
         this._secondary = this._confirm || ['scroll-mask-secondary','scroll-mask-secondary-compact','scroll-mask-secondary-unplug','scroll-mask-secondary-direct']
             .includes(GLib.path_get_basename(root));
         const resident = GLib.path_get_basename(root).startsWith('resident-');
-        if (GLib.path_get_basename(root) === 'resident-conflict') {
+        const chrome = GLib.getenv('FLYPIN_SNAP_CHROME') === '1';
+        if (chrome || GLib.path_get_basename(root) === 'resident-conflict') {
             // Private Shell only: emulate another desktop command owning F1.
             this._taken = global.display.grab_accelerator('F1', Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
             if (!this._taken) throw new Error('could not reserve F1');
@@ -83,13 +84,15 @@ export default class CaptureObserver extends Extension {
         let owner = null;
         const observe = () => {
             const windows = global.get_window_actors().map(a => a.meta_window);
-            const page = windows.find(w => ['FlyPin isolated input receiver', 'FlyPin GTK document'].includes(w.get_title()));
+            const page = chrome ? windows.find(w => w.get_client_type() === Meta.WindowClientType.WAYLAND &&
+                w.get_title()?.startsWith('FlyPinPage-')) : windows.find(w => ['FlyPin isolated input receiver', 'FlyPin GTK document'].includes(w.get_title()));
             const chat = windows.find(w => w.get_title() === 'FlyPin · 截图问答');
             const picker = windows.find(w => w.get_title() === '选择截图区域');
             const current = global.display.focus_window;
             const focus = !current ? 'none' : current === page ? 'page' : current === chat ? 'chat'
                 : current === picker ? 'picker' : 'other';
             let state = 'focus=' + focus + ' page=' + (!page ? '-' : page.is_fullscreen() ? 'full' : 'normal');
+            if (chrome && page) state += ' pid=' + page.get_pid() + ' doc=' + page.get_title().split(' ')[0];
             if (page && chat) {
                 const order = global.display.sort_windows_by_stacking([page, chat]);
                 const a = page.get_frame_rect(), b = chat.get_frame_rect();
