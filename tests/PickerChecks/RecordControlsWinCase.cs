@@ -34,7 +34,7 @@ public partial class SaveWindow
         ProfileTestDesktop.Require();
         string[] all = ["standard","quick","full","narrow","palette"];
         var cases = Environment.GetEnvironmentVariable("FLYPIN_RECORD_CONTROLS_WIN")?.Split(',') ?? all;
-        if (cases.Except(all).Any(c=>c!="quick-board") || cases.Distinct().Count() != cases.Length)
+        if (cases.Except(all).Any(c=>c is not ("quick-board" or "audio-denied" or "retake-denied")) || cases.Distinct().Count() != cases.Length)
             throw new IOException("Unknown or repeated recording controls case");
         if (!OperatingSystem.IsWindows() || app.MainWindow != this || !workbench || IsVisible || registered.Count != 0 ||
             canReactivate || tray != null || source != null || TestRecordDialog || capturing || editingVideo ||
@@ -112,6 +112,51 @@ public partial class SaveWindow
                     if (running.IsCompleted) await running;
                     if (!ready()) throw new IOException(prefix+state+" "+Message.Text);
                 }
+                if (route=="retake-denied")
+                    options.GetVisualDescendants().OfType<CheckBox>().Single(b=>b.Name=="microphone").IsChecked=true;
+                if (route=="audio-denied")
+                {
+                    T Field<T>(string name) where T:Control =>
+                        options.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
+                    RecordingOptions? Settings()=>app.Windows.OfType<RecordingOptions>().SingleOrDefault(w=>w.IsVisible);
+                    const string variable="FLYPIN_TEST_AUDIO_DENIED";
+                    try
+                    {
+                        Field<CheckBox>("microphone").IsChecked=true;
+                        Field<CheckBox>("systemAudio").IsChecked=true;
+                        foreach (string channel in new[]{"mic","output"})
+                        {
+                            Environment.SetEnvironmentVariable(variable,channel);
+                            Check(options.Source==3,"F09-07 mixed pattern before "+channel);
+                            Press(Field<Button>("start"));
+                            await Wait(()=>Settings() is { } next && next!=options && next.ClientSize.Width>0,"access denial "+channel);
+                            options=Settings()!;
+                            options.UpdateLayout();
+                            var notice=Field<TextBlock>("deviceNotice");
+                            string expected=channel=="mic"?"麦克风未授权":"系统声音访问被拒绝";
+                            Check(options.Source==3 && notice.Text==expected && notice.IsEffectivelyVisible &&
+                                ToolTip.GetTip(notice) is string help && help.Contains(channel=="mic"?"Windows":"播放设备") &&
+                                !Directory.EnumerateDirectories(Root,".FlyPin-*",SearchOption.AllDirectories).Any(),
+                                "F09-07 "+channel+" notice="+notice.Text+" help="+ToolTip.GetTip(notice));
+                        }
+                        Field<CheckBox>("systemAudio").IsChecked=false;
+                        Check(options.Source==2 && Field<TextBlock>("deviceNotice").Text?.Contains("被拒绝")==false,
+                            "F09-07 disabling output clears the error and keeps the microphone");
+                        options.ChooseQuickPath=()=>Task.FromResult<string?>(Path.Combine(folder,"mic.mp4"));
+                        Field<CheckBox>("quick").IsChecked=true;
+                        Press(Field<Button>("start"));
+                        await Wait(()=>bar?.IsVisible==true && bar.GetVisualDescendants().OfType<TextBlock>().Any(
+                            t=>t.Name=="recordingStatus" && t.Text?.StartsWith("录制中")==true),"mic-only restart");
+                        await Task.Delay(1450,token);
+                        Press(bar!.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="停止并保存"));
+                        await running.WaitAsync(token);
+                        Check(lastRecording==Path.Combine(folder,"mic.mp4") && File.Exists(lastRecording) &&
+                            !Directory.EnumerateDirectories(Root,".FlyPin-*",SearchOption.AllDirectories).Any(),
+                            "F09-07 mic-only export after two denials, no orphan session");
+                        continue;
+                    }
+                    finally { Environment.SetEnvironmentVariable(variable,null); }
+                }
                 Press(options.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "start"));
                 await Wait(() => bar != null, "controller window");
                 var control = bar!;
@@ -158,7 +203,36 @@ public partial class SaveWindow
                         !control.IsVisible && !Directory.EnumerateDirectories(folder).Any(),prefix+"saved and released");
                     continue;
                 }
-                if (route=="palette")
+                if (route=="retake-denied")
+                {
+                    Press(Find("暂停")!);
+                    await Wait(()=>Caption("已暂停") && Find("继续")!=null,"sealed");
+                    var clip=Directory.EnumerateFiles(Root,"clip-*.mkv",SearchOption.AllDirectories).Single();
+                    var bytes=await File.ReadAllBytesAsync(clip,token);
+                    Press(Find("重录")!);
+                    Window? Confirm()=>app.Windows.SingleOrDefault(w=>w.Title=="重新录制" && w.IsVisible);
+                    await Wait(()=>Confirm()!=null,"confirm replacement");
+                    Environment.SetEnvironmentVariable("FLYPIN_TEST_AUDIO_DENIED","mic");
+                    try
+                    {
+                        Press(Confirm()!.GetVisualDescendants().OfType<Button>().Single(b=>b.IsDefault && Equals(b.Content,"是")));
+                        await Wait(()=>status.Text?.StartsWith("麦克风未授权")==true && Find("继续")!=null,"denied replacement");
+                        Check(Find("停止并剪辑")!=null && File.ReadAllBytes(clip).SequenceEqual(bytes) &&
+                            Directory.EnumerateDirectories(Root,".FlyPin-*",SearchOption.AllDirectories).Count()==1,
+                            "F09-15 denied retake retained exactly one session, original bytes, Continue and Stop: "+status.Text);
+                    }
+                    finally { Environment.SetEnvironmentVariable("FLYPIN_TEST_AUDIO_DENIED",null); }
+                    Press(Find("继续")!);
+                    await Wait(()=>Caption("录制中") && Find("暂停")!=null,"resume after access restored");
+                    await Task.Delay(1150,token);
+                    Press(Find("暂停")!);
+                    await Wait(()=>Caption("已暂停") && Find("继续")!=null,"seal after restore");
+                    Check(File.ReadAllBytes(clip).SequenceEqual(bytes) &&
+                        Directory.EnumerateFiles(Root,"clip-*.mkv",SearchOption.AllDirectories).Count()==2 &&
+                        !control.GetVisualDescendants().OfType<Button>().Any(b=>b.IsEffectivelyVisible && b.Classes.Contains("audioWarning")),
+                        "F09-15 resumed original after access restored, two clips and no stale access warning");
+                }
+                else if (route=="palette")
                 {
                     bool ColorOf(Button? button,string key) =>
                         button?.Background is Avalonia.Media.ISolidColorBrush actual &&

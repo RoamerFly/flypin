@@ -495,6 +495,28 @@ jobs:
             exit "$failed"
           fi
           "$RUNNER_TEMP/multi"
+  mac-mic-build:
+    if: contains(github.event.head_commit.message, '[mac-mic-build]')
+    runs-on: macos-15-intel
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compile both production targets and verify ordinary errors with a virtual microphone
+        run: |
+          set -eu
+          flags=(-fobjc-arc -mmacosx-version-min=13.0 -framework Foundation -framework AVFoundation -framework CoreMedia -framework AudioToolbox)
+          source=prototypes/Recording/mac_microphone.m
+          xcrun clang "${flags[@]}" -arch arm64 -arch x86_64 "$source" -o "$RUNNER_TEMP/native-mic"
+          xcrun lipo -verify_arch arm64 x86_64 "$RUNNER_TEMP/native-mic"
+          echo "::notice::Production microphone helper linked for $(xcrun lipo -archs "$RUNNER_TEMP/native-mic"), not executed"
+          xcrun clang "${flags[@]}" -DFLYPIN_MIC_FIXTURE "$source" -o "$RUNNER_TEMP/virtual-mic"
+          export FLYPIN_TEST_MIC=tone FLYPIN_TEST_MIC_OPEN=failure
+          rc=0
+          "$RUNNER_TEMP/virtual-mic" --stereo > "$RUNNER_TEMP/samples" || rc=$?
+          test "$rc" = 2 && test ! -s "$RUNNER_TEMP/samples" || exit 1
+          echo "::notice::Ordinary input failure returned $rc without audio or a permission code"
   mac-privacy:
     if: contains(github.event.head_commit.message, '[mac-privacy]')
     strategy:
