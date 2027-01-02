@@ -51,7 +51,10 @@ export default class Retake extends Extension {
                 const pid=Number(new TextDecoder().decode(GLib.file_get_contents(root+'/'+mark)[1]));
                 const active=global.display.focus_window;
                 note(mark+' monitors='+count+' focus='+active?.get_pid()+' '+active?.get_title());
-                if (active?.get_pid()!==pid || active?.get_title()!=='FlyPin · 截图与复拍' ||
+                const child=stage===1 && GLib.getenv('FLYPIN_GNOME_SPAN_UNPLUG')==='1';
+                const frame=active?.get_frame_rect();
+                if (child && (!frame || frame.x!==0 || frame.y!==0 || frame.width!==2880 || frame.height!==1000)) return GLib.SOURCE_CONTINUE;
+                if (active?.get_pid()!==pid || active?.get_title()!==(child?'选择截图区域 · 第 1 层':'FlyPin · 截图与复拍') ||
                     !active.showing_on_its_workspace() || count!==3-stage) return GLib.SOURCE_CONTINUE;
                 this.landmarks?.destroy();
                 this.landmarks=null;

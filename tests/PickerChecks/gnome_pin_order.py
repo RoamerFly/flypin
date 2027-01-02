@@ -14,6 +14,7 @@ from urllib.parse import unquote,urlparse
 
 env = os.environ
 retake = env.get("FLYPIN_GNOME_PIN_CASE")=="retake"
+span_unplug=retake and env.get("FLYPIN_GNOME_SPAN_UNPLUG")=="1"
 real = retake or env.get("FLYPIN_GNOME_REAL_SHOT")=="1"
 unplug = retake or env.get("FLYPIN_GNOME_PIN_UNPLUG")=="1"
 private_arg = "--private-unplug" if unplug else "--private-screenshot"
@@ -288,7 +289,7 @@ def retake_unplug(child,output):
                 sample=image.crop((2520,230,2700,322)).convert("RGB")
                 assert len({sample.getpixel(p) for p in ((5,5),(35,45),(148,74))})==3
                 sample.save(result/"secondary-crop.png")
-    print("::notice title=GNOME retake::two real grants 2880x1000 to 1600x1000, Shell confirmed workbench focus before and after")
+    print("::notice title=GNOME retake::two real grants 2880x1000 to 1600x1000, Shell confirmed focus before and after")
     (root/"done").touch()
 
 
@@ -412,7 +413,7 @@ with (nullcontext(env["HOME"]) if real or unplug else tempfile.TemporaryDirector
     extensions.mkdir(parents=True)
     uuid = "pin-above@flypin"
     shutil.copytree(workspace/"prototypes/Save/wayland"/uuid, extensions/uuid)
-    if real and not span:
+    if real and not span and not span_unplug:
         # The older pin fixtures use coordinates in a single-output preview.
         # Keep these exercising the pre-v21 capability fallback explicitly.
         module=extensions/uuid/"scroll.js"
@@ -625,7 +626,7 @@ per-window=false
         if wheel: passed="GNOME wheel anchor and right arrow" in checks
         if pixel: passed="F01-14" in checks
         if unplug: passed="F04-07 GNOME unplug" in checks
-        if retake: passed="F05-18 GNOME unplug" in checks
+        if retake: passed=("F01-03 GNOME unplug" if span_unplug else "F05-18 GNOME unplug") in checks
         if case=="ime":
             passed=("F01-28" if field=="tray" else "F10-26" if field else "Wayland multiline edit applied once") in checks
             if field and not passed or test.returncode:
@@ -643,7 +644,7 @@ per-window=false
             assert "GNOME secondary display failure" in checks
             print("::notice title=GNOME no file::Response 2, visible recovery guidance, no second request")
         elif retake:
-            print("::notice title=GNOME F05-18::"+" / ".join(checks.splitlines()))
+            print("::notice title=GNOME unplug::"+" / ".join(checks.splitlines()))
             sys.exit(0)
         elif real:
             check_screenshot()

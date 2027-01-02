@@ -815,9 +815,16 @@ internal sealed partial class RegionPicker : Decorator
             host.ShowActivated=false;
             picker.PreserveSourceFocus(true);
         }
+        var grantScreens=portalDesktop==null ? null : host.Screens;
+        bool layoutLost=false;
+        bool LayoutChanged()=>portalDesktop!=null &&
+            !portalDesktop.Outputs.SequenceEqual(PortalPinOrigin.Layout(grantScreens!));
+        const string layoutMessage="屏幕布局已变化，请重新截图。";
+        if (LayoutChanged()) throw new IOException(layoutMessage);
         var span = portalDesktop != null && !manual && placement==null && gnome?.Passive!=true &&
             action!=null && initial==null && PinInput.IsGnomeWayland(host)
             ? await GnomeDesktopPicker.Prepare(host,portalDesktop,revoked) : null;
+        if (LayoutChanged()) throw new IOException(layoutMessage);
         using var foreground = keepFocus ? new FullscreenFocus(host,passive => picker.PreserveSourceFocus(passive)) : null;
         using var refresh = new FrameRefresh(host,picker,desktop,refreshed,revoked,frozenCursor);
         HistoryBrowser? pages = null;
@@ -850,7 +857,7 @@ internal sealed partial class RegionPicker : Decorator
         {
             void RequestLayer()
             {
-                if (host.IsVisible && host.IsEnabled && !refresh.Busy && !picker.reviewingText &&
+                if (host.IsVisible && host.Content!=null && host.IsEnabled && !refresh.Busy && !picker.reviewingText &&
                     picker.OpenMenu == null && pages?.Busy != true && !revoked.IsCancellationRequested)
                     layers.Push(picker,Accept,Display);
             }
@@ -942,7 +949,7 @@ internal sealed partial class RegionPicker : Decorator
         host.Closing += (_, e) => {
             // Alt+F4 / a window close cancels only the current child, like Escape. Accept,
             // access revocation and shutdown still terminate the entire capture session.
-            if (picker.depth == 0 || result != null || revoked.IsCancellationRequested ||
+            if (layoutLost || picker.depth == 0 || result != null || revoked.IsCancellationRequested ||
                 e.CloseReason is not (WindowCloseReason.WindowClosing or WindowCloseReason.Undefined)) return;
             e.Cancel = true;
             CancelSelection();
@@ -1148,12 +1155,27 @@ internal sealed partial class RegionPicker : Decorator
         // and Restore only acts if the picker owned focus when it closed.
         sourceFocus?.BeforeShow(host);
         if (!keepFocus) macFocus?.BeforeShow(host);
+        if (portalDesktop!=null)
+        {
+            // A monitor change invalidates the entire grant, including child selections.
+            var screens=host.Screens;
+            void Changed(object? sender,EventArgs e)
+            {
+                if (layoutLost || !LayoutChanged()) return;
+                layoutLost=true;
+                result=null;
+                host.Close();
+            }
+            screens.Changed+=Changed;
+            host.Closed+=(_,_)=>screens.Changed-=Changed;
+        }
         host.Show();
         if (span!=null)
         {
             try
             {
                 bool positioned=await span.Place(host,revoked);
+                if (layoutLost || LayoutChanged()) throw new IOException(layoutMessage);
                 revoked.ThrowIfCancellationRequested();
                 if (positioned)
                 {
@@ -1211,9 +1233,9 @@ internal sealed partial class RegionPicker : Decorator
                     : X11Fullscreen.PickerCommands(host,AcceptsCommands)
             : null;
         if (!OperatingSystem.IsMacOS() && manual) { Fit(); Avalonia.Threading.Dispatcher.UIThread.Post(Fit); }
-        if (!picker.passive)
+        if (!picker.passive && (span==null || host.IsActive))
         {
-            host.Activate();
+            if (span==null) host.Activate();
             picker.Focus();
         }
         using var macSwitch = OperatingSystem.IsMacOS() && switchScreen != null && !picker.passive
@@ -1224,6 +1246,7 @@ internal sealed partial class RegionPicker : Decorator
         var choice = await done.Task;
         picker.ReleasePreview();
         layers?.Register(null);
+        if (layoutLost || choice!=null && LayoutChanged()) throw new IOException(layoutMessage);
         if (choice != null)
         {
             bool first = !picker.Browsing && picker.depth == 0 && picker.shape == null;

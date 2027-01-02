@@ -108,6 +108,31 @@ public partial class SaveWindow
                 using var full=await CaptureFrame(new PixelRect(desktop),false,token)
                     ?? throw new IOException("No two-output Screenshot grant");
                 Check(full.Width==desktop.Width && full.Height==desktop.Height,"F05-18 GNOME full grant");
+                if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_SPAN_UNPLUG")=="1")
+                {
+                    using var nested=CreateSelectionLayers();
+                    bool published=false;
+                    var pick=RegionPicker.Select(full,new PixelRect(0,0,1600,1000),revoked:token,
+                        layers:nested,action:_=>published=true,portalDesktop:new(PortalPinOrigin.Layout(Screens),desktop));
+                    Window? Selector()=>app.Windows.FirstOrDefault(x=>x.IsVisible && x.Title=="选择截图区域");
+                    await Wait(()=>Selector() is {IsActive:true,Content:not null,ClientSize.Width:2880},"span mapped");
+                    await Task.Delay(250,token);
+                    pushLayer!();
+                    File.WriteAllText(Path.Combine(Root,"baseline"),Environment.ProcessId.ToString());
+                    try { await pick.WaitAsync(token); throw new IOException("Missing layout warning"); }
+                    catch(IOException e) when(e.Message=="屏幕布局已变化，请重新截图。") {}
+                    await Wait(()=>File.Exists(Path.Combine(Root,"removed")) && Screens.All.Count==1,"unplug");
+                    Check(!published && pushLayer==null && !app.Windows.Any(x=>x.IsVisible) && source==null,
+                        "F01-03 GNOME unplug child and parent closed without action");
+                    await Task.Delay(420,token);
+                    using var fresh=await CaptureFrame(Screens.All[0].Bounds,false,token);
+                    Check(fresh is {Width:1600,Height:1000} && ScreenshotPortal.Granted(fresh),"new primary grant");
+                    Show();
+                    Activate();
+                    File.WriteAllText(Path.Combine(Root,"restored"),Environment.ProcessId.ToString());
+                    await Wait(()=>File.Exists(Path.Combine(Root,"done")),"Shell focus after new grant");
+                    return;
+                }
                 using var pixels=new SKBitmap(w,h);
                 for(int y=0;y<h;y++) for(int x=0;x<w;x++) pixels.SetPixel(x,y,full.GetPixel(crop.X+x,crop.Y+y));
                 var before=new ReviewAnchor(new(desktop),desktop,crop,"portal");

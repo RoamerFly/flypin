@@ -42,13 +42,6 @@ internal sealed class GnomeDesktopPicker(PortalPinOrigin grant,PixelSize size,Pi
             if (!await Confirm(id,limit.Token)) continue;
             if (!host.IsVisible || !Stable()) return false;
             if (host.ClientSize!=new Size(size.Width,size.Height)) continue;
-            void Changed(object? sender,EventArgs args)
-            {
-                if (host.IsVisible && !Stable()) host.Close();
-            }
-            var screens=host.Screens;
-            screens.Changed+=Changed;
-            host.Closed+=(_,_)=>screens.Changed-=Changed;
             return true;
         }
         token.ThrowIfCancellationRequested();
