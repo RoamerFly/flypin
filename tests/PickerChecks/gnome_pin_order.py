@@ -539,6 +539,14 @@ per-window=false
                                 print(f"::notice title=GNOME left grip::{frames} bottom right={corners}")
                                 expected_corners=[(372,440),(348,420),(372,440)] if zoom_series else [(372,440)]*3
                                 assert restored==target and corners==expected_corners,frames
+                                if zoom_series:
+                                    log=(result/"authorization.txt").read_text()
+                                    ticks=re.findall(r"wheel (\d+) at (\d+,\d+),\d+ frame ([-0-9,]+)",log)
+                                    assert ticks==[("5","240,328","-12,236,384,204"),
+                                                   ("8","240,328","12,244,348,186"),
+                                                   ("21","240,328","36,252,312,168"),
+                                                   ("24","240,328","12,244,348,186")],ticks
+                                    print(f"::notice title=GNOME wheel series::{ticks} return={restored}")
                             else:
                                 assert observed[0]<1600<observed[0]+observed[2]
                         if unplug: removable.detach(child)
