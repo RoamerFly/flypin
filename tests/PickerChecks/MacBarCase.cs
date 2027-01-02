@@ -537,7 +537,13 @@ public partial class SaveWindow
             void Geometry(string caption)
             {
                 var visible=bar ?? throw new IOException("Missing recording toolbar");
-                if (retinaBar) Trace(RecordingBarLayout.Verify(visible,caption));
+                if (retinaBar)
+                {
+                    var layout=RecordingBarLayout.Verify(visible,caption);
+                    var panel=visible.GetVisualDescendants().OfType<Canvas>().Single(c=>c.Name=="recordingInkTools");
+                    Check(panel.Children.Count==11 && panel.Children.OfType<Button>().All(b=>
+                        !string.IsNullOrWhiteSpace(Avalonia.Automation.AutomationProperties.GetName(b))),layout);
+                }
                 var box=new PixelRect(visible.PointToScreen(default),PixelSize.FromSize(visible.ClientSize,1));
                 if (full) bars.Add(new(box.X*scale,box.Y*scale,box.Width*scale,box.Height*scale));
                 var inside=new PixelRect(box.X+8,box.Y+8,box.Width-16,box.Height-16);
