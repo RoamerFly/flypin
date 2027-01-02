@@ -16,7 +16,7 @@ public partial class SaveWindow
     {
         string? Env(string name)=>Environment.GetEnvironmentVariable(name);
         string? mode=Env("FLYPIN_RECORD_BAR");
-        if (!OperatingSystem.IsWindows() || mode is not ("standard" or "confirm" or "confirm-full" or "full" or "narrow" or
+        if (!OperatingSystem.IsWindows() || mode is not ("ink" or "standard" or "confirm" or "confirm-full" or "full" or "narrow" or
             "private-full" or "fallback-full" or "fallback-narrow" or
             "layout-modal" or "layout-stop" or "layout-resume" or "layout-both-stop" or "layout-both-resume" or "encoder-stop" or "encoder-resume" or "quick-encoder" or "quick-layout" or "quick-combined") ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("GITHUB_ACTIONS")!="true" ||
@@ -113,7 +113,7 @@ public partial class SaveWindow
                 if (board.tray is { IsVisible:true } && board.shortcut!=null) Emit("resident","ready");
                 if (boundary!=null) Emit("boundaries",Volatile.Read(ref trims).ToString());
                 if (limits!=null) Emit("limits",$"{Volatile.Read(ref tagged)} {Volatile.Read(ref limit)}");
-                if (compact)
+                if (compact || mode=="ink")
                 {
                     var layer=app.Windows.OfType<RecordingInkBoard>().SingleOrDefault(w=>w.IsVisible);
                     Emit("overlay",layer==null ? "hidden" :
@@ -199,7 +199,7 @@ public partial class SaveWindow
                     Emit("state",$"{hwnd} {state} shown={bar.IsVisible} f8={board.recordingPause!=null}");
                     if (bar.IsVisible)
                     {
-                        if (compact)
+                        if (compact || mode=="ink")
                         {
                             var panel=Element<Canvas>(bar,"recordingInkTools");
                             Button? Tool(string caption)=>panel?.Children.OfType<Button>()

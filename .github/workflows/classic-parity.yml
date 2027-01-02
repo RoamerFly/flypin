@@ -1715,7 +1715,9 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           if ("${{ contains(github.event.head_commit.message, '[record-bar]') }}" -eq 'true') {
-            if ("${{ contains(github.event.head_commit.message, '[modal-layout]') }}" -eq 'true') {
+            if ("${{ contains(github.event.head_commit.message, '[win-ink-resume]') }}" -eq 'true') {
+              python -I -B -X utf8 tests/PickerChecks/windows_record_bar.py ink
+            } elseif ("${{ contains(github.event.head_commit.message, '[modal-layout]') }}" -eq 'true') {
               python -I -B -X utf8 tests/PickerChecks/windows_record_layout.py modal
             } elseif ("${{ contains(github.event.head_commit.message, '[visible-bar]') }}" -eq 'true') {
               python -I -B -X utf8 tests/PickerChecks/windows_record_narrow.py --visible

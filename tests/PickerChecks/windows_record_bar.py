@@ -29,7 +29,7 @@ def rect(hwnd):
     return bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top
 
 
-def verify(ffmpeg, movie, width, height, interruption=None, *, replacement=False):
+def verify(ffmpeg, movie, width, height, interruption=None, *, replacement=False,ink=False):
     # The silent progress fixture intentionally holds its first segment
     # beyond 128 frames. Keep the original bound on the resumed tail and
     # require EOF before that limit so a partial decode cannot pass.
@@ -55,6 +55,17 @@ def verify(ffmpeg, movie, width, height, interruption=None, *, replacement=False
         frame=Image.frombytes("RGB",(width,height),result.stdout[index*size:(index+1)*size])
         # Source is a solid color. RGB extrema cover every decoded pixel,
         # including the toolbar's old position, from the very first frame.
+        if ink and frame.getpixel((5,5))[1]>130:
+            # Check every resumed frame before masking just the arrow region.
+            area=(32,40,288,88)
+            pixels=frame.load()
+            red=[sum(r>135 and r-g>45 and r-b>55
+                     for r,g,b in (pixels[a,b] for b in range(40,88))) for a in range(32,288)]
+            shaft=sum(v>=2 for v in red[48:180])
+            head=max(red[190:248])
+            require(shaft>=110 and head>=10 and max(red[:10]+red[-8:])==0,
+                    f"Arrow mismatch frame {index}, shaft={shaft}, head={head}")
+            frame.paste(palette[2],area)
         bands=frame.getextrema()
         delta,phase=min((max(abs(value-channel) for bounds,channel in zip(bands,color) for value in bounds),i)
                         for i,color in enumerate(palette))
@@ -369,6 +380,30 @@ def run(mode,interruption=None):
         tap(bar,points[2])
         same,points=wait(lambda: overlay("Arrow","箭头"),"same layer below arrow control")
         require(same==layer,"Arrow changed drawing HWND")
+        if mode=="ink":
+            def move(dx):
+                guard()
+                point=(x+dx,y+64)
+                require(pid(layer)==process.pid and u.GetForegroundWindow()==bar and
+                        u.WindowFromPoint(w.POINT(*point))==layer and u.SetCursorPos(*point),
+                        "Expected own drawing target")
+            move(56)
+            settle(.1,guard)
+            move(56)
+            u.mouse_event(2,0,0,0,0)
+            try:
+                for dx in range(64,265,8):
+                    move(dx)
+                    settle(.025,guard)
+            finally:
+                u.mouse_event(4,0,0,0,0)
+            wait(lambda: row("overlay")==[str(layer),"Arrow","hit=True","active=False","marks=True"],
+                 "committed arrow on paused layer")
+            tap(bar,points[0])
+            wait(lambda: tools("操作桌面") and row("overlay")==[str(layer),"-","hit=False","active=False","marks=True"]
+                 and u.WindowFromPoint(w.POINT(120,80))==source,"marked desktop pass-through")
+            note("F09-09 paused arrow committed on same layer, desktop input restored")
+            return
         tap(bar,points[0])
         wait(lambda: tools("操作桌面") and row("overlay")==["hidden"] and not u.IsWindowVisible(ptr(layer))
              and u.WindowFromPoint(w.POINT(120,80))==source, "desktop mode releases the page")
@@ -553,7 +588,7 @@ def run(mode,interruption=None):
             pause(bar,buttons)
             same,buttons=state(True,since,1)
             require(same==bar,"Pause replaced HWND")
-            if compact:
+            if compact or mode=="ink":
                 paused_ink(bar)
             paint(1)
             settle(.38,guard)
@@ -585,7 +620,7 @@ def run(mode,interruption=None):
             require((preference.read_bytes()==b"1" if privacy else not preference.exists()) and
                     not u.IsWindow(ptr(bar)), "Privacy preference changed or controller survived export")
             note(f"{case} {mode} privacy preference unchanged, original HWND destroyed, F8 released")
-        verify(app/"env/bin/ffmpeg.exe",movie,width,height,interruption,replacement=mode=="confirm")
+        verify(app/"env/bin/ffmpeg.exe",movie,width,height,interruption,replacement=mode=="confirm",ink=mode=="ink")
         if layout:
             if not mode.startswith("layout-both-"): require(row("boundaries")==["1"],"Layout change did not trim exactly one live segment")
             require(row("limits")==["1",str(interruption.first_frames)],"Pending frame limit did not match sealed clip")
@@ -622,8 +657,8 @@ def check_host():
 
 def main():
     modes=sys.argv[1:]
-    require(modes and set(modes)<={"standard","full","private-full","fallback-full"} and len(modes)==len(set(modes)),
-            "Choose standard/full/private-full/fallback-full")
+    require(modes and set(modes)<={"ink","standard","full","private-full","fallback-full"} and len(modes)==len(set(modes)),
+            "Choose ink/standard/full/private-full/fallback-full")
     check_host()
     failed=[]
     for mode in modes:
