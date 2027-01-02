@@ -567,7 +567,7 @@ public partial class SaveWindow
                             host!=bar || !State().StartsWith(expectedState ?? (caption=="暂停" ? "录制中" : micLoss ? "音频设备中断" : encoder ? "编码器中断" : reconnect && caption=="继续" ? "屏幕布局已恢复" : disconnect && caption=="停止并剪辑" ? "屏幕布局已变化" : "已暂停")) || ButtonFor(caption)!=tool) ||
                         TopLevel.GetTopLevel(tool)!=host || !bounds.Contains(at) ||
                         !new Rect(tool.Bounds.Size).Contains(tool.PointToClient(at)) ||
-                        !MacPointer.MacBarTarget(host,at))
+                        !MacPointer.MacBarTarget(host,at,retinaInk && host==bar && (ink || caption=="撤销") ? Visible<RecordingInkBoard>() : null))
                         throw new IOException($"Unsafe paused toolbar target {caption} at {at}");
                 }
                 Trace("click "+caption);
@@ -1863,10 +1863,12 @@ internal static partial class MacPointer
             $"center={center==number} passThrough={InkFlag(ink,sel_registerName("ignoresMouseEvents"))}";
     }
 
-    internal static bool MacBarTarget(Window bar,PixelPoint point)
+    internal static bool MacBarTarget(Window bar,PixelPoint point,RecordingInkBoard? drawing=null)
     {
+        // After drawing, AppKit can make this take's own transparent window
+        // key. Exercise the first real click back on the controller.
         var window=NativeWindow(bar);
-        if (window==0 || !bar.IsActive || !bar.IsVisible) return false;
+        if (window==0 || !bar.IsVisible) return false;
         var number=Send(window,sel_registerName("windowNumber"));
         var app=Send(objc_getClass("NSApplication"),sel_registerName("sharedApplication"));
         var workspace=Send(objc_getClass("NSWorkspace"),sel_registerName("sharedWorkspace"));
@@ -1877,7 +1879,10 @@ internal static partial class MacPointer
             InkFlag(window,sel_registerName("ignoresMouseEvents"))==0 &&
             GetInteger(front,sel_registerName("processIdentifier"))==Environment.ProcessId &&
             (modal==0 || modal==window && (bar is RecordingOptions ||
-                bar.Owner is Window { Title:"FlyPin · 录屏" } && bar.Title is "重新录制" or "退出录屏")) && Send(app,sel_registerName("keyWindow"))==window &&
+                bar.Owner is Window { Title:"FlyPin · 录屏" } && bar.Title is "重新录制" or "退出录屏")) &&
+            (bar.IsActive && Send(app,sel_registerName("keyWindow"))==window ||
+                drawing is { IsActive:true,IsVisible:true,IsHitTestVisible:true } &&
+                InkNumber(drawing)>0 && Send(app,sel_registerName("keyWindow"))==NativeWindow(drawing)) &&
             number>0 && ScrollWindowAt(point)==number;
     }
 
