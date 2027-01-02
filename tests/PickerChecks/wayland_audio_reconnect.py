@@ -203,7 +203,7 @@ def seat(stack,out,loss,x11,output,manual,quick):
     muted_retake=sys.argv[-1] in ("retake-muted","x11-retake-muted")
     quick_paused=sys.argv[-1]=="quick-paused-loss"
     mute_reconnect=sys.argv[-1] in ("mute-reconnect","x11-mute-reconnect")
-    startup_retry=sys.argv[-1]=="x11-startup-retry"
+    startup_retry=sys.argv[-1] in ("x11-startup-retry","weston-startup-retry")
     mixed=quick or muted_retake or startup_retry
     retake_default=os.getenv("FLYPIN_RETAKE_DEFAULT")=="1"
     modal_loss=os.getenv("FLYPIN_MODAL_DEFAULT")=="1"
@@ -396,8 +396,8 @@ def seat(stack,out,loss,x11,output,manual,quick):
         sinks=sorted(s["index"] for s in json.loads(ctl("-f","json","list","sinks")))
         assert len(sinks)==3
     if startup_retry:
-        assert x11 and not default_stream and not output
-        app=launch("app","./FlyPin.Save","x11-startup-retry")
+        assert not default_stream and not output and x11==(sys.argv[-1]=="x11-startup-retry")
+        app=launch("app","./FlyPin.Save",sys.argv[-1])
         wait(Path("selected").is_file,"first dialog closed after successful device checks",18)
         def empty():
             assert not routes() and not list(Path.cwd().rglob(".FlyPin-*"))
@@ -420,11 +420,11 @@ def seat(stack,out,loss,x11,output,manual,quick):
         assert app.wait(timeout=18)==0 and Path("step.txt").read_text()=="done"
         empty()
         assert sources()==restored
-        text=(f"Xvfb private Pulse. Removed flypin_selected after first confirmation, before worker launch. {reply}. "
+        text=(f"{platform} private Pulse. Removed flypin_selected after first confirmation, before worker launch. {reply}. "
               "Second dialog blocked Start and retained both IDs. Restored renamed mic at index 2 to 1, "
               "refreshed and cancelled. No recording session, MKV or MP4 left.")
         (out/"result.txt").write_text(text+"\n")
-        print("::notice title=X11 F09-07 startup retry::"+text)
+        print(f"::notice title={platform} F09-07 startup retry::"+text)
         return
     for hz in ((800,1200,1600) if mixed and not follow else (800,1200)):
         wave=array.array("h",(round(8400*math.sin(math.tau*hz*n/48000)) for n in range(48000//hz)))
@@ -1037,7 +1037,7 @@ if __name__=="__main__":
     output=sys.argv[-1] in ("output-loss","x11-output-stop")
     manual=sys.argv[-1]=="paused-loss"
     quick=sys.argv[-1] in ("quick-paused-loss","quick-mix-loss","x11-quick-mix-loss")
-    loss=x11 or output or manual or quick or sys.argv[-1] in ("loss","retake-muted","mute-reconnect")
+    loss=x11 or output or manual or quick or sys.argv[-1] in ("loss","retake-muted","mute-reconnect","weston-startup-retry")
     try:
         if len(sys.argv)==2+int(loss):
             supervise(Path(sys.argv[1]).resolve(strict=True),loss,x11)

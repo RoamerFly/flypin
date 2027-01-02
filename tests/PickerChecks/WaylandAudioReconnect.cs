@@ -42,13 +42,13 @@ internal sealed class WaylandAudioReconnect : Application
         mutedRetake=args is ["retake-muted" or "x11-retake-muted"];
         muteReconnect=args is ["mute-reconnect" or "x11-mute-reconnect"];
         quickPaused=args is ["quick-paused-loss"];
-        StartupRetry=args is ["x11-startup-retry"];
-        x11=StartupRetry || pulseStop || retakeRace || args is ["x11-mute-reconnect" or "x11-retake-muted" or "x11-loss" or "x11-output-stop" or "x11-quick-mix-loss"];
+        StartupRetry=args is ["x11-startup-retry" or "weston-startup-retry"];
+        x11=args is ["x11-startup-retry"] || pulseStop || retakeRace || args is ["x11-mute-reconnect" or "x11-retake-muted" or "x11-loss" or "x11-output-stop" or "x11-quick-mix-loss"];
         output=args is ["output-loss" or "x11-output-stop"];
         manual=args is ["paused-loss"];
         quick=quickPaused || args is ["quick-mix-loss" or "x11-quick-mix-loss"];
         pipewire=args is ["pipewire-mix-loss"];
-        loss=x11 || output || manual || quick || pipewire || mutedRetake || muteReconnect || args is ["loss"];
+        loss=StartupRetry || x11 || output || manual || quick || pipewire || mutedRetake || muteReconnect || args is ["loss"];
         if (!OperatingSystem.IsLinux() || args.Length!=0 && !loss || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-audio-") ||

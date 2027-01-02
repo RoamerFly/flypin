@@ -2595,6 +2595,7 @@ jobs:
             || contains(github.event.head_commit.message, '[retake-muted]') && 'retake-muted'
             || contains(github.event.head_commit.message, '[x11-retake-muted]') && 'x11-retake-muted'
             || contains(github.event.head_commit.message, '[x11-startup-retry]') && 'x11-startup-retry'
+            || contains(github.event.head_commit.message, '[weston-startup-retry]') && 'weston-startup-retry'
             || 'paused-loss' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
