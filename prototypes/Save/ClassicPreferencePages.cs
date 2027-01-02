@@ -95,6 +95,7 @@ public partial class SaveWindow
                 // the original service accounts, never half-edited endpoints.
                 draft = new PreferenceDraft
                 {
+                    PortablePrivacy = original.PortablePrivacy,
                     Translation = original.Translation with { Custom = false, Language = 0 },
                     VisionAddress = original.VisionAddress,
                     VisionKey = original.VisionKey,
@@ -200,6 +201,8 @@ public partial class SaveWindow
                     Switch("关闭主窗口时收至托盘", draft.Tray, b => draft.Tray = b);
                     Switch("录制隐形", draft.Privacy, b => draft.Privacy = b, unavailable["privacy"]);
                     if (DesktopWindowPrivacy.Supported) Info("默认关闭。开启后，截图、录屏和屏幕共享可能看不到 FlyPin 窗口、错误弹窗和标注。点击应用设置后生效。");
+                    else if (draft.PortablePrivacy is bool privacy && (privacy || privacy != original.PortablePrivacy))
+                        Info($"配置中的录制隐形偏好为「{(privacy ? "开启" : "关闭")}」。本机仅保留偏好，截图、录屏和屏幕共享仍可能显示 FlyPin 窗口。");
                     Switch(OperatingSystem.IsWindows() ? "登录 Windows 后启动" : "登录后启动 FlyPin",
                         draft.Login, b => draft.Login = b, unavailable["login"]);
                     if (unavailable["login"] != null)

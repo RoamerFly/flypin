@@ -99,6 +99,7 @@ groups_42 = {
     "busy-dialog": ("pin-busy", "dialog"),
     "busy-live": ("pin-busy", "live"),
     "transfer-f8": ("preference-transfer", "f8"),
+    "transfer-privacy": ("preference-transfer", "privacy"),
 }
 groups_41 = {
     "transfer-fields": ("preference-transfer", "fields"),

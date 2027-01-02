@@ -414,7 +414,10 @@ internal sealed class RecordingOptions : Window
     internal async Task RestoreAfterDeviceLoss(RecordingOptions previous, RecordingAudioDevice[] devices)
     {
         foreach (var (from,to) in new[]{(previous.output,output),(previous.input,input),(previous.camera,camera)})
+        {
             if (previous.deviceLabels.TryGetValue(from,out var labels)) deviceLabels[to]=new(labels);
+            if (previous.deviceSuffixes.TryGetValue(from,out var suffixes)) deviceSuffixes[to]=new(suffixes);
+        }
         system.IsChecked=(previous.Source&1)!=0;
         mic.IsChecked=(previous.Source&2)!=0;
         cues.IsChecked=cues.IsEnabled && previous.Clicks;
@@ -452,6 +455,7 @@ internal sealed class RecordingOptions : Window
     // Keep duplicate labels attached to the same device for this dialog,
     // including while an ID is absent. Never use a menu position as an ID.
     private readonly Dictionary<ComboBox,Dictionary<(string Id,string Name),string>> deviceLabels=new();
+    private readonly Dictionary<ComboBox,Dictionary<string,string>> deviceSuffixes=new();
 
     private void Populate(ComboBox box,string first,IEnumerable<(string Id,string Name)> devices,string? wanted)
     {
@@ -459,21 +463,32 @@ internal sealed class RecordingOptions : Window
         var all=devices.ToArray();
         var items=new List<Device> { new(first) };
         if (!deviceLabels.TryGetValue(box,out var labels)) deviceLabels[box]=labels=new();
+        if (!deviceSuffixes.TryGetValue(box,out var suffixes)) deviceSuffixes[box]=suffixes=new();
         var used=new HashSet<string>(labels.Values,StringComparer.Ordinal) { first,unavailable };
         var duplicates=all.GroupBy(d=>d.Name).Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet();
+        // Reserve old numbers before new arrivals can claim them. When two
+        // groups merge, existing labels (even absent IDs) win, then the
+        // selected ID. The menu itself stays in the provider's order.
+        foreach (var device in all.OrderByDescending(d=>d.Id==wanted).ThenBy(d=>d.Id,StringComparer.Ordinal))
+        {
+            if (labels.ContainsKey(device) || !suffixes.TryGetValue(device.Id,out var suffix)) continue;
+            if (used.Add(device.Name+suffix)) labels.Add(device,device.Name+suffix);
+        }
         foreach (var device in all)
         {
             if (!labels.TryGetValue(device,out var label))
             {
                 label=device.Name;
-                if (duplicates.Contains(label) || !used.Add(label))
+                if (suffixes.ContainsKey(device.Id) || duplicates.Contains(label) || !used.Add(label))
                 {
                     int n=used.Contains(device.Name) && labels.ContainsValue(device.Name) ? 2 : 1;
                     do { label=$"{device.Name} ({n++})"; } while (!used.Add(label));
                 }
                 labels.Add(device,label);
             }
-            items.Add(new(device.Name,device.Id,Suffix:label[device.Name.Length..]));
+            string suffix=label[device.Name.Length..];
+            if (suffix.Length!=0) suffixes[device.Id]=suffix;
+            items.Add(new(device.Name,device.Id,Suffix:suffix));
         }
         int index=items.FindIndex(d=>d.Id==wanted);
         if (index<0)

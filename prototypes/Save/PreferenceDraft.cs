@@ -14,6 +14,9 @@ public partial class SaveWindow
     {
         public override string ToString() => "FlyPin 设置草稿";
         internal bool Tray = true, Privacy, Login, FileMenu, Documents, OpenPins, Updates = true;
+        // Unsupported desktops keep the Windows preference for XML round trips.
+        // It must never become the checked state of the disabled system switch.
+        internal bool? PortablePrivacy;
         internal bool Global = true, Pause, ToolbarOnRelease = true, OcrCopy;
         internal int Theme = ThemePreference.SystemIndex, History = 100, Regions = 100;
         internal string SaveFolder = "", Model = "", Instructions = "";
@@ -101,6 +104,8 @@ public partial class SaveWindow
             {
                 Tray = Read("托盘", () => CloseToTrayPreference.Read(Data), true),
                 Privacy = SystemOption("privacy", DesktopWindowPrivacy.State),
+                PortablePrivacy = DesktopWindowPrivacy.Supported ? null :
+                    Read<bool?>("录制隐形偏好", () => DesktopWindowPrivacy.Preference.Read(Data), null),
                 Login = SystemOption("login", LoginStartup.Read),
                 FileMenu = SystemOption("menu", FileManagerIntegration.Read),
                 Documents = SystemOption("documents", FileManagerIntegration.ReadDocuments),
@@ -214,7 +219,13 @@ public partial class SaveWindow
                 if (unavailable.GetValueOrDefault("login") == null) Change(old.Login, next.Login, setLogin);
                 if (unavailable.GetValueOrDefault("menu") == null) Change(old.FileMenu, next.FileMenu, FileManagerIntegration.Set);
                 if (unavailable.GetValueOrDefault("documents") == null) Change(old.Documents, next.Documents, enabled => FileManagerIntegration.Documents(enabled));
-                if (unavailable.GetValueOrDefault("privacy") == null) Change(old.Privacy, next.Privacy, enabled => DesktopWindowPrivacy.Set(view, enabled));
+                if (!DesktopWindowPrivacy.Supported)
+                {
+                    if (next.PortablePrivacy is bool privacy && old.PortablePrivacy != privacy)
+                        Save(ProfilePreferences.DisplayPrivacyFile, _ => DesktopWindowPrivacy.Preference.Write(Data, privacy));
+                }
+                else if (unavailable.GetValueOrDefault("privacy") == null)
+                    Change(old.Privacy, next.Privacy, enabled => DesktopWindowPrivacy.Set(view, enabled));
                 if (!old.Keys.SequenceEqual(next.Keys))
                 {
                     var previous = host.bindings;

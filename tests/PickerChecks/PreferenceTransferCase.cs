@@ -66,6 +66,31 @@ public partial class SaveWindow
             }
             switch (Environment.GetEnvironmentVariable("FLYPIN_PREFERENCE_TRANSFER"))
             {
+                case "privacy":
+                    bool? ExportPrivacy() => (bool?)XElement.Load(new MemoryStream(ExportDraft())).Element("HideFromCapture");
+                    void ReloadPrivacy() { original = ReadPreferences(); draft = original.Copy(); }
+                    ReloadPrivacy();
+                    Check(!DesktopWindowPrivacy.Supported && !draft.Privacy && ExportPrivacy()==false,
+                        "F10-22 empty profile exports disabled");
+                    const string enable = "<Preferences><HideFromCapture>true</HideFromCapture></Preferences>";
+                    await Import(enable);
+                    Check(ExportPrivacy()==true && !draft.Privacy && !DesktopWindowPrivacy.Preference.Read(Data),
+                        "F10-22 true in draft only, unavailable switch remains off");
+                    ReloadPrivacy();
+                    Check(ExportPrivacy()==false,"F10-22 cancel discards import");
+                    await Import(enable);
+                    await CommitPreferences(_=>throw new InvalidOperationException());
+                    ReloadPrivacy();
+                    await Import("<Preferences><Theme>Dark</Theme></Preferences>");
+                    Check(!draft.Privacy && ExportPrivacy()==true && DesktopWindowPrivacy.Preference.Read(Data),
+                        "F10-22 true survives apply, reopen and omitted field");
+                    ReloadPrivacy();
+                    await Import(enable.Replace("true","false"));
+                    await CommitPreferences(_=>throw new InvalidOperationException());
+                    ReloadPrivacy();
+                    Check(!draft.Privacy && ExportPrivacy()==false && !DesktopWindowPrivacy.Preference.Read(Data),
+                        "F10-22 explicit false survives apply and reopen");
+                    break;
                 case "fields":
                     draft.Instructions = "sentinel-only";
                     await Import(SamplePreferences);

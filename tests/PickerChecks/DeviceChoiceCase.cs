@@ -32,7 +32,7 @@ public partial class SaveWindow
             await CheckWindowsInventory();
             return;
         }
-        if (list.Except(all).Any(s=>s is not ("startup-retry" or "narrow-label" or "stable-label" or "audio-label" or "removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
+        if (list.Except(all).Any(s=>s is not ("startup-retry" or "narrow-label" or "stable-label" or "renamed-label" or "audio-label" or "removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
             !(s=="linux-camera-id" && OperatingSystem.IsLinux()) &&
             (s is not ("partial-dshow" or "scan-failed" or "compact-repaired") || !OperatingSystem.IsWindows())) || list.Distinct().Count()!=list.Length)
             throw new ArgumentException("Unknown or duplicate device-choice case");
@@ -409,6 +409,44 @@ public partial class SaveWindow
                         Click("start");
                         Check(await modal.WaitAsync(stop.Token) && options.Camera=="cam-b" && options.Audio.Mic=="mic-b",
                             "F09-07/08 second ordinal commits both matching IDs");
+                        break;
+                    }
+                    case "renamed-label":
+                    {
+                        ProfileTestDesktop.RequireProfileDesktop();
+                        await LoadVideo();
+                        corner.SelectedIndex=3;
+                        mic.IsChecked=true;
+                        input.SelectedIndex=2;
+                        cameras=new() { ["cam-c"]="备用", ["cam-d"]="备用" };
+                        devices=[];
+                        Click("refreshDevices");
+                        Check(!start.IsEnabled && options.Camera==null,"F09-08 original pair disconnected");
+                        cameras=new() { ["cam-b"]="会议", ["cam-a"]="会议", ["cam-d"]="备用", ["cam-c"]="备用" };
+                        devices=[new("mic-b","会议麦克风",false)];
+                        Click("refreshDevices");
+                        Check(start.IsEnabled && options.Camera=="cam-b" && options.Corner==3 &&
+                            camera.SelectedItem?.ToString()=="会议 (2)" && input.SelectedItem?.ToString()=="会议麦克风 (2)",
+                            $"F09-07/08 renamed IDs retain suffixes after reconnect: {camera.SelectedItem}, {input.SelectedItem}");
+                        // Two former number twos now compete for a fresh name.
+                        cameras=new() { ["cam-d"]="合并", ["cam-c"]="合并", ["cam-b"]="合并", ["cam-a"]="合并" };
+                        Click("refreshDevices");
+                        bool Unique()=>camera.Items.Cast<object>().Select(x=>x.ToString()).Distinct().Count()==camera.ItemCount;
+                        Check(Unique() && camera.SelectedItem?.ToString()=="合并 (2)" && options.Camera=="cam-b",
+                            "F09-08 selected ID keeps its number when two groups merge");
+                        // The missing cam-d still owns 备用 (2), so cam-b must
+                        // use another number until it returns to its own name.
+                        cameras=new() { ["cam-b"]="备用", ["cam-c"]="备用" };
+                        Click("refreshDevices");
+                        Check(Unique() && camera.SelectedItem?.ToString()=="备用 (3)" && options.Camera=="cam-b",
+                            "F09-08 absent ID reserves its original number");
+                        cameras=new() { ["cam-d"]="备用", ["cam-b"]="会议", ["cam-a"]="会议" };
+                        Click("refreshDevices");
+                        Check(Unique() && camera.SelectedItem?.ToString()=="会议 (2)" && options.Corner==3,
+                            "F09-08 returning to a prior name restores its reserved suffix");
+                        Click("start");
+                        Check(await modal.WaitAsync(stop.Token) && options.Camera=="cam-b" && options.Audio.Mic=="mic-b" &&
+                            options.Corner==3,"F09-07/08 preflight retains original IDs and corner after renaming");
                         break;
                     }
                     case "stable-label":

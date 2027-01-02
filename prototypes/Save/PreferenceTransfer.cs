@@ -47,7 +47,8 @@ public partial class SaveWindow
                 new XElement("NestedCaptureCursor", draft.Guides.NestedCaptureCursor),
                 new XElement("CloseToTray", draft.Tray), new XElement("Hotkeys", draft.Global),
                 new XElement("PauseFullscreen", draft.Pause), new XElement("OcrDirectCopy", draft.OcrCopy),
-                new XElement(ProfilePreferences.DisplayPrivacyField, draft.Privacy),
+                (DesktopWindowPrivacy.Supported ? draft.Privacy : draft.PortablePrivacy) is bool privacy
+                    ? new XElement(ProfilePreferences.DisplayPrivacyField, privacy) : null,
                 new XElement(ProfilePreferences.OpenAsPinsField, draft.OpenPins),
                 new XElement(ProfilePreferences.RegionReleaseField, draft.ToolbarOnRelease),
                 new XElement("HistoryLimit", draft.History), new XElement("RegionHistoryLimit", draft.Regions),
@@ -194,6 +195,8 @@ public partial class SaveWindow
                 next.ToolbarOnRelease = Flag(ProfilePreferences.RegionReleaseFile, next.ToolbarOnRelease);
                 next.OcrCopy = Flag(ProfilePreferences.OcrCopyFile, next.OcrCopy);
                 if (DesktopWindowPrivacy.Supported) next.Privacy = Flag(ProfilePreferences.DisplayPrivacyFile, next.Privacy);
+                else if (files.TryGetValue(ProfilePreferences.DisplayPrivacyFile, out var privacy))
+                    next.PortablePrivacy = privacy[0] == '1';
                 if (files.ContainsKey("theme.txt")) next.Theme = ThemePreference.Read(path);
                 if (files.ContainsKey(HistoryLimits.LimitFile(false))) next.History = HistoryLimits.Read(path);
                 if (files.ContainsKey(HistoryLimits.LimitFile(true))) next.Regions = HistoryLimits.Read(path, true);
