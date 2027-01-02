@@ -1348,6 +1348,22 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
                     finally:
                         GLib.source_remove(timer)
                 verify_box("inner",False)
+                if os.getenv("FLYPIN_SNAP_REVOKE")=="1":
+                    key("F2")
+                    wait(lambda:observed().count("up F2")==1,"whole-window mode")
+                    settle(.35)
+                    verify_box("before-unfullscreen",True)
+                    origin.unfullscreen()
+                    wait(lambda:not geometry()[0] and "page=normal" in shell()[-1]
+                         and "pickerRole=0" in shell()[-1],"Shell removed fullscreen panel state")
+                    settle(.6)
+                    xd("mousemove",401,270,"sleep",.35,"click",1)
+                    wait(lambda:"toolbar 310,205,185,154" in observed(),"fallback to visual outer panel")
+                    snap("revoked-outer")
+                    key("Escape")
+                    wait(lambda:"closed" in observed(),"cancel after fullscreen exit")
+                    assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
+                    return "F01-06 GNOME fullscreen exit before click: visual panel 310,205,185,154 instead of stale fullscreen"
                 if os.getenv("FLYPIN_SNAP_WHOLE")=="1":
                     key("F2")
                     wait(lambda:observed().count("up F2")==1,"F2 released before fullscreen click")
