@@ -99,6 +99,10 @@ internal sealed partial class PinWindow
         ChangeOpacity(previous?.Opacity ?? 1);
     }
 
+    // A Wayland wheel event can reuse the last local mouse position after
+    // Mutter has moved the frame. Keep the image fraction until motion.
+    private (Point Local, Point Fraction, Size Size)? wheelAnchor;
+
     private void Wheel(PointerWheelEventArgs e)
     {
         if (editingForSave) return;
@@ -133,9 +137,12 @@ internal sealed partial class PinWindow
             {
                 // Mutter frame coordinates and Avalonia window sizes are logical.
                 cancelPlacement = true;
-                int Offset(double at, double before, double after) => (int)Math.Round(
-                    (before - after) * Math.Clamp((at - inset) / Math.Max(1, before - inset * 2), 0, 1));
-                _ = AnchorGnomeWheel(Offset(point.X, w, Width), Offset(point.Y, h, Height));
+                double Fraction(double at, double length) =>
+                    Math.Clamp((at - inset) / Math.Max(1, length - inset * 2), 0, 1);
+                var anchor = wheelAnchor is { } last && last.Local == point && last.Size == new Size(w,h)
+                    ? last.Fraction : new Point(Fraction(point.X,w), Fraction(point.Y,h));
+                wheelAnchor = (point,anchor,new Size(Width,Height));
+                _ = AnchorGnomeWheel((int)Math.Round((w-Width)*anchor.X), (int)Math.Round((h-Height)*anchor.Y));
             }
             return;
         }
@@ -180,6 +187,15 @@ internal sealed partial class PinWindow
             pointer = null;
         }
         Closed += (_,_) => EndGrip();
+        if (DesktopCapture.UsesPortal)
+        {
+            view.PointerExited += (_,_) => wheelAnchor = null;
+            view.PointerMoved += (_,e) => {
+                if (wheelAnchor?.Local != e.GetPosition(this)) wheelAnchor = null;
+            };
+            view.PointerPressed += (_,_) => wheelAnchor = null;
+            Deactivated += (_,_) => wheelAnchor = null;
+        }
         view.PointerWheelChanged += (_, e) => Wheel(e);
         view.PointerPressed += (_, e) =>
         {
