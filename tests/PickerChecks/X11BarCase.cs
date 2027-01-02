@@ -279,8 +279,11 @@ public partial class SaveWindow
                 // 8px shaft, 16px base of the filled triangle near x=406.
                 int head=columns[402..415].Max();
                 bool ok=after ? left is >=94 and <=104 && right is >=414 and <=425 &&
-                    top<123 && bottom>133 && Math.Abs(top+bottom-255)<=4 && shaft is >=5 and <=11 &&
-                    head>=shaft+3 && columns[108..395].All(n=>n is >=5 and <=11) && extra==0 : right<0;
+                    // The axis lies between rows 127 and 128. A 12-row red
+                    // core spans rows 122 through 133 inclusive.
+                    top<=122 && bottom>=133 && Math.Abs(top+bottom-255)<=4 && shaft is >=5 and <=11 &&
+                    head is >=12 and <=18 && head>=shaft+3 && columns[108..395].All(n=>n is >=5 and <=11) &&
+                    columns[right]<head && columns[416..421].Max()<head && extra==0 : right<0;
                 if (!ok) bad++;
                 samples.Add($"{samples.Count} {left},{top}-{right},{bottom} shaft={shaft} head={head} extra={extra} ok={ok}");
             }
