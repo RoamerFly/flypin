@@ -132,14 +132,14 @@ internal sealed partial class RegionPicker
         var monitor = MonitorBounds(area);
         bool showSnap = targets != null && depth == 0 && !Browsing && (!passive || passiveSnap);
         int state = (recalled == null ? 0 : inkMode ? 1 : shape != null ? 2 : 3) + (Dark ? 4 : 0) + (CanStartMedia ? 8 : 0) + (passive ? 16 : 0) + (depth > 0 ? 32 : 0)
-            + (!showSnap ? 0 : targets!.VisualOnly ? 64 : 128) + (CanStartScroll ? 256 : 0);
+            + (!showSnap ? 0 : FullscreenSnap ? 512 : targets!.VisualOnly ? 64 : 128) + (CanStartScroll ? 256 : 0);
         if (keyRows == null || state != hintState)
         {
             var rows = new List<(FormattedText Key,FormattedText Action)>();
             void Add(string key, string title) => rows.Add((Caption(key,InkAccent), Caption(title,InkForeground)));
             void AddSnap()
             {
-                if (showSnap) Add("F2",targets!.VisualOnly ? "切换图像内框和外框" : "切换元素吸附");
+                if (showSnap) Add("F2",FullscreenSnap ? "切换图像内框和整窗" : targets!.VisualOnly ? "切换图像内框和外框" : "切换元素吸附");
             }
             if (passive)
             {

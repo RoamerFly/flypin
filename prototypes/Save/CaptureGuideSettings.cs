@@ -25,7 +25,7 @@ internal sealed record CaptureGuideSettings(
     internal static string SnapPreference => DesktopCapture.UsesPortal
         ? "优先吸附图像内框（F2 临时切换）" : "优先吸附到控件（F2 临时切换）";
     internal static string SnapShortcut => DesktopCapture.UsesPortal
-        ? "F2 在图像内框和外框之间切换" : "F2 临时切换控件或整窗吸附";
+        ? "F2 切换内外框，确认全屏窗口时切换整窗" : "F2 临时切换控件或整窗吸附";
     internal static CaptureGuideSettings Defaults { get; } = new();
     private static readonly JsonSerializerOptions Json = new()
     {

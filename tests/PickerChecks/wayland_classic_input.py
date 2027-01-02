@@ -1238,7 +1238,7 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
                 assert reference.getpixel((345,370))==(170,202,254)
                 def check_page(label,outer):
                     shot=snap(label)
-                    for point,lit in [((410,300),True),((550,330),True),((345,370),outer),((640,235),outer),((740,375),False)]:
+                    for point,lit in [((410,300),True),((550,330),True),((345,370),outer),((640,235),outer),((740,375),outer),((1300,750),outer)]:
                         assert (shot.getpixel(point)==reference.getpixel(point))==lit,(label,point,observed())
                     assert page_title()==before and not focus_changes,(page_title(),focus_changes)
                 if chrome_case:
@@ -1280,7 +1280,7 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
                 assert observed().count("down F2")==observed().count("up F2")==2 and not focus_changes
                 assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
                 engine="standalone Chrome" if chrome_case else "WebKit"
-                return f"F01-06 GNOME focused {engine} page, rounded button 200x80, F2 to 400x260 panel and back, text click, Escape, trusted F2 returned"
+                return f"F01-06 GNOME focused {engine} page, rounded button 200x80, F2 to full window beyond 400x260 panel and back, text click, Escape, trusted F2 returned"
             if snap_apps:
                 assert passive and full and headless
                 assert reference.getpixel((875,330))==(24,95,163)
@@ -1315,7 +1315,8 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
                     shot=snap(label)
                     assert shot.getpixel((375,250))==reference.getpixel((375,250)),label
                     assert (shot.getpixel((325,335))==reference.getpixel((325,335)))==outer,label
-                    assert shot.getpixel((915,385))!=reference.getpixel((915,385)),label
+                    for pt in ((915,385),(1300,750)):
+                        assert (shot.getpixel(pt)==reference.getpixel(pt))==outer,label
                 if os.getenv("FLYPIN_FROZEN_SOURCE")=="1":
                     # Deliberately stop servicing this GTK/portal main loop.
                     # Input and screenshots are processed by the separate Shell
@@ -1347,6 +1348,19 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
                     finally:
                         GLib.source_remove(timer)
                 verify_box("inner",False)
+                if os.getenv("FLYPIN_SNAP_WHOLE")=="1":
+                    key("F2")
+                    wait(lambda:observed().count("up F2")==1,"F2 released before fullscreen click")
+                    settle(.35)
+                    verify_box("whole",True)
+                    xd("click",1)
+                    wait(lambda:"toolbar 0,0,1600,1000" in observed(),"entire source window selected")
+                    snap("whole-clicked")
+                    key("Escape")
+                    wait(lambda:"closed" in observed() and source_ready(),"cancel selected window")
+                    assert not focus_changes and events==released==["F1"],observed()
+                    assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
+                    return "F01-06 GNOME single fullscreen source F2 then click: 0,0,1600,1000, Escape without output"
                 for i in (1,2):
                     xd("keydown","F2")
                     settle(.65)
@@ -1364,7 +1378,7 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
                 assert events==released==["F1","F2"] and not focus_changes,(events,released,focus_changes)
                 assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
                 return ("F01-06/38 GNOME 50 fullscreen GTK, private portal pixels, F2 twice paired, "
-                        "115x78 button → 185x154 panel → button, Escape, focus retained, F2 released")
+                        "115x78 button → fullscreen window → button, Escape, focus retained, F2 released")
             if not refreshing:
                 assert reference.getpixel((367,297))==(23,199,120) and reference.getpixel((925,442))==(247,203,75), (
                     "missing real GTK source colours",reference.getpixel((367,297)),reference.getpixel((925,442)))

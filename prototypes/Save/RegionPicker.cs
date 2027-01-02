@@ -33,6 +33,12 @@ internal sealed partial class RegionPicker : Decorator
     private void PreserveSourceFocus(bool keep)
     {
         passive = keep;
+        if (!keep && passiveSnap)
+        {
+            passiveSnap = false;
+            hover = null;
+            hoverMode = null;
+        }
         Focusable = !keep;
         if (!keep && layerWarning == PassiveTextHint) layerWarning = null;
         InvalidateVisual();
@@ -78,8 +84,22 @@ internal sealed partial class RegionPicker : Decorator
 
     private PixelPoint SnapPoint(Point point) => SamplePoint(ContentRect(), selectionSize, point);
 
-    private PixelRect? Hit(Point point, bool commit = false) => CanSnap && ContentRect().Contains(point)
-        ? targets!.Hit(snapPixels!,SnapPoint(point),commit) : null;
+    // BeginSnap is only a preflight. The Shell confirms the focused fullscreen
+    // source and the F2 binding after matching this selector. A portal may still
+    // return a crop, so recheck the single output at hover and commit.
+    private bool FullscreenSnap => passive && passiveSnap && targets?.VisualOnly == true &&
+        depth == 0 && !Browsing && !combinedDisplay && !custom && !confirmPortal &&
+        physicalBounds is { } desktop && desktop.Size == selectionSize &&
+        TopLevel.GetTopLevel(this) is Window host && host.Screens.All is [var screen] &&
+        screen.Bounds == desktop;
+    private string? SnapMode => targets is { Elements: false } && FullscreenSnap ? "整窗" : targets?.Mode;
+
+    private PixelRect? Hit(Point point, bool commit = false)
+    {
+        if (!CanSnap || !ContentRect().Contains(point)) return null;
+        if (!targets!.Elements && FullscreenSnap) return new PixelRect(selectionSize);
+        return targets.Hit(snapPixels!,SnapPoint(point),commit);
+    }
 
     private void Hover(Point point)
     {
@@ -94,9 +114,9 @@ internal sealed partial class RegionPicker : Decorator
         else targets?.CancelControls();
         var next = Hit(point);
         // A provider refusal can change the hint without changing the box.
-        if (hover == next && hoverMode==targets?.Mode) return;
+        if (hover == next && hoverMode==SnapMode) return;
         hover = next;
-        hoverMode = targets?.Mode;
+        hoverMode = SnapMode;
         InvalidateVisual();
     }
     private int regionIndex = -1;
@@ -300,7 +320,7 @@ internal sealed partial class RegionPicker : Decorator
         {
             if (relocation == null) hint += "\n单击吸附 · " +
                 (passive && DesktopCapture.UsesPortal && !passiveSnap ? "全屏时 F2 不可用" : "F2 切换") +
-                " · " + targets!.Mode;
+                " · " + SnapMode;
             else hint = relocation.Hint + switches;
             if (hover is PixelRect target)
             {
@@ -786,6 +806,8 @@ internal sealed partial class RegionPicker : Decorator
                 picker.PreserveSourceFocus(passive);
             }, targets == null ? null : () => {
                 picker.passiveSnap = true;
+                if (picker.CanSnap && picker.hasPointer && picker.anchor == null && picker.recalled == null)
+                    picker.Hover(picker.cursor);
                 picker.InvalidateVisual();
             }) : null;
         if (gnome?.Passive==true)
