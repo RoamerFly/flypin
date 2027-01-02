@@ -1866,8 +1866,12 @@ internal static partial class MacPointer
             if (evt==0) throw new IOException("Cannot create "+key);
             try
             {
-                if ((BarEventFlags(evt)&0x1F0000)!=0) throw new IOException("Unexpected "+key+" modifier");
-                if (modifiers!=0) CGEventSetFlags(evt,modifiers);
+                // Quartz can inherit the modifier from our preceding key-down.
+                // Reject any unrelated flag and release Command on key-up.
+                var flags=BarEventFlags(evt)&0x1F0000;
+                if (flags!=0 && (down!=0 || flags!=modifiers))
+                    throw new IOException($"Unexpected {key} modifier={flags:X}, down={down}");
+                if (modifiers!=0) CGEventSetFlags(evt,down!=0 ? modifiers : 0);
                 CGEventPost(0,evt);
             }
             finally { CFRelease(evt); }
