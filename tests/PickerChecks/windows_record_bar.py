@@ -399,8 +399,12 @@ def run(mode,interruption=None):
                     settle(.025,guard)
             finally:
                 u.mouse_event(4,0,0,0,0)
-            wait(lambda: row("overlay")==[str(layer),"Arrow","hit=True","active=False","marks=True"],
+            # A deliberate native press may activate the layer, unlike
+            # selecting the tool or restoring the layer programmatically.
+            wait(lambda: row("overlay") in ([str(layer),"Arrow","hit=True",active,"marks=True"]
+                                            for active in ("active=True","active=False")),
                  "committed arrow on paused layer")
+            note(f"F09-09 after native drag {row('overlay')}")
             tap(bar,points[0])
             wait(lambda: tools("操作桌面") and row("overlay")==[str(layer),"-","hit=False","active=False","marks=True"]
                  and u.WindowFromPoint(w.POINT(120,80))==source,"marked desktop pass-through")
