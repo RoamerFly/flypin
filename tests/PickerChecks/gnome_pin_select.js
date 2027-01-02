@@ -243,9 +243,17 @@ export default class Selection extends Extension {
                     if (tick>=3 && tick<=11) pointer.notify_absolute_motion(now,160+180*(tick-2),320);
                     if (tick===12) pointer.notify_button(now,1,Clutter.ButtonState.RELEASED);
                     if (tick===17) pointer.notify_absolute_motion(now,r.x+100,r.y+80);
-                    if (tick===18 || tick===24)
+                    if (tick===18 || tick===24 || tick===36) {
+                        note('pointer '+tick+' '+global.get_pointer().join(',')+' frame '+[r.x,r.y,r.width,r.height].join(','));
                         GLib.file_set_contents(root+'/cross-'+tick,[w.get_monitor(),r.x,r.y,r.width,r.height].join(' '));
+                    }
                     if (tick===19 || tick===20) pointer.notify_button(now,2,tick===19?Clutter.ButtonState.PRESSED:Clutter.ButtonState.RELEASED);
+                    // Observe re-entry independently when the click immediately
+                    // after the compositor move didn't reach the client.
+                    if (tick===25) pointer.notify_absolute_motion(now,2500,750);
+                    if (tick===27 || tick===28) pointer.notify_absolute_motion(now,r.x+tick*4,r.y+80);
+                    if ((tick===30 || tick===31) && r.width===384)
+                        pointer.notify_button(now,2,tick===30?Clutter.ButtonState.PRESSED:Clutter.ButtonState.RELEASED);
                     return GLib.SOURCE_CONTINUE;
                 }
                 const x=left+13, y=top+13;

@@ -476,6 +476,9 @@ internal sealed partial class PinWindow
         void Trace(string stage) => File.AppendAllText(Path.Combine(Root,"cross-scale.txt"),
             $"{stage} scale={RenderScaling} zoom={zoom} {Width}x{Height} original={originalView} active={IsActive}\n");
         Trace("opened");
+        PointerEntered+=(_,_)=>Trace("enter");
+        PointerExited+=(_,_)=>Trace("exit");
+        AddHandler(PointerMovedEvent,(_,e)=>Trace($"move {e.GetPosition(this)}"),RoutingStrategies.Tunnel,true);
         ScalingChanged+=(_,_)=>Trace("scale");
         SizeChanged+=(_,_)=>Trace("size");
         AddHandler(PointerPressedEvent,(_,e)=>Trace($"down {e.GetPosition(this)} {e.Source}"),RoutingStrategies.Tunnel,true);

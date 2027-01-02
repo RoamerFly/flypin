@@ -522,12 +522,12 @@ per-window=false
                         if zoom_move:
                             (root/"begin-grip").touch()
                             for _ in range(140):
-                                if (root/"cross-24").exists(): break
+                                if (root/"cross-36").exists(): break
                                 time.sleep(.05)
                             def moved(t):
                                 return tuple(map(int,(root/f"cross-{t}").read_text().split()))
                             before,after=moved(18),moved(24)
-                            print(f"::notice title=GNOME moved pin::{before} middle click {after}")
+                            print(f"::notice title=GNOME moved pin::{before} middle click {after} re-entry {moved(36)}")
                             assert before[1]>=1280 and before[3:]==(384,204),before
                             assert before[:3]==after[:3] and after[3:]==(round(360*secondary[2])+24,round(180*secondary[2])+24),after
                         elif env.get("FLYPIN_GNOME_SEAM_GRIP")=="1":
