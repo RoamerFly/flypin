@@ -31,10 +31,15 @@ public partial class SaveWindow
             throw new IOException("Expected isolated Windows, macOS or Xvfb workbench");
         string[] all=["overlay","tools"];
         var routes=Environment.GetEnvironmentVariable("FLYPIN_RECORD_PENS")?.Split(',') ?? all;
+        if (routes is ["transition"])
+        {
+            ProfileTestDesktop.Require();
+            all=["transition"];
+        }
         if (routes.Except(all).Any() || routes.Distinct().Count()!=routes.Length || (x11 || mac) && routes.Length!=1)
             throw new ArgumentException("Unexpected recording annotation route");
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        foreach (var name in routes) await new RecordPensCase(app,timeout.Token).Run(name=="tools");
+        foreach (var name in routes) await new RecordPensCase(app,timeout.Token).Run(name=="tools",name=="transition");
     }
 }
 
@@ -90,7 +95,7 @@ internal sealed partial class RecordPensCase(IClassicDesktopStyleApplicationLife
         last=layer;
     }
 
-    internal async Task Run(bool tools)
+    internal async Task Run(bool tools,bool transition)
     {
         bool mac=OperatingSystem.IsMacOS();
         bool native=OperatingSystem.IsLinux() || mac;
@@ -165,6 +170,7 @@ internal sealed partial class RecordPensCase(IClassicDesktopStyleApplicationLife
             using var mouse=native ? null : new ShapePointer(canvas,p=>new Point(p.X,p.Y));
             if (tools) await Tools(bar,mouse);
             else if (rig!=null) await OverlayNative(rig,receiver,layer,canvas);
+            else if (transition) await Transition(owner,receiver,bar,layer,canvas,mouse!,origin,inline);
             else await Overlay(owner,receiver,bar,layer,canvas,mouse!,origin);
         }
         finally { bar.Close(); owner.Close(); }
@@ -372,6 +378,126 @@ internal sealed partial class RecordPensCase(IClassicDesktopStyleApplicationLife
         await Activate("ink-arrow");
         await Activate("inkClear");
         Check(!layer.IsVisible && !layer.HasMarks && !layer.IsHitTestVisible,$"F09-12 empty {input} layer hides");
+    }
+
+    [DllImport("user32")] private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32")] private static extern nint GetWindow(nint hwnd,uint command);
+
+    private async Task Transition(Window owner,Button receiver,Window bar,RecordingInkBoard layer,
+        Grid canvas,ShapePointer mouse,PixelPoint origin,RecordingInlineInk inline)
+    {
+        var ink=Handle(layer);
+        var target=Handle(owner);
+        int hidden=0,clicks=0;
+        const int noActivate=0x08000000,through=0x20;
+        layer.PropertyChanged+=(_,e)=>{ if (e.Property==Window.IsVisibleProperty && !layer.IsVisible) hidden++; };
+        receiver.Click+=(_,_)=>clicks++;
+        await InkUndoCase.Until(()=>Hit(origin,110,64)==ink,"initial ink hit",token);
+        mouse.Start(32,64,270,64);
+        mouse.End(270,64);
+        var first=last ?? throw new IOException("Missing committed arrow");
+        async Task Inspect(bool suspended,string step)
+        {
+            var expected=suspended ? target : ink;
+            await Task.Delay(180,token);
+            string WindowAt(int x,int y)
+            {
+                var hit=Hit(origin,x,y);
+                return hit==ink ? "ink" : hit==target ? "source" : hit==Handle(bar) ? "bar" : "other";
+            }
+            File.AppendAllText(Path.Combine(Root,"hits.txt"),
+                $"{step} arrow={WindowAt(110,64)} controls={WindowAt(50,115)} flags={GetWindowLongW(ink,-20):X} active={owner.IsActive}/{bar.IsActive} error={error}\n");
+            await InkUndoCase.Until(()=>Hit(origin,110,64)==expected && Hit(origin,50,115)==Handle(bar),step,token);
+            await Task.Delay(80,token);
+            int flags=GetWindowLongW(ink,-20);
+            Check(error==null && hidden==0 && ink==Handle(layer) && IsWindowVisible(ink) &&
+                layer.IsVisible && layer.HasMarks && layer.CanUndo && layer.IsHitTestVisible!=suspended &&
+                inline.Active && inline.Panel.IsEffectivelyEnabled!=suspended &&
+                (flags&(noActivate|through))==(noActivate|(suspended?through:0)) &&
+                canvas.Background is ISolidColorBrush bg && bg.Color.A==(suspended?0:1) &&
+                last!=null && first.AsSpan().SequenceEqual(last),
+                $"F09-09 {step} scale={owner.RenderScaling} visible={IsWindowVisible(ink)} hidden={hidden} style={flags:X} suspended={suspended}");
+            using var visual=new RenderTargetBitmap(size,new Vector(96,96));
+            visual.Render(canvas);
+            string file=Path.Combine(Root,step+".png");
+            visual.Save(file,new PngBitmapEncoderOptions());
+            using var image=SKBitmap.Decode(file);
+            Check(image.GetPixel(110,64).Alpha==255 && image.GetPixel(259,69).Alpha>220 &&
+                image.GetPixel(110,32).Alpha<=1,step+" committed arrow only");
+        }
+        // Interrupt an unfinished stroke without losing the previous one.
+        mouse.Start(32,32,270,32);
+        inline.Suspend(true,keepMarks:true);
+        await Inspect(true,"suspending");
+        mouse.End(270,32);
+        async Task ClickSource()
+        {
+            int expected=clicks+1;
+            foreach (var (message,key) in new (uint,int)[]{(0x200,0),(0x201,1),(0x202,0)})
+            {
+                if (Hit(origin,110,64)!=target || Handle(owner)!=target || !PostMessageW(target,message,key,110|(64<<16)))
+                    throw new IOException("Controlled receiver unavailable");
+                await Task.Delay(35,token);
+            }
+            await InkUndoCase.Until(()=>clicks==expected,"single directed receiver click",token);
+        }
+        await ClickSource();
+        inline.Suspend(false);
+        await Inspect(false,"paused");
+        Check(owner.IsActive && !bar.IsActive && !layer.IsActive,"restored stacking without changing source focus");
+        inline.Suspend(true,keepMarks:true);
+        await Inspect(true,"resuming");
+        inline.Suspend(false);
+        await Inspect(false,"recording");
+        mouse.Start(32,32,270,32);
+        mouse.End(270,32);
+        using var both=SKBitmap.Decode(last!);
+        Check(clicks==1 && both.GetPixel(110,32).Alpha==255 && both.GetPixel(110,64).Alpha==255,
+            "F09-09 input restored and second arrow committed");
+        Press("inkUndo");
+        await Inspect(false,"undo");
+
+        // A compact take hides the controls while recording, then brings
+        // them back when paused. Keep one window and the same drawing tool.
+        var controller=Handle(bar);
+        inline.Suspend(true,keepMarks:true);
+        bar.Hide();
+        inline.Suspend(false);
+        await InkUndoCase.Until(()=>Hit(origin,110,64)==ink && Hit(origin,50,115)==ink,
+            "ink resumed above the source without the compact controller",token);
+        Check(hidden==0 && IsWindowVisible(ink) && !IsWindowVisible(controller) && !bar.IsVisible &&
+            layer.HasMarks && layer.IsHitTestVisible && owner.IsActive,"compact recording stays hidden, drawing restored");
+        inline.Suspend(true,keepMarks:true);
+        bar.Show();
+        await InkUndoCase.Until(()=>bar.IsActive,"compact bar shown",token);
+        inline.Suspend(false);
+        await Inspect(false,"compact-paused");
+
+        // With the desktop tool selected, hit testing intentionally skips
+        // ink. Verify stacking separately from input transparency.
+        Press("ink-");
+        inline.Suspend(true,keepMarks:true);
+        await InkUndoCase.Until(()=>Hit(origin,110,64)==target,"desktop tool passes clicks",token);
+        await ClickSource();
+        await InkUndoCase.Until(()=>owner.IsActive,"source raised while switching",token);
+        inline.Suspend(false);
+        await Task.Delay(120,token);
+        bool AboveSource()
+        {
+            const uint previous=3;
+            var w=target;
+            for (int i=0;i<128 && w!=0;i++)
+            {
+                w=GetWindow(w,previous);
+                if (w==ink) return true;
+            }
+            return false;
+        }
+        Check(hidden==0 && AboveSource() && owner.IsActive && !inline.Active && layer.HasMarks &&
+            Hit(origin,110,64)==target && Hit(origin,50,115)==Handle(bar),
+            $"desktop tool ink above source={AboveSource()} controls accessible={Hit(origin,50,115)==Handle(bar)}");
+        inline.Suspend(true);
+        Check(!layer.IsVisible && !IsWindowVisible(ink),"F09-09 ordinary suspension hides overlay");
     }
 
     private async Task Overlay(Window owner,Button receiver,Window bar,RecordingInkBoard layer,

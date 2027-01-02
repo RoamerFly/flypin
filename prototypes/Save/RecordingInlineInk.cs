@@ -38,8 +38,14 @@ internal sealed partial class RecordingInkBoard
         if (surface == 0 || bar == 0) throw new IOException("录制标注窗口尚未就绪。");
         int style = InkStyle(surface, extended);
         if ((style & noActivate) == 0) SetInkStyle(surface, extended, style | noActivate);
+        // A click through a suspended layer can raise a topmost source over
+        // both windows. Restore the pair without taking focus or showing a
+        // hidden compact controller.
+        const int noActivateMoveSize = 0x0013;
         if ((InkStyle(surface, extended) & noActivate) == 0 ||
-            !SetWindowPos(surface, bar, overlay.X, overlay.Y, overlay.Width, overlay.Height, 0x0010))
+            (controller.IsVisible && !SetWindowPos(bar, -1, 0, 0, 0, 0, noActivateMoveSize)) ||
+            !SetWindowPos(surface, controller.IsVisible ? bar : -1, overlay.X, overlay.Y,
+                overlay.Width, overlay.Height, 0x0010))
             throw new IOException("无法将标注层放置到录制区域。");
     }
 
@@ -95,6 +101,7 @@ internal sealed partial class RecordingInkBoard
 
     private void ShowInline(Window controller)
     {
+        bool restoreStacking = OperatingSystem.IsWindows() && !IsHitTestVisible && (drawing || HasMarks);
         IsHitTestVisible = drawing;
         bool opening = !IsVisible;
         if (!IsVisible)
@@ -123,7 +130,7 @@ internal sealed partial class RecordingInkBoard
                 return;
             }
             SetOverlayInput(controller);
-            if (opening) KeepControllerAccessible(controller);
+            if (opening || restoreStacking) KeepControllerAccessible(controller);
         }
         catch { Hide(); throw; }
     }
