@@ -466,6 +466,9 @@ def bind_focus_portal(bus, root, origin, startup):
         return False
 
     bus.register_object(root,node.interfaces[0],receive)
+    if os.getenv("FLYPIN_SNAP_PAGE")=="1":
+        # Consume the bound shortcut before WebKit can redispatch it to GTK.
+        origin.connect("key-press-event",lambda _,e:e.keyval==Gdk.KEY_F1 and "BindShortcuts" in actions)
     origin.connect("key-release-event",release)
     if os.getenv("FLYPIN_MONITOR_REOPEN")=="1":
         def unbind():
