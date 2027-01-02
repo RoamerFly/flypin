@@ -3351,6 +3351,7 @@ jobs:
             contains(github.event.head_commit.message, '[mac-audio-failure]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-normal"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-normal"}]' ||
             contains(github.event.head_commit.message, '[mac-audio-access]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-normal"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-normal"}]' ||
             contains(github.event.head_commit.message, '[mac-muted-retake]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"}]' ||
+            contains(github.event.head_commit.message, '[x-ink-resume]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"origin-x-bar-normal"}]' ||
             contains(github.event.head_commit.message, '[quick-board]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-normal"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-normal"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"origin-x-bar-normal"}]' ||
             contains(github.event.head_commit.message, '[mac-tray-pause]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"}]' ||
             contains(github.event.head_commit.message, '[mac-mix-mute]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-pauses-switch"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-pauses-switch"}]' ||
@@ -3374,6 +3375,7 @@ jobs:
     timeout-minutes: 40
     env:
       X11_CASES: ${{ matrix.x11 }}
+      FLYPIN_X_INK_RESUME: ${{ contains(github.event.head_commit.message, '[x-ink-resume]') && '1' || '0' }}
       FLYPIN_X_QUICK_BOARD: ${{ contains(github.event.head_commit.message, '[quick-board]') && '1' || '0' }}
       FLYPIN_MAC_QUICK_BOARD: ${{ contains(github.event.head_commit.message, '[quick-board]') && '1' || '0' }}
       FLYPIN_X11_TRAY_PAUSE: ${{ contains(github.event.head_commit.message, '[x11-tray-pause]') && '1' || '0' }}

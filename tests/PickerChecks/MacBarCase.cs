@@ -1331,7 +1331,7 @@ public partial class SaveWindow
                 }
                 if (retinaInk)
                 {
-                    await VerifyRetinaMarks(movie,split,inkFrames,token);
+                    await VerifyRecordedArrow(movie,split,inkFrames,token);
                     return;
                 }
                 await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
@@ -1444,58 +1444,6 @@ public partial class SaveWindow
     internal sealed record BarSurface(string Kind,int Level,double X,double Y,double W,double H);
     private sealed record BarSnapshot(int Segment,long Begin,long End,bool Found,PixelPoint? Cursor,List<BarSurface> Layers);
     private sealed record BarDelta(int Segment,int Number,int Count,int Peak,PixelRect Box,string Rgb);
-
-    private static async Task VerifyRetinaMarks(string movie,int split,int total,CancellationToken token)
-    {
-        var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg"))
-        {
-            UseShellExecute=false, RedirectStandardOutput=true,
-            ArgumentList={"-nostdin","-v","error","-xerror","-i",movie,"-map","0:v:0","-threads","1",
-                "-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","pipe:1"}
-        };
-        using var decoder=Process.Start(info)!;
-        var frame=new byte[520*256*3];
-        var samples=new List<string>();
-        int bad=0,peak=0;
-        try
-        {
-            var input=decoder.StandardOutput.BaseStream;
-            while (await input.ReadAsync(frame.AsMemory(0,1),token)>0)
-            {
-                await input.ReadExactlyAsync(frame.AsMemory(1),token);
-                bool after=samples.Count>=split;
-                int shaft=0,left=520,right=-1,top=256,bottom=-1,extra=0;
-                var columns=new int[520];
-                for (int y=0,i=0;y<256;y++)
-                for (int x=0;x<520;x++,i+=3)
-                {
-                    int r=frame[i],g=frame[i+1],b=frame[i+2];
-                    if (r>140 && g<140 && b<132)
-                    {
-                        if (x==200) shaft++;
-                        columns[x]++;
-                        left=Math.Min(left,x); right=Math.Max(right,x);
-                        top=Math.Min(top,y); bottom=Math.Max(bottom,y);
-                        if (x<90 || x>426 || Math.Abs(y-128)>(x<360?6:30)) extra++;
-                    }
-                    if (!after || x<80 || x>=448 || y<88 || y>=168)
-                        peak=Math.Max(peak,Math.Max(r,Math.Max(after?255-g:g,after?b:255-b)));
-                }
-                // 8px shaft, 16px base of the filled triangle near x=406.
-                int head=columns[402..415].Max();
-                bool ok=after ? left is >=94 and <=104 && right is >=414 and <=425 &&
-                    top<123 && bottom>133 && Math.Abs(top+bottom-255)<=4 && shaft is >=5 and <=11 &&
-                    head>=shaft+3 && columns[108..395].All(n=>n is >=5 and <=11) && extra==0 : right<0;
-                if (!ok) bad++;
-                samples.Add($"{samples.Count} {left},{top}-{right},{bottom} shaft={shaft} head={head} extra={extra} ok={ok}");
-            }
-            await decoder.WaitForExitAsync(token);
-            File.WriteAllLines(Path.Combine(Path.GetDirectoryName(movie)!,"ink-frames.txt"),samples);
-            Check(decoder.ExitCode==0 && split>=5 && total-split>=5 && samples.Count==total && bad==0 && peak<=12,
-                $"Retina MP4 split={split}/{total} decoded={samples.Count} bad={bad} backgroundPeak={peak} first={samples.ElementAtOrDefault(split)} last={samples.LastOrDefault()}");
-        }
-        finally { if (!decoder.HasExited) decoder.Kill(); }
-    }
 
     private static async Task DescribeMacBarError(string movie,PixelRect pixels,int scale,
         HashSet<PixelRect> bars,HashSet<PixelRect> system,List<BarSnapshot> timeline,long[] stops,CancellationToken token,

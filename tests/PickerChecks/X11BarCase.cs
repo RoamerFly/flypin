@@ -35,7 +35,8 @@ public partial class SaveWindow
         var token = timeout.Token;
         // 300 px on either side, 100 above and 250 below. The 446x192 bar
         // fits below the crop, but no side can hold a live annotation board.
-        var area = quickBoard ? new PixelRect(300,100,1000,650) :
+        bool inkResume=Environment.GetEnvironmentVariable("FLYPIN_X_INK_RESUME")=="1";
+        var area = inkResume ? new PixelRect(50,60,520,256) : quickBoard ? new PixelRect(300,100,1000,650) :
             mode=="full" ? screen : new PixelRect(50,60,narrow ? 260 : 320,128);
         var movie = Path.Combine(Root,"toolbar.mp4");
         var page = new Window { Title="FlyPin Xvfb background", WindowDecorations=WindowDecorations.None,
@@ -147,6 +148,7 @@ public partial class SaveWindow
                 await VerifyBarPixels(movie,"quick-board",area,token);
                 return;
             }
+            int hidden=0;
             for (int pass=0;pass<2;pass++)
             {
                 await Until(()=>State().StartsWith("录制中") && (compact ? !bar!.IsVisible && recordingPause!=null :
@@ -175,6 +177,22 @@ public partial class SaveWindow
                         $"F09-09 SNI Activate {pass+1} paused fullscreen without opening a capture");
                 }
                 if (pass==1) break;
+                if (inkResume)
+                {
+                    Press("箭头");
+                    await Until(()=>Visible<RecordingInkBoard>() is { IsHitTestVisible:true },"drawing layer");
+                    var layer=Visible<RecordingInkBoard>()!;
+                    await Task.Delay(250,token);
+                    using var drag=Process.Start("/usr/bin/xdotool",
+                        $"mousemove {area.X+100} {area.Y+128} sleep 0.15 mousedown 1 sleep 0.1 mousemove {area.X+420} {area.Y+128} sleep 0.15 mouseup 1")!;
+                    await drag.WaitForExitAsync(token);
+                    await Until(()=>drag.ExitCode==0 && layer.CanUndo && layer.HasMarks,"X11 real arrow");
+                    layer.PropertyChanged+=(_,change)=>{
+                        if (change.Property==Window.IsVisibleProperty && !layer.IsVisible) hidden++;
+                    };
+                    // Leave the tool selected. It must become temporarily
+                    // noninteractive without hiding the committed stroke.
+                }
                 if (compact)
                 {
                     // Native clicks verify that the overlay cannot cover its own toolbar.
@@ -198,6 +216,16 @@ public partial class SaveWindow
                 await Task.Delay(320,token);
                 Press("继续");
             }
+            int[] segments=[];
+            if (inkResume)
+            {
+                Check(hidden==0 && Visible<RecordingInkBoard>() is { IsHitTestVisible:true,HasMarks:true },
+                    $"X11 resumed drawing layer hidden {hidden} times");
+                var session=Directory.GetDirectories(Portable.Workspace("temp"),".FlyPin-*").Single();
+                segments=Directory.GetFiles(session,"clip-*.mkv").Order(StringComparer.Ordinal)
+                    .Select(f=>int.Parse(Path.GetFileNameWithoutExtension(f).Split('-').Last())).ToArray();
+                Check(segments.Length==2,"X11 both marked segments sealed");
+            }
             Press("停止并剪辑");
             await Until(()=>Visible<VideoExportDialog>()!=null,"editor");
             var editor=Visible<VideoExportDialog>()!;
@@ -205,10 +233,63 @@ public partial class SaveWindow
             await editor.Export(movie);
             Check(await run.WaitAsync(token)==movie && File.Exists(movie) && recordingPause==null,
                 "F09-09 "+mode+" final export");
-            await VerifyBarPixels(movie,mode,area,token);
+            if (inkResume) await VerifyRecordedArrow(movie,segments[0],segments.Sum(),token);
+            else await VerifyBarPixels(movie,mode,area,token);
             Check(!compact || notice.Contains("F8"),"F09-09 compact notice: "+notice);
         }
         finally { if (trayPause) RemoveTray(); page.Close(); }
+    }
+
+    private static async Task VerifyRecordedArrow(string movie,int split,int total,CancellationToken token)
+    {
+        var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg"))
+        {
+            UseShellExecute=false, RedirectStandardOutput=true,
+            ArgumentList={"-nostdin","-v","error","-xerror","-i",movie,"-map","0:v:0","-threads","1",
+                "-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","pipe:1"}
+        };
+        using var decoder=Process.Start(info)!;
+        var frame=new byte[520*256*3];
+        var samples=new List<string>();
+        int bad=0,peak=0;
+        try
+        {
+            var input=decoder.StandardOutput.BaseStream;
+            while (await input.ReadAsync(frame.AsMemory(0,1),token)>0)
+            {
+                await input.ReadExactlyAsync(frame.AsMemory(1),token);
+                bool after=samples.Count>=split;
+                int shaft=0,left=520,right=-1,top=256,bottom=-1,extra=0;
+                var columns=new int[520];
+                for (int y=0,i=0;y<256;y++)
+                for (int x=0;x<520;x++,i+=3)
+                {
+                    int r=frame[i],g=frame[i+1],b=frame[i+2];
+                    if (r>140 && g<140 && b<132)
+                    {
+                        if (x==200) shaft++;
+                        columns[x]++;
+                        left=Math.Min(left,x); right=Math.Max(right,x);
+                        top=Math.Min(top,y); bottom=Math.Max(bottom,y);
+                        if (x<90 || x>426 || Math.Abs(y-128)>(x<360?6:30)) extra++;
+                    }
+                    if (!after || x<80 || x>=448 || y<88 || y>=168)
+                        peak=Math.Max(peak,Math.Max(r,Math.Max(after?255-g:g,after?b:255-b)));
+                }
+                // 8px shaft, 16px base of the filled triangle near x=406.
+                int head=columns[402..415].Max();
+                bool ok=after ? left is >=94 and <=104 && right is >=414 and <=425 &&
+                    top<123 && bottom>133 && Math.Abs(top+bottom-255)<=4 && shaft is >=5 and <=11 &&
+                    head>=shaft+3 && columns[108..395].All(n=>n is >=5 and <=11) && extra==0 : right<0;
+                if (!ok) bad++;
+                samples.Add($"{samples.Count} {left},{top}-{right},{bottom} shaft={shaft} head={head} extra={extra} ok={ok}");
+            }
+            await decoder.WaitForExitAsync(token);
+            File.WriteAllLines(Path.Combine(Path.GetDirectoryName(movie)!,"ink-frames.txt"),samples);
+            Check(decoder.ExitCode==0 && split>=5 && total-split>=5 && samples.Count==total && bad==0 && peak<=12,
+                $"Arrow MP4 split={split}/{total} decoded={samples.Count} bad={bad} backgroundPeak={peak} first={samples.ElementAtOrDefault(split)} last={samples.LastOrDefault()}");
+        }
+        finally { if (!decoder.HasExited) decoder.Kill(); }
     }
 
     private static async Task VerifyBarPixels(string movie,string mode,PixelRect area,CancellationToken token,bool blueOnly=false)
