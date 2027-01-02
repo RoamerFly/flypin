@@ -82,7 +82,11 @@ internal sealed class GnomeRecordingLayer
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(revoked);
-            timeout.CancelAfter(700);
+            // On a secondary output Mutter can still be configuring the
+            // remapped surface when Shell resolves our D-Bus sender PID.
+            // Keep the sender alive through that round trip. Revocation
+            // still cancels immediately, and availability probes stay short.
+            timeout.CancelAfter(place && !controlsOnly && MultipleOutputs ? 2000 : 700);
             using var bus = new DBusConnection(address);
             await bus.ConnectAsync().AsTask().WaitAsync(timeout.Token);
             return await bus.CallMethodAsync(Request(bus,place,controlsOnly),static (reply,_)=>reply.GetBodyReader().ReadBool())
@@ -121,6 +125,9 @@ internal sealed partial class RecordingInkBoard
         int request = ++mapping;
         board.IsHitTestVisible = false;
         bool Current() => request==mapping && IsVisible && controller.IsVisible;
+        // A successful move during the initial map can be overwritten by
+        // Mutter's pending configure. Confirm once more before exposing ink.
+        bool confirmMap = layer.MultipleOutputs && board.Opacity == 0;
         for (int i=0;i<5;i++)
         {
             await Task.Delay(65);
@@ -130,6 +137,11 @@ internal sealed partial class RecordingInkBoard
             {
                 if (Current() && layer.Matches(this))
                 {
+                    if (confirmMap)
+                    {
+                        confirmMap = false;
+                        continue;
+                    }
                     board.Opacity = 1;
                     board.IsHitTestVisible = drawing;
                 }
