@@ -106,6 +106,9 @@ def run(out,app,window,view,events,snap,wait,settle,mic=None):
         assert not any(s.startswith("monitor error ") for s in observed()),observed()[-5:]
         left,top=locate(out,"bar",f"paused-{n}",snap,settle)
         overlay.toolbar(n,(left,top))
+        if drag_resume and n==2:
+            assert (left,top)==dragged,("second pause reset",dragged,(left,top))
+            print(f"::notice title=GNOME F09-09 remap::retained={dragged}")
         if n==1:
             paint(view,1)
             settle(.55)
@@ -135,6 +138,7 @@ def run(out,app,window,view,events,snap,wait,settle,mic=None):
                 print(f"::notice title=GNOME F09-09 drag::from={x},{y} to={left},{top} delta={dx},{dy}")
                 assert abs(left-x-dx)<=20 and abs(top-y-dy)<=20,overlay.state()
                 assert not any(s.startswith("monitor hidden 2 ") for s in observed())
+                dragged=(left,top)
                 snap("dragged-before-resume")
         button="pause" if n==1 else "save"
         logs=[s.split()[3:5] for s in observed() if s.startswith("monitor action "+button+" ")]

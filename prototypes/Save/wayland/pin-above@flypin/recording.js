@@ -38,6 +38,8 @@ export class RecordingLayer extends MonitorLayout {
         this.object = Gio.DBusExportedObject.wrapJSObject(xml, this);
         this.object.export(Gio.DBus.session, '/org/flypin/Recording');
         this.raised = new Set();
+        this.bars = new Set();
+        this.positions = new Map();
     }
 
     Available() {
@@ -101,11 +103,31 @@ export class RecordingLayer extends MonitorLayout {
             !inside(x,y,width,height) || controls.width > 446 || controls.height > 192) return false;
         const free = (a,b) => inside(a,b,controls.width,controls.height) &&
             (a >= x+width || a+controls.width <= x || b >= y+height || b+controls.height <= y);
-        if (!free(controls.x,controls.y)) {
+        // A pause remaps the controls as a new Mutter window. Only reuse a
+        // position for the authenticated process and this recording, and
+        // recheck the current work area and crop before moving anything.
+        const key = [pid, id, index, x, y, width, height].join(':');
+        const saved = this.positions.get(key);
+        if (!this.bars.has(bar) && saved && free(...saved)) {
+            bar.move_frame(false, ...saved);
+        } else if (!free(controls.x,controls.y)) {
             const right = work.x+work.width-controls.width, bottom = work.y+work.height-controls.height;
             const slot = [[right,bottom],[work.x,bottom],[right,work.y],[work.x,work.y]].find(p => free(...p));
             if (!slot) return false;
             bar.move_frame(false, ...slot);
+        }
+        if (!this.bars.has(bar)) {
+            this.bars.add(bar);
+            let last = bar.get_frame_rect();
+            bar.connectObject('position-changed', () => {
+                last = bar.get_frame_rect();
+            }, 'unmanaged', () => {
+                this.bars.delete(bar);
+                this.positions.delete(key);
+                this.positions.set(key, [last.x, last.y]);
+                if (this.positions.size > 8)
+                    this.positions.delete(this.positions.keys().next().value);
+            }, this);
         }
         if (controlsOnly) {
             const shown = bar.get_frame_rect();
@@ -132,5 +154,8 @@ export class RecordingLayer extends MonitorLayout {
             if (window.is_above()) window.unmake_above();
         }
         this.raised.clear();
+        for (const bar of this.bars) bar.disconnectObject(this);
+        this.bars.clear();
+        this.positions.clear();
     }
 }
