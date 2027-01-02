@@ -58,9 +58,11 @@ internal sealed partial class RecordingInkBoard
             Win32Properties.AddWndProcHookCallback(this,
                 static (nint hwnd, uint message, nint wParam, nint lParam, ref bool handled) =>
                 {
-                    if (message != 0x0021) return 0; // WM_MOUSEACTIVATE
+                    // WM_MOUSEACTIVATE and WM_POINTERACTIVATE take separate
+                    // paths when Windows promotes mouse events to pointers.
+                    if (message is not (0x0021 or 0x024B)) return 0;
                     handled = true;
-                    return 3; // MA_NOACTIVATE, deliver the press
+                    return 3; // MA_NOACTIVATE / PA_NOACTIVATE, deliver the press
                 });
         }
         overlay = rect;
