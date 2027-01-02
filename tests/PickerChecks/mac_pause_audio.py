@@ -119,7 +119,7 @@ def stage():
                        and os.getenv("FLYPIN_MAC_BAR_NATIVE_FULLSCREEN") != "1")
         if os.getenv("MAC_CASES") == "capture-mac-bar-full" or side_stages:
             log = root / "artifacts/checks/bar-native.txt"
-            if any(p.exists() or p.is_symlink() for p in (log, log.with_suffix(".txt.mask"))):
+            if any(p.exists() or p.is_symlink() for p in (log, log.with_suffix(".txt.mask"), log.with_suffix(".txt.rows"))):
                 raise RuntimeError("Stale bar trace")
             mark = "self.latest = frame;"
             tick = "if (!audio) {\n                    sendBytes(image.bytes, image.length);"

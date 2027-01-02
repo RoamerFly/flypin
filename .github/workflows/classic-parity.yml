@@ -3392,12 +3392,12 @@ jobs:
       WAYLAND_CASES: ${{ matrix.wayland }}
       MAC_CASES: ${{ matrix.mac }}
       FLYPIN_COMPACT_MIC: ${{ contains(github.event.head_commit.message, '[compact-mic]') && '1' || '0' }}
-      FLYPIN_MAC_BAR_STAGES: ${{ matrix.audio_mode == 'side-drag' && contains(github.event.head_commit.message, '[mac-side-stages]') && '1' || '0' }}
-      FLYPIN_MAC_BAR_SCOPE: ${{ matrix.audio_mode == 'side-drag' && '0' || '1' }}
+      FLYPIN_MAC_BAR_STAGES: ${{ ((matrix.audio_mode == 'side-drag' && contains(github.event.head_commit.message, '[mac-side-stages]')) || contains(github.event.head_commit.message, '[mac-primary-stages]')) && '1' || '0' }}
+      FLYPIN_MAC_BAR_SCOPE: ${{ (matrix.audio_mode == 'side-drag' || contains(github.event.head_commit.message, '[mac-primary-stages]')) && '0' || '1' }}
       FLYPIN_PORTRAIT_FULL: ${{ matrix.audio_mode == 'side-drag' && !contains(github.event.head_commit.message, '[mac-retina-bar]') && '1' || '0' }}
       FLYPIN_RETINA_BAR: ${{ contains(github.event.head_commit.message, '[mac-retina-bar]') && '1' || '0' }}
       FLYPIN_RETINA_INK: ${{ contains(github.event.head_commit.message, '[mac-retina-ink]') && '1' || '0' }}
-      FLYPIN_MAC_BAR_NATIVE_FULLSCREEN: ${{ matrix.audio_mode == 'side-drag' && '0' || '1' }}
+      FLYPIN_MAC_BAR_NATIVE_FULLSCREEN: ${{ (matrix.audio_mode == 'side-drag' || contains(github.event.head_commit.message, '[mac-primary-stages]')) && '0' || '1' }}
       FLYPIN_MAC_BAR_CONFIRM: ${{ contains(github.event.head_commit.message, '[mac-bar-confirm]') && '1' || '0' }}
       FLYPIN_MAC_BAR_INK_CANCEL: ${{ contains(github.event.head_commit.message, '[mac-bar-ink-cancel]') && '1' || '0' }}
       FLYPIN_CHECK_CLOSE: ${{ contains(github.event.head_commit.message, '[recording-close]') && '1' || '0' }}

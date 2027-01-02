@@ -1355,8 +1355,8 @@ public partial class SaveWindow
                 await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
                 if (emptyResume)
                     Console.WriteLine("::notice title=Mac F09-15::first resume EOF before output, explicit retry then stop and edit, original and new frames decoded");
-                if (stages && sideStages && !stagesClean)
-                    throw new IOException("Secondary display SCK or FFV1 exceeded the full-frame RGB threshold of 12");
+                if (stages && !stagesClean)
+                    throw new IOException("SCK or FFV1 exceeded the full-frame RGB threshold of 12");
                 if (withMic) await VerifyMicTrack();
                 else if (reconnect) Console.WriteLine("::notice title=Mac F09-15::original layout restored, explicit resume click, both segments verified");
                 else if (encoder) Console.WriteLine("::notice title=Mac F09-15::two real encoder exits, resume then stop and edit, all MP4 pixels checked");
@@ -1393,6 +1393,9 @@ public partial class SaveWindow
         }) ?? throw new IOException("No stage decoder");
         try
         {
+            using var rows=pixels.Width==1024 && pixels.Height==768 &&
+                Environment.GetEnvironmentVariable("FLYPIN_MAC_BAR_STAGES")=="1"
+                ? File.Open(Path.Combine(Root,exported?"mp4.rgb":"ffv1.rgb"),FileMode.Append,FileAccess.Write) : null;
             int count=0,n=pixels.Width*pixels.Height,probe=3*((pixels.Height/4)*pixels.Width+pixels.Width/2);
             var frame=new byte[n*3];
             var stream=decoder.StandardOutput.BaseStream;
@@ -1402,6 +1405,7 @@ public partial class SaveWindow
                 bool green=count>=blue;
                 if (count>=expected || (frame[probe+1]>frame[probe+2])!=green)
                     throw new IOException($"Unexpected stage phase or extra frame {path} #{count+1}");
+                rows?.Write(frame,306*1024*3,12*1024*3);
                 var mask=exported?masks[count]:new byte[n];
                 if (!exported) masks.Add(mask);
                 byte bit=exported?(byte)4:(byte)2;
@@ -1430,6 +1434,19 @@ public partial class SaveWindow
         // FFV1, 4 = decoded MP4. Each bin compares the same frame and pixel.
         const string bins="S\tF\tSF\tM\tSM\tFM\tSFM";
         var lines=new List<string>{"segment\tframe\thostMs\t"+bins+"\tout_"+bins.Replace("\t","\tout_")};
+        if (pixels.Width==1024 && pixels.Height==768)
+        {
+            var bgra=File.ReadAllBytes(trace+".rows");
+            if (bgra.Length!=masks.Count*12*1024*4 ||
+                new FileInfo(Path.Combine(Root,"ffv1.rgb")).Length!=bgra.Length/4*3 ||
+                new FileInfo(Path.Combine(Root,"mp4.rgb")).Length!=bgra.Length/4*3)
+                throw new IOException("Unaligned X304 rows");
+            File.WriteAllBytes(Path.Combine(Root,"sck.bgra"),bgra);
+            File.Delete(trace+".rows");
+        }
+        long coordsWritten=0;
+        using var coords=new StreamWriter(Path.Combine(Root,"outside.tsv"));
+        coords.WriteLine("frame0\tx\ty\tstageBits");
         long[] total=new long[8],outside=new long[8];
         for (int f=0;f<masks.Count;f++)
         {
@@ -1444,7 +1461,12 @@ public partial class SaveWindow
                 int code=mask[i]|((data[f*stride+(i>>3)]>>(i&7))&1);
                 if (code==0) continue;
                 all[code]++;
-                if (i>=48*pixels.Width || i%pixels.Width<pixels.Width-64) other[code]++;
+                if (i>=48*pixels.Width || i%pixels.Width<pixels.Width-64)
+                {
+                    if (coordsWritten++<100000)
+                        coords.WriteLine($"{f}\t{i%pixels.Width}\t{i/pixels.Width}\t{code}");
+                    other[code]++;
+                }
             }
             static int Native(int[] a)=>a[1]+a[3]+a[5]+a[7];
             if (Native(other)!=int.Parse(row[4]) || Native(all)-Native(other)!=int.Parse(row[3]))
@@ -1452,6 +1474,7 @@ public partial class SaveWindow
             lines.Add($"{segment}\t{number}\t{row[2]}\t"+string.Join("\t",all[1..])+"\t"+string.Join("\t",other[1..]));
             for (int k=1;k<=7;k++) { total[k]+=all[k]; outside[k]+=other[k]; }
         }
+        if (coordsWritten>100000) coords.WriteLine($"truncated after 100000 of {coordsWritten}");
         File.WriteAllLines(Path.Combine(Root,"bar-stages.tsv"),lines);
         static string Summary(long[] a)=>$"SCK/FFV1/MP4={a[1]+a[3]+a[5]+a[7]}/{a[2]+a[3]+a[6]+a[7]}/{a[4]+a[5]+a[6]+a[7]} "+
             $"FFV1(+{a[2]+a[6]} -{a[1]+a[5]}) MP4(+{a[4]+a[5]} -{a[2]+a[3]})";

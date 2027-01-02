@@ -11,6 +11,12 @@ static void barSample(const uint8_t *p, int w, int h, int scale) {
     int scoped=mode && mode[0]=='1' && mode[1]==0;
     const char *diagnostic=getenv("FLYPIN_MAC_BAR_STAGES");
     int stages=diagnostic && diagnostic[0]=='1' && diagnostic[1]==0;
+    // X304 on the hosted primary. Preserve the suspect rows even for
+    // pixels below threshold, so a later conversion can be compared.
+    if (stages && w==1024 && h==768) {
+        FILE *rows=fopen(BAR_LOG ".rows","ab");
+        if (!rows || fwrite(p+4*w*306,4*w,12,rows)!=12 || fclose(rows)) exit(8);
+    }
     size_t bytes=((size_t)w*h+7)/8;
     uint8_t *mask=stages?calloc(bytes,1):NULL;
     if (stages && !mask) exit(8);
