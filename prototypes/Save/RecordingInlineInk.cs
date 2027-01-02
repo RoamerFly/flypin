@@ -157,7 +157,11 @@ internal sealed partial class RecordingInkBoard
             {
                 if (opening || mappedInput != drawing)
                 {
-                    SetOverlayInput(controller);
+                    // Never intercept input on the output Mutter chooses
+                    // before the granted monitor has been positioned.
+                    if (monitor.MultipleOutputs && board.Opacity == 0)
+                        PinInput.SetPassThrough(this,true);
+                    else SetOverlayInput(controller);
                     mappedInput = drawing;
                     PlaceOnMonitor(controller,monitor);
                 }

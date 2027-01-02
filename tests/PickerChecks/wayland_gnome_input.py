@@ -19,6 +19,27 @@ def profile(host, out, resident=False):
     attach = not resident or host.get("FLYPIN_GNOME_PAUSE")=="1"
     if attach:
         shutil.copytree(adapter,extensions/adapter.name)
+        if host.get("FLYPIN_LATE_INK_MAP")=="1":
+            assert host.get("FLYPIN_GNOME_INK_SECONDARY")=="1"
+            # Reject only the first four moves in this disposable Shell.
+            module=extensions/adapter.name/"recording.js"
+            source=module.read_text()
+            marker="    PlaceMonitorAsync([id, x, y, width, height, ...region], invocation) {"
+            assert source.count(marker)==1
+            module.write_text("import Clutter from 'gi://Clutter';\n"+source.replace(marker,marker+"""
+        this.attempts=(this.attempts ?? 0)+1;
+        if (this.attempts<=4) {
+            const ink=global.get_window_actors().find(a=>a.meta_window?.get_wm_class()==='org.flypin.ink.i'+id);
+            let hit='unknown';
+            if (ink) {
+                const rect=ink.meta_window.get_frame_rect();
+                const actor=global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE,rect.x+80,rect.y+70);
+                if (actor) hit=String(actor===ink || ink.contains(actor));
+            }
+            console.log('FlyPin withheld placement '+this.attempts+' input='+hit);
+            invocation.return_value(new GLib.Variant('(b)', [false]));
+            return;
+        }"""))
     if host.get("FLYPIN_CHECK_PASSIVE")=="1":
         # Only the test copy logs these booleans. No window contents or keys.
         module = extensions/adapter.name/"fullscreen.js"

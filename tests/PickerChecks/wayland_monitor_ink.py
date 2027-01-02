@@ -113,6 +113,12 @@ class Overlay:
             return sorted(session.glob("ink-??????????.png"))
         assert not layers()
         self.press("ink-arrow")
+        if os.getenv("FLYPIN_LATE_INK_MAP")=="1":
+            calls=(self.out/"placement.log").read_text().count("member=PlaceMonitor")
+            log=(self.out/"gnome.log").read_text(errors="replace")
+            hits=re.findall(r"FlyPin withheld placement ([1-4]) input=(\w+)",log)
+            assert calls>=6 and len(hits)==4 and hits[-1]==("4","false") and all(v!="true" for _,v in hits),(calls,hits)
+            (self.out/"late-map.txt").write_text(f"Before drag placement calls={calls}, pending hit checks={hits}")
         # Only the desktop gesture includes the monitor origin. The video
         # and saved annotation must stay in crop-local coordinates.
         self.move(*((2010,262) if self.secondary else (535,383)))

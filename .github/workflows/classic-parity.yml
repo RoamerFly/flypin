@@ -907,6 +907,9 @@ jobs:
           fi
           if [[ "${{ contains(github.event.head_commit.message, '[monitor-dual-ink]') }}" == true ]]; then
             export FLYPIN_MONITOR_DUAL_INK=1
+            if [[ "${{ contains(github.event.head_commit.message, '[late-ink-map]') }}" == true ]]; then
+              export FLYPIN_LATE_INK_MAP=1
+            fi
           fi
           FLYPIN_GNOME_INK_SECONDARY=1 /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" record-gnome-ink
       - uses: actions/upload-artifact@v6

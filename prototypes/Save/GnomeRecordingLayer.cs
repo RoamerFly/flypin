@@ -76,7 +76,7 @@ internal sealed class GnomeRecordingLayer
         }
     }
 
-    internal async Task<bool> Call(bool place,bool controlsOnly=false)
+    internal async Task<bool> Call(bool place,bool controlsOnly=false,int remainingMs=2000)
     {
         if (revoked.IsCancellationRequested || DBusAddress.Session is not { } address) return false;
         try
@@ -86,7 +86,7 @@ internal sealed class GnomeRecordingLayer
             // remapped surface when Shell resolves our D-Bus sender PID.
             // Keep the sender alive through that round trip. Revocation
             // still cancels immediately, and availability probes stay short.
-            timeout.CancelAfter(place && !controlsOnly && MultipleOutputs ? 2000 : 700);
+            timeout.CancelAfter(place && !controlsOnly && MultipleOutputs ? Math.Min(2000,remainingMs) : 700);
             using var bus = new DBusConnection(address);
             await bus.ConnectAsync().AsTask().WaitAsync(timeout.Token);
             return await bus.CallMethodAsync(Request(bus,place,controlsOnly),static (reply,_)=>reply.GetBodyReader().ReadBool())
@@ -128,17 +128,24 @@ internal sealed partial class RecordingInkBoard
         // A successful move during the initial map can be overwritten by
         // Mutter's pending configure. Confirm once more before exposing ink.
         bool confirmMap = layer.MultipleOutputs && board.Opacity == 0;
-        for (int i=0;i<5;i++)
+        long deadline = Environment.TickCount64 + 4000;
+        int failures = 0;
+        while (failures < 5)
         {
             await Task.Delay(65);
             if (!Current()) return;
-            if (!layer.Matches(this)) break;
-            if (await layer.Call(true))
+            int remaining = (int)(deadline - Environment.TickCount64);
+            if (remaining <= 0 || !layer.Matches(this)) break;
+            if (await layer.Call(true,remainingMs:remaining))
             {
                 if (Current() && layer.Matches(this))
                 {
                     if (confirmMap)
                     {
+                        // Changing the input region can remap the surface.
+                        // A successful move does not consume a retry.
+                        try { if (drawing) SetOverlayInput(controller); }
+                        catch (Exception) { PlacementUnavailable(); return; }
                         confirmMap = false;
                         continue;
                     }
@@ -148,6 +155,7 @@ internal sealed partial class RecordingInkBoard
                 else if (Current()) PlacementUnavailable();
                 return;
             }
+            failures++;
         }
         if (!Current()) return;
         PlacementUnavailable();
