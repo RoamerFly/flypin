@@ -386,7 +386,7 @@ def run(mode,interruption=None):
                 point=(x+dx,y+64)
                 hit=u.WindowFromPoint(w.POINT(*point))
                 foreground=u.GetForegroundWindow()
-                require(pid(layer)==process.pid and foreground in (bar,layer,source) and
+                require(pid(layer)==process.pid and foreground==bar and
                         hit==layer and u.SetCursorPos(*point),
                         f"Drawing x={dx} hit layer={hit==layer} source={hit==source} foreground bar={foreground==bar} layer={foreground==layer}")
             move(56)
@@ -399,11 +399,8 @@ def run(mode,interruption=None):
                     settle(.025,guard)
             finally:
                 u.mouse_event(4,0,0,0,0)
-            # A deliberate native press may activate the layer, unlike
-            # selecting the tool or restoring the layer programmatically.
-            wait(lambda: row("overlay") in ([str(layer),"Arrow","hit=True",active,"marks=True"]
-                                            for active in ("active=True","active=False")),
-                 "committed arrow on paused layer")
+            wait(lambda: row("overlay")==[str(layer),"Arrow","hit=True","active=False","marks=True"]
+                 and u.GetForegroundWindow()==bar, "committed arrow without activating drawing layer")
             note(f"F09-09 after native drag {row('overlay')}")
             tap(bar,points[0])
             wait(lambda: tools("操作桌面") and row("overlay")==[str(layer),"-","hit=False","active=False","marks=True"]

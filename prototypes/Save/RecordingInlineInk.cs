@@ -51,6 +51,18 @@ internal sealed partial class RecordingInkBoard
 
     private void SetupOverlay(PixelRect rect, double scale)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            // Explicitly retain focus on the controller during a native drag.
+            // WS_EX_NOACTIVATE alone did not prevent mouse activation.
+            Win32Properties.AddWndProcHookCallback(this,
+                static (nint hwnd, uint message, nint wParam, nint lParam, ref bool handled) =>
+                {
+                    if (message != 0x0021) return 0; // WM_MOUSEACTIVATE
+                    handled = true;
+                    return 3; // MA_NOACTIVATE, deliver the press
+                });
+        }
         overlay = rect;
         Title = "录制标注";
         WindowStartupLocation = WindowStartupLocation.Manual;
