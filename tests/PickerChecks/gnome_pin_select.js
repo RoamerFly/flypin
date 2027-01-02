@@ -25,6 +25,7 @@ export default class Selection extends Extension {
         const secondary=fractional && layout==='selector';
         const edgeGrip=secondary && grip;
         const wheelSeries=edgeGrip && GLib.getenv('FLYPIN_GNOME_ZOOM_SERIES')==='1';
+        const toggle=wheelSeries && GLib.getenv('FLYPIN_GNOME_ZOOM_TOGGLE')==='1';
         const reversed=fractional && (layout==='seam' || layout==='edge' || secondary);
         const trace=[];
         const primaryX=reversed?1280:0;
@@ -246,11 +247,22 @@ export default class Selection extends Extension {
                     // moving the pointer and reverse at the same desktop point.
                     if (tick===1 || tick===2) pointer.notify_absolute_motion(now,220,328);
                     if (tick===3) pointer.notify_absolute_motion(now,240,328);
-                    if (tick===5 || tick===8) {
+                    if (toggle && tick===5) {
+                        const dir=back?Clutter.ScrollDirection.UP:Clutter.ScrollDirection.DOWN;
+                        pointer.notify_discrete_scroll(now,dir,Clutter.ScrollSource.WHEEL);
+                        pointer.notify_discrete_scroll(now+1,dir,Clutter.ScrollSource.WHEEL);
+                    }
+                    if (toggle && !back) {
+                        if ([8,12].includes(tick)) pointer.notify_button(now,2,Clutter.ButtonState.PRESSED);
+                        if ([9,13].includes(tick)) pointer.notify_button(now,2,Clutter.ButtonState.RELEASED);
+                        if ([7,11,15].includes(tick))
+                            note('toggle '+tick+' frame '+[r.x,r.y,r.width,r.height].join(','));
+                    }
+                    if (!toggle && (tick===5 || tick===8)) {
                         note('wheel '+motion+' at '+global.get_pointer().join(',')+' frame '+[r.x,r.y,r.width,r.height].join(','));
                         pointer.notify_discrete_scroll(now,back?Clutter.ScrollDirection.UP:Clutter.ScrollDirection.DOWN,Clutter.ScrollSource.WHEEL);
                     }
-                    if (tick===12) pointer.notify_absolute_motion(now,520,490);
+                    if (tick===(toggle && !back?14:12)) pointer.notify_absolute_motion(now,520,490);
                     return GLib.SOURCE_CONTINUE;
                 }
                 switch (tick) {

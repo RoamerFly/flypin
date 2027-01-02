@@ -41,6 +41,7 @@ if left and (left not in ("seam","edge","selector") or not fraction):
     raise SystemExit("Expected a fractional secondary display on the left, seam, edge or selector")
 high=env.get("FLYPIN_GNOME_175")=="1"
 zoom_series=env.get("FLYPIN_GNOME_ZOOM_SERIES")=="1"
+zoom_toggle=zoom_series and env.get("FLYPIN_GNOME_ZOOM_TOGGLE")=="1"
 if zoom_series and not edge_grip: raise SystemExit("Expected secondary pin zoom fixture")
 if high and not edge_grip: raise SystemExit("Expected left-edge selector")
 secondary=(2240,1260,1.75) if high else (1600,900,1.25) if fraction or (pixel and pixel_scale=="125") else (2560,1440,2.)
@@ -539,7 +540,13 @@ per-window=false
                                 print(f"::notice title=GNOME left grip::{frames} bottom right={corners}")
                                 expected_corners=[(372,440),(348,420),(372,440)] if zoom_series else [(372,440)]*3
                                 assert restored==target and corners==expected_corners,frames
-                                if zoom_series:
+                                if zoom_toggle:
+                                    log=(result/"authorization.txt").read_text()
+                                    stages=re.findall(r"toggle (\d+) frame ([-0-9,]+)",log)
+                                    print(f"::notice title=GNOME burst and middle button::{stages} restored={restored}")
+                                    assert stages==[("7","36,252,312,168"),("11","36,252,384,204"),
+                                                    ("15","36,252,312,168")],stages
+                                elif zoom_series:
                                     log=(result/"authorization.txt").read_text()
                                     ticks=re.findall(r"wheel (\d+) at (\d+,\d+),\d+ frame ([-0-9,]+)",log)
                                     assert ticks==[("5","240,328","-12,236,384,204"),
