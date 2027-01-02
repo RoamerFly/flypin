@@ -702,6 +702,13 @@ internal static class RecordingToolbar
             if (state == "RECORDING" && CanRetryAudio() &&
                 reply is ("NO_WINDOWS_AUDIO" or "NO_AUDIO_DEVICE" or "NO_MONITOR" or "NO_MICROPHONE"))
                 return "NO_INPUT";
+            // Even after READY, a named endpoint can disappear while
+            // opening the first audio stream, before any encoder is started.
+            if (state == "RECORDING" && !recording && !pausedForInput && clock.SealedCount == 0 &&
+                ((reply == "NO_MONITOR" && selectedAudio.Output != null) ||
+                 (reply == "NO_MICROPHONE" && selectedAudio.Mic != null) ||
+                 (reply == "NO_WINDOWS_AUDIO" && (selectedAudio.Output != null || selectedAudio.Mic != null))))
+                return reply;
             if (reply == "NO_WINDOWS_AUDIO")
                 throw new IOException("无法打开所选音源。请检查播放设备和麦克风权限，或选择不录声音。");
             if (reply == "NO_AUDIO_SERVICE")
@@ -801,6 +808,53 @@ internal static class RecordingToolbar
                 Hint(boundWarning);
                 return false;
             }
+        }
+
+        async Task ReselectAudio(string reason, bool opened)
+        {
+            Volatile.Write(ref mediaSegment,null);
+            windowsControls?.ReleaseProtection(bar);
+            await child!.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+#if FLYPIN_STARTUP_OBSERVER
+            WaylandAudioReconnect.RejectedWorker?.Invoke(child,reason);
+#endif
+            if (child.ExitCode != 3) throw new IOException("无法确认录屏组件退出状态。");
+            child.Dispose();
+            child = null;
+            windowsJob?.Dispose();
+            windowsJob = null;
+            owner.PauseSharedScreen = null;
+            pauseRequested = false;
+            pauseKey?.Dispose();
+            pauseKey = null;
+            bar.Hide();
+            if (opened)
+            {
+                // The input failed before store.Begin(). Never discard a
+                // fragment if the worker and the UI disagree about that.
+                if (Directory.EnumerateFileSystemEntries(session).Any(path =>
+                    Path.GetFileName(path).EndsWith(".mkv",StringComparison.OrdinalIgnoreCase) ||
+                    Path.GetFileName(path).EndsWith(".unconfirmed",StringComparison.OrdinalIgnoreCase)))
+                    throw new IOException($"录制目录中已有片段，已保留工作目录 {session}");
+                RecordingDraft.Cleanup(session,ink.Timeline);
+            }
+            if (ShareEnded() || completed.Task.IsCompleted) return;
+            var retry = await Configure("请核对录音设备后重新开始。",settings);
+            if (retry == null) { completed.TrySetResult(null); return; }
+            settings = retry;
+            source = retry.Source;
+            selectedAudio = retry.Audio;
+            camera = retry.Camera;
+            corner = retry.Corner;
+            fastPath = retry.FastPath;
+            // A new choice can change the recording mode and destination.
+            session = NewSession();
+            ink.Retake(session);
+            showClicks = retry.Clicks;
+            showCommands = retry.SupportsCommands;
+            SetMode();
+            if (!compact) bar.Show();
+            await Start();
         }
 
         async Task Start(string? replacement = null)
@@ -991,38 +1045,7 @@ internal static class RecordingToolbar
                 if (welcome == "NO_AUDIO_DEVICE")
                 {
                     if (pausedForInput || CanRetryAudio()) { await StartUnavailable(); return; }
-                    // The recorder checks explicit IDs before creating a session.
-                    // Keep the original capture area and let the user choose again.
-                    await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
-#if FLYPIN_STARTUP_OBSERVER
-                    WaylandAudioReconnect.RejectedWorker?.Invoke(child,welcome);
-#endif
-                    child.Dispose();
-                    child = null;
-                    windowsJob?.Dispose();
-                    windowsJob = null;
-                    owner.PauseSharedScreen = null;
-                    pauseRequested = false;
-                    pauseKey?.Dispose();
-                    pauseKey = null;
-                    bar.Hide();
-                    var retry = await Configure("请核对录音设备后重新开始。",settings);
-                    if (retry == null) { completed.TrySetResult(null); return; }
-                    settings = retry;
-                    source = retry.Source;
-                    selectedAudio = retry.Audio;
-                    camera = retry.Camera;
-                    corner = retry.Corner;
-                    fastPath = retry.FastPath;
-                    // The failed worker has not created a session. A second
-                    // confirmation can change both mode and output volume.
-                    session = NewSession();
-                    ink.Retake(session);
-                    showClicks = retry.Clicks;
-                    showCommands = retry.SupportsCommands;
-                    SetMode();
-                    if (!compact) bar.Show();
-                    await Start();
+                    await ReselectAudio(welcome, false);
                     return;
                 }
                 if (replacement != null)
@@ -1099,8 +1122,16 @@ internal static class RecordingToolbar
             string reply;
             string startCommand = feed == null ? "start" : camera != null ? "start-camera" :
                 source != 0 ? "start-audio" : "start";
+#if FLYPIN_STARTUP_OBSERVER
+            if (WaylandAudioReconnect.BeforeFirstStart is { } beforeStart) await beforeStart();
+#endif
             try { reply = await Expect("RECORDING", startCommand); }
             finally { startingSegment = false; }
+            if (reply is "NO_MONITOR" or "NO_MICROPHONE" or "NO_WINDOWS_AUDIO")
+            {
+                await ReselectAudio(reply, true);
+                return;
+            }
             if (reply is "CAMERA_CANCELLED" or "AUDIO_CANCELLED")
             {
                 Volatile.Write(ref mediaSegment,null);
