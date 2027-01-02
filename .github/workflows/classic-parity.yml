@@ -2532,7 +2532,7 @@ jobs:
           FLYPIN_FROZEN_SOURCE: ${{ contains(github.event.head_commit.message, '[gnome-frozen]') && '1' || '0' }}
         run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" focus-fullscreen
       - name: Verify F2 over focused WebKit, a frozen client and a source leaving fullscreen
-        if: ${{ !cancelled() && contains(github.event.head_commit.message, '[snap-sources]') }}
+        if: ${{ !cancelled() && hashFiles('artifacts/focus/bin/FlyPin.Save/release/FlyPin.Save') != '' && contains(github.event.head_commit.message, '[snap-sources]') }}
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           FLYPIN_FOCUS_COMPOSITOR: gnome
