@@ -13,6 +13,8 @@ internal static class ScreenshotPortal
     private record Reply(uint Status, string? Image);
     private static readonly ConditionalWeakTable<SKBitmap,object> grants = new();
 
+    internal static bool Granted(SKBitmap frame) => grants.TryGetValue(frame,out _);
+
     // The interactive portal gives us only an image, never the screen-space
     // rectangle. Offer a selection in image coordinates only when it clearly
     // fits inside every output, including its scaled logical extent. A complete

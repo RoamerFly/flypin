@@ -2326,6 +2326,7 @@ jobs:
           FLYPIN_GNOME_MIXED: ${{ contains(github.event.head_commit.message, '[gnome-mixed]') && '1' || '0' }}
           FLYPIN_GNOME_PIN_WHEEL: ${{ contains(github.event.head_commit.message, '[gnome-wheel]') && '1' || '0' }}
           FLYPIN_GNOME_FRACTION: ${{ contains(github.event.head_commit.message, '[gnome-fraction]') && '1' || '0' }}
+          FLYPIN_GNOME_SPAN: ${{ contains(github.event.head_commit.message, '[gnome-span]') && '1' || '0' }}
           FLYPIN_GNOME_SEAM_GRIP: ${{ contains(github.event.head_commit.message, '[gnome-seam-grip]') && '1' || '0' }}
           FLYPIN_GNOME_ZOOM_SERIES: ${{ contains(github.event.head_commit.message, '[gnome-zoom-series]') && '1' || '0' }}
           FLYPIN_GNOME_ZOOM_TOGGLE: ${{ contains(github.event.head_commit.message, '[gnome-zoom-toggle]') && '1' || '0' }}

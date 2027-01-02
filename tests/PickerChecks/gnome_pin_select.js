@@ -23,6 +23,7 @@ export default class Selection extends Extension {
         let motion=0;
         const layout=GLib.getenv('FLYPIN_GNOME_LEFT');
         const secondary=fractional && layout==='selector';
+        const span=fractional && seam && GLib.getenv('FLYPIN_GNOME_SPAN')==='1';
         const edgeGrip=secondary && grip;
         const wheelSeries=edgeGrip && GLib.getenv('FLYPIN_GNOME_ZOOM_SERIES')==='1';
         const toggle=wheelSeries && GLib.getenv('FLYPIN_GNOME_ZOOM_TOGGLE')==='1';
@@ -163,7 +164,8 @@ export default class Selection extends Extension {
                 GLib.file_set_contents(parent+'/order.txt',log);
             }
             const now=GLib.get_monotonic_time();
-            const picker=secondary ? r.x===0 && r.width===1280 && r.height===720 &&
+            const picker=span ? r.x===0 && r.width===2880 && r.height===1000 :
+                secondary ? r.x===0 && r.width===1280 && r.height===720 &&
                 w.get_monitor()!==global.display.get_primary_monitor() :
                 r.x===primaryX && r.width===1600 && r.height===1000;
             if (w.get_title()==='选择截图区域' && r.y===0 && picker) {
@@ -190,8 +192,21 @@ export default class Selection extends Extension {
                     step++;
                     return GLib.SOURCE_CONTINUE;
                 }
-                if (reversed && step===8 && !GLib.file_test(root+'/selection.png',GLib.FileTest.EXISTS))
+                if ((reversed || span) && step===8 && !GLib.file_test(root+'/selection.png',GLib.FileTest.EXISTS))
                     return GLib.SOURCE_CONTINUE;
+                if (span && step<=9) {
+                    // Read the actual seat before dispatching the next event.
+                    // A cropped pin alone cannot prove where the drag occurred.
+                    const [x,y,modifiers]=global.get_pointer();
+                    trace.push({step,x,y,modifiers,frame:[r.x,r.y,r.width,r.height]});
+                    GLib.file_set_contents(parent+'/selector.json',JSON.stringify(trace));
+                    if (step===0 || step===2 || step===3) {
+                        const [a,b]=step===0?[1440,248]:step===2?[1580,330]:[1800,428];
+                        pointer.notify_absolute_motion(now,a,b);
+                        step++;
+                        return GLib.SOURCE_CONTINUE;
+                    }
+                }
                 if (secondary && step<=9) {
                     // 3600×1250 portal pixels letterboxed in a 1280×720 output.
                     // Observe the actual pointer on the next tick, before sending
@@ -218,7 +233,7 @@ export default class Selection extends Extension {
                     case 3: pointer.notify_absolute_motion(now,reversed?dragStart+200:fractional?1000:seam?985:1595,fractional?460:450); break;
                     case 4: pointer.notify_button(now,1,Clutter.ButtonState.RELEASED); break;
                     case 7:
-                        if (reversed) this.shot(root,'selection.png').catch(e=>note('selection error '+e));
+                        if (reversed || span) this.shot(root,'selection.png').catch(e=>note('selection error '+e));
                         break;
                     case 8: key(Clutter.KEY_Control_L,true); break;
                     case 9: key(Clutter.KEY_t,true); break;

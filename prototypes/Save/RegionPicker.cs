@@ -727,7 +727,7 @@ internal sealed partial class RegionPicker : Decorator
         Action<SKBitmap>? refreshed = null, Action<LivePinTarget?>? liveTarget = null, RetakePlacement? relocation = null,
         WindowsSelectionFocus? sourceFocus = null, Func<bool>? bindRegion = null,
         MacPointer.SelectionFocus? macFocus = null, Action? reframeRecording = null, WindowCast.StillGrant? frozenCursor = null,
-        GnomeFullscreen.CopyTarget? copyTarget = null, bool scrollMonitor = false)
+        GnomeFullscreen.CopyTarget? copyTarget = null, bool scrollMonitor = false, PortalPinOrigin? portalDesktop = null)
     {
         if (mediaPrompt != null && initial == null && reframeRecording == null)
             throw new IOException("缺少待核对的共享选区。");
@@ -815,6 +815,9 @@ internal sealed partial class RegionPicker : Decorator
             host.ShowActivated=false;
             picker.PreserveSourceFocus(true);
         }
+        var span = portalDesktop != null && !manual && placement==null && gnome?.Passive!=true &&
+            action!=null && initial==null && PinInput.IsGnomeWayland(host)
+            ? await GnomeDesktopPicker.Prepare(host,portalDesktop,revoked) : null;
         using var foreground = keepFocus ? new FullscreenFocus(host,passive => picker.PreserveSourceFocus(passive)) : null;
         using var refresh = new FrameRefresh(host,picker,desktop,refreshed,revoked,frozenCursor);
         HistoryBrowser? pages = null;
@@ -935,7 +938,7 @@ internal sealed partial class RegionPicker : Decorator
         }
         // Wayland may initially fullscreen on the pointer output. Do not
         // display shared pixels until Mutter confirms the intended monitor.
-        if (placement==null) host.Content = action == null ? picker : picker.Surface();
+        if (placement==null && span==null) host.Content = action == null ? picker : picker.Surface();
         host.Closing += (_, e) => {
             // Alt+F4 / a window close cancels only the current child, like Escape. Accept,
             // access revocation and shutdown still terminate the entire capture session.
@@ -1146,6 +1149,26 @@ internal sealed partial class RegionPicker : Decorator
         sourceFocus?.BeforeShow(host);
         if (!keepFocus) macFocus?.BeforeShow(host);
         host.Show();
+        if (span!=null)
+        {
+            try
+            {
+                if (await span.Place(host,revoked))
+                {
+                    picker.combinedDisplay=true;
+                    picker.monitorAreas=span.Areas;
+                }
+                else if (host.IsVisible) span.RestorePreview(host);
+                if (!host.IsVisible) { picker.ReleasePreview(); return null; }
+                host.Content=picker.Surface();
+            }
+            catch
+            {
+                if (host.IsVisible) host.Close();
+                picker.ReleasePreview();
+                throw;
+            }
+        }
         if (placement!=null)
         {
             try

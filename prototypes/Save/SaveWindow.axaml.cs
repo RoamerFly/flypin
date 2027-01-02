@@ -852,7 +852,10 @@ public partial class SaveWindow : Window
                         ? value => snapWindow = value : null, relocation: review?.Relocation, sourceFocus: sourceFocus,
                     bindRegion: () => selectedAction is RegionAction.Record or RegionAction.Edit ||
                         review is { Relocation: null }, macFocus: macFocus, frozenCursor: frozenCursor,
-                    copyTarget: copyTarget, scrollMonitor:shade)
+                    copyTarget: copyTarget, scrollMonitor:shade,
+                    portalDesktop: pinLayout is { Length: > 1 } && cast==null && plan==null &&
+                        attachment==null && review==null && fixture==null && ScreenshotPortal.Granted(frame)
+                        ? new PortalPinOrigin(pinLayout,size) : null)
                     : select(new PixelSize(frame.Width, frame.Height));
                 if (closed || selection.IsCancellationRequested) return;
                 if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束。");

@@ -1,5 +1,5 @@
-// Non-reactive shade on an explicitly shared single monitor. No input,
-// window lookup by focus, screen reading or persistent desktop changes.
+// Non-reactive scroll shade and placement of the caller's own selectors.
+// No input, window lookup by focus, screen reading or persistent desktop changes.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -8,6 +8,13 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const xml = `<node><interface name="org.flypin.Scroll">
   <method name="Available"><arg type="b" direction="out"/></method>
+  <method name="PlaceDesktop">
+    <arg type="s" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="s" direction="in"/>
+    <arg type="b" direction="out"/>
+  </method>
   <method name="PlaceSelector">
     <arg type="s" direction="in"/>
     <arg type="i" direction="in"/><arg type="i" direction="in"/>
@@ -49,9 +56,9 @@ function cut(rect, hole) {
     ].filter(p => p.width > 0 && p.height > 0);
 }
 
-// Both monitor features require a unique 1:1 output, independent of focus.
+// The scroll shade and recording overlay require a unique 1:1 output.
 export class MonitorLayout {
-    outputs() {
+    outputs(requireUnit = true) {
         const monitors = [];
         let eligible = false;
         for (let i = 0; i < global.display.get_n_monitors(); i++) {
@@ -64,7 +71,7 @@ export class MonitorLayout {
             monitors.push(r);
         }
         // Preserve Mutter indices and check overlap against every output.
-        return eligible ? monitors : [];
+        return eligible || !requireUnit ? monitors : [];
     }
 
     monitor(screen) {
@@ -86,6 +93,59 @@ export class ScrollLayer extends MonitorLayout {
     Available() {
         return !!this.object && !Main.overview.visible && !Main.sessionMode.isLocked &&
             this.outputs().length > 0;
+    }
+
+    // Screenshot grants carry no desktop origin. Accept only a full stage
+    // raster at the highest output scale and the exact logical layout.
+    desktopLayout(bounds, layout) {
+        if (!this.object || Main.overview.visible || Main.sessionMode.isLocked) return false;
+        const outputs = this.outputs(false);
+        if (outputs.length < 2 || outputs.some(r => r.width <= 0 || r.height <= 0 || !inside(r, bounds)) ||
+            Math.min(...outputs.map(r => r.x)) !== bounds.x || Math.min(...outputs.map(r => r.y)) !== bounds.y ||
+            Math.max(...outputs.map(r => r.x + r.width)) !== bounds.x + bounds.width ||
+            Math.max(...outputs.map(r => r.y + r.height)) !== bounds.y + bounds.height) return false;
+        const scales = outputs.map((_, i) => global.display.get_monitor_scale(i));
+        if (scales.some(s => ![1, 1.25, 1.5, 1.75, 2].includes(s))) return false;
+        const factor = Math.max(...scales);
+        const screens = outputs.sort((a,b) => a.x - b.x || a.y - b.y)
+            .map(r => [r.x, r.y, r.width, r.height].join(',')).join(';');
+        return layout === screens + '|' + [bounds.width * factor, bounds.height * factor].join(',');
+    }
+
+    PlaceDesktopAsync([id, x, y, width, height, layout], invocation) {
+        const finish = ok => invocation.return_value(new GLib.Variant('(b)', [ok]));
+        const bounds = {x, y, width, height};
+        if (!this.desktopLayout(bounds, layout)) return finish(false);
+        if (id === '') return finish(true); // Probe before mapping the selector.
+        if (!/^[a-f0-9]{32}$/.test(id)) return finish(false);
+        Gio.DBus.session.call('org.freedesktop.DBus', '/org/freedesktop/DBus',
+            'org.freedesktop.DBus', 'GetConnectionUnixProcessID',
+            new GLib.Variant('(s)', [invocation.get_sender()]), new GLib.VariantType('(u)'),
+            Gio.DBusCallFlags.NONE, 500, null, (bus, result) => {
+                try {
+                    const [pid] = bus.call_finish(result).deepUnpack();
+                    if (pid < 1 || !this.desktopLayout(bounds, layout)) return finish(false);
+                    const candidates = global.get_window_actors().map(a => a.meta_window).filter(w =>
+                        w && w.get_client_type() === Meta.WindowClientType.WAYLAND &&
+                        w.get_pid() === pid && w.get_wm_class() === 'org.flypin.selector.i' + id);
+                    if (candidates.length !== 1) return finish(false);
+                    const w = candidates[0];
+                    if (w.get_title() !== '选择截图区域' || w.get_window_type() !== Meta.WindowType.NORMAL ||
+                        w.is_fullscreen() || w.decorated || w.get_transient_for() || w.minimized ||
+                        !w.showing_on_its_workspace() || !w.located_on_workspace(global.workspace_manager.get_active_workspace()))
+                        return finish(false);
+                    const current = w.get_frame_rect();
+                    if (current.width !== width || current.height !== height)
+                        w.move_resize_frame(false, x, y, width, height);
+                    else if (current.x !== x || current.y !== y)
+                        w.move_frame(false, x, y);
+                    const placed = w.get_frame_rect();
+                    finish(inside(placed, bounds) && inside(bounds, placed) && this.desktopLayout(bounds, layout));
+                } catch (e) {
+                    console.warn('FlyPin desktop selector: ' + e.message);
+                    finish(false);
+                }
+            });
     }
 
     PlaceSelectorAsync([id, x, y, width, height], invocation) {

@@ -36,6 +36,9 @@ fraction=env.get("FLYPIN_GNOME_FRACTION")=="1"
 if fraction and (pixel or not mixed): raise SystemExit("Expected a fractional mixed pin selection")
 left=env.get("FLYPIN_GNOME_LEFT","")
 if left=="0": left=""
+span=env.get("FLYPIN_GNOME_SPAN")=="1"
+if span and (not fraction or left or env.get("FLYPIN_GNOME_SEAM_GRIP")=="1"):
+    raise SystemExit("Expected a right-hand 125% display for an in-place cross-monitor drag")
 edge_grip=left=="selector" and env.get("FLYPIN_GNOME_SEAM_GRIP")=="1"
 if left and (left not in ("seam","edge","selector") or not fraction):
     raise SystemExit("Expected a fractional secondary display on the left, seam, edge or selector")
@@ -226,7 +229,7 @@ def configure_mixed(shell):
     _,_,live,props=call("GetCurrentState")
     print("::notice title=Live GNOME outputs::"+str(live))
     assert props.get("layout-mode")==1 and sorted(tuple(r[:5]) for r in live)==[r[:5] for r in layout]
-    if left: (result/"layout.json").write_text(json.dumps([r[:5] for r in live]))
+    if left or span: (result/"layout.json").write_text(json.dumps([r[:5] for r in live]))
 
 def bus_pid(service):
     reply=sp.check_output(["gdbus","call","--session","--dest","org.freedesktop.DBus",
@@ -327,6 +330,17 @@ def check_screenshot():
     seam=env.get("FLYPIN_GNOME_SEAM")=="1"
     bounds=(1422,230,1773,410) if seam else (2520,230,2871,410)
     if fraction: bounds=(1440,248,1800,428)
+    if span:
+        trace=json.loads((result/"selector.json").read_text())
+        assert [event["step"] for event in trace]==list(range(10)),trace
+        assert all(event["frame"]==[0,0,2880,1000] for event in trace),trace
+        points=[(event["x"],event["y"]) for event in trace[1:6]]
+        # The seam is x=1600. Read back the press, both motion events
+        # while held and the release on the other output.
+        assert points==[(1440,248),(1440,248),(1580,330),(1800,428),(1800,428)],trace
+        assert "native screenshot Ctrl+T opens only one pin" in (root/"checks.txt").read_text()
+        assert (root/"selection.png").is_file()
+        print(f"::notice title=GNOME F01-03::in-place 2880x1000 drag across x=1600: {points}, Ctrl+T")
     if left:
         bounds=(1080,248,1440,428) if left=="seam" else (36,248,396,428)
         if edge_grip: bounds=(0,248,360,428)
@@ -351,7 +365,7 @@ def check_screenshot():
             assert image.size==((2880*factor,1000*factor) if full else crop_size),(file,image.size)
             return (image.crop(bounds) if full else image).convert("RGB")
     ref=load(result/"reference.png")
-    if left: ref.save(result/"reference-crop.png")
+    if left or span: ref.save(result/"reference-crop.png")
     if zoom_move:
         assert not ImageChops.difference(ref,load(saved,False)).getbbox(),"pin file changed"
         return
@@ -379,8 +393,8 @@ def check_screenshot():
         diff=ImageChops.difference(ref,image).getbbox()
         print("::notice title=GNOME crop::",name,image.size,diff)
         assert not diff,(name,diff)
-    if left:
-        (result/"pixels.json").write_text(json.dumps(dict(case=left,source_bounds=bounds,
+    if left or span:
+        (result/"pixels.json").write_text(json.dumps(dict(case=left or "span",source_bounds=bounds,
             pixels=crop_size[0]*crop_size[1],exact=["reference","portal","saved","shown"])))
     print("::notice title=GNOME F04-01 real screenshot::"+str(bounds)+" Shell selection confirmed, Screenshot Response 0, "+str(crop_size[0]*crop_size[1])+" desktop, portal, persisted and shown RGB pixels exact")
 
