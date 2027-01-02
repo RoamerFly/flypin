@@ -216,10 +216,14 @@ internal sealed partial class SnapTargets
         // A short glyph or icon can win the first scan but fail rectangle
         // validation. Retry with a longer continuous border inside the same clip.
         if (result == null && Elements) result = Edges(image,point,limit,true,9);
+        // Several separate letters can line up at all five sample points.
+        // For pixel-only desktops retry a failed hit with an unbroken edge.
+        if (result == null && Elements && VisualOnly)
+            result = Edges(image,point,limit,true,9,continuous:true);
         return result ?? native;
     }
 
-    private static PixelRect? Edges(SKBitmap image, PixelPoint p, PixelRect limit, bool nearest, int radius)
+    private static PixelRect? Edges(SKBitmap image, PixelPoint p, PixelRect limit, bool nearest, int radius, bool continuous = false)
     {
         if (p.X < limit.X || p.Y < limit.Y || p.X >= limit.Right || p.Y >= limit.Bottom || image.ColorType != SKColorType.Bgra8888) return null;
         nint pixels = image.GetPixels();
@@ -243,6 +247,13 @@ internal sealed partial class SnapTargets
                 bool Sample(int n) => vertical ? Edge(k,n,true) : Edge(n,k,false);
                 if (!Sample(cross) || !Sample(cross-3) || !Sample(cross+3)) continue;
                 if (radius > 3 && (!Sample(cross-radius) || !Sample(cross+radius))) continue;
+                if (continuous)
+                {
+                    int offset = 1;
+                    for (; offset < radius; offset++)
+                        if (offset != 3 && (!Sample(cross-offset) || !Sample(cross+offset))) break;
+                    if (offset < radius) continue;
+                }
                 found = k;
                 if (nearest) break;
             }
