@@ -509,7 +509,7 @@ jobs:
           flags=(-fobjc-arc -mmacosx-version-min=13.0 -framework Foundation -framework AVFoundation -framework CoreMedia -framework AudioToolbox)
           source=prototypes/Recording/mac_microphone.m
           xcrun clang "${flags[@]}" -arch arm64 -arch x86_64 "$source" -o "$RUNNER_TEMP/native-mic"
-          xcrun lipo -verify_arch arm64 x86_64 "$RUNNER_TEMP/native-mic"
+          xcrun lipo "$RUNNER_TEMP/native-mic" -verify_arch arm64 x86_64
           echo "::notice::Production microphone helper linked for $(xcrun lipo -archs "$RUNNER_TEMP/native-mic"), not executed"
           xcrun clang "${flags[@]}" -DFLYPIN_MIC_FIXTURE "$source" -o "$RUNNER_TEMP/virtual-mic"
           export FLYPIN_TEST_MIC=tone FLYPIN_TEST_MIC_OPEN=failure
