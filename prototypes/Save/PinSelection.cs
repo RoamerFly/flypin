@@ -122,7 +122,10 @@ internal sealed partial class PinWindow
         double w = Width, h = Height;
         var start = InputOrigin();
         double stepSize = e.KeyModifiers.HasFlag(KeyModifiers.Alt) ? .01 : .1;
-        ResizeTo(Math.Clamp(zoom * RenderScaling + stepSize * e.Delta.Y, .1, 8) / RenderScaling);
+        // GNOME's portal image may contain more than one source pixel per
+        // logical point even when the Wayland window reports scale 1.
+        double scale = rasterScale != 1 ? rasterScale : RenderScaling;
+        ResizeTo(Math.Clamp(zoom * scale + stepSize * e.Delta.Y, .1, 8) / scale);
         if (locked) return;
         if (DesktopCapture.UsesPortal)
         {
