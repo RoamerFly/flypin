@@ -209,6 +209,7 @@ public partial class SaveWindow
             {
                 var shown=app.Windows.OfType<PinWindow>().Single();
                 Console.WriteLine($"Projected pin {shown.Bounds} scale={shown.RenderScaling} content={(shown.Content as Border)?.Margin}");
+                if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_ZOOM_MOVE")=="1") shown.TraceCrossScale();
             }
             while (!File.Exists(Path.Combine(Root,"done"))) await Task.Delay(60,limit.Token);
             if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_ZOOM_TOGGLE")=="1")
@@ -469,6 +470,17 @@ internal sealed partial class PinWindow
 {
     internal bool StoredTop(bool expected) => persisted && automatic && Topmost==expected &&
         topItem.IsChecked==expected && JsonSerializer.Deserialize<Layout>(File.ReadAllBytes(FileName(".json")))?.TopMost==expected;
+
+    internal void TraceCrossScale()
+    {
+        void Trace(string stage) => File.AppendAllText(Path.Combine(Root,"cross-scale.txt"),
+            $"{stage} scale={RenderScaling} zoom={zoom} {Width}x{Height} original={originalView} active={IsActive}\n");
+        Trace("opened");
+        ScalingChanged+=(_,_)=>Trace("scale");
+        SizeChanged+=(_,_)=>Trace("size");
+        AddHandler(PointerPressedEvent,(_,e)=>Trace($"down {e.GetPosition(this)} {e.Source}"),RoutingStrategies.Tunnel,true);
+        AddHandler(PointerReleasedEvent,(_,e)=>Trace($"up {e.InitialPressMouseButton} {e.GetPosition(this)} {e.Source}"),RoutingStrategies.Bubble,true);
+    }
 
     internal async Task CheckOriginalPinMenu(CancellationToken token)
     {
