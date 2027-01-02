@@ -192,6 +192,7 @@ public partial class SaveWindow
         },RoutingStrategies.Direct,true);
         string State()=>bar?.GetVisualDescendants().OfType<TextBlock>()
             .FirstOrDefault(t=>t.Name=="recordingStatus")?.Text?.Replace(" ","") ?? "";
+        T? Visible<T>() where T:Window=>app.Windows.OfType<T>().SingleOrDefault(w=>w.IsVisible);
         bool OwnsSource()=>page.IsVisible && page.PointToScreen(default)==area.Position &&
             PixelSize.FromSize(page.ClientSize,1)==area.Size &&
             (retinaInk && Visible<RecordingInkBoard>() is { IsHitTestVisible:false, HasMarks:true } marks
@@ -487,7 +488,6 @@ public partial class SaveWindow
                     await Task.Delay(25);
                 }
             }
-            T? Visible<T>() where T:Window=>app.Windows.OfType<T>().SingleOrDefault(w=>w.IsVisible);
             await Until(()=>Visible<RecordingOptions>()?.ClientSize.Width>0,"options");
             var dialog=Visible<RecordingOptions>()!;
             if (wholeSide)
@@ -1459,7 +1459,8 @@ public partial class SaveWindow
             {
                 await input.ReadExactlyAsync(frame.AsMemory(1),token);
                 bool after=samples.Count>=split;
-                int shaft=0,head=0,left=520,right=-1,top=256,bottom=-1,extra=0;
+                int shaft=0,left=520,right=-1,top=256,bottom=-1,extra=0;
+                var columns=new int[520];
                 for (int y=0,i=0;y<256;y++)
                 for (int x=0;x<520;x++,i+=3)
                 {
@@ -1467,7 +1468,7 @@ public partial class SaveWindow
                     if (r>140 && g<140 && b<132)
                     {
                         if (x==200) shaft++;
-                        if (x is >=380 and <=416 && Math.Abs(y-128)>5) head++;
+                        columns[x]++;
                         left=Math.Min(left,x); right=Math.Max(right,x);
                         top=Math.Min(top,y); bottom=Math.Max(bottom,y);
                         if (x<90 || x>426 || Math.Abs(y-128)>(x<360?6:30)) extra++;
@@ -1475,9 +1476,11 @@ public partial class SaveWindow
                     if (!after || x<80 || x>=448 || y<88 || y>=168)
                         peak=Math.Max(peak,Math.Max(r,Math.Max(after?255-g:g,after?b:255-b)));
                 }
+                // 8px shaft, 16px base of the filled triangle near x=406.
+                int head=columns[402..415].Max();
                 bool ok=after ? left is >=94 and <=104 && right is >=414 and <=425 &&
                     top<123 && bottom>133 && Math.Abs(top+bottom-255)<=4 && shaft is >=5 and <=11 &&
-                    head>20 && extra==0 : right<0;
+                    head>=shaft+3 && columns[108..395].All(n=>n is >=5 and <=11) && extra==0 : right<0;
                 if (!ok) bad++;
                 samples.Add($"{samples.Count} {left},{top}-{right},{bottom} shaft={shaft} head={head} extra={extra} ok={ok}");
             }
