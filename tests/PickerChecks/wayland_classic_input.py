@@ -661,7 +661,30 @@ def exercise(name, out, host, win):
             widget.get_style_context().add_provider(css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         paint(panel,"#384a62")
         snap_apps=os.getenv("FLYPIN_SNAP_APPS")=="1"
-        if snap_apps:
+        snap_page=os.getenv("FLYPIN_SNAP_PAGE")=="1"
+        if snap_page:
+            import gi
+            gi.require_version("WebKit2","4.1")
+            from gi.repository import WebKit2
+            web=WebKit2.WebView.new_with_context(WebKit2.WebContext.new_ephemeral())
+            web.set_size_request(1600,1000)
+            web.load_html("""<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>body{margin:0;background:#e9e9e9}section{position:absolute;left:300px;top:200px;width:400px;height:260px;background:#aacafe}
+button{position:absolute;left:80px;top:70px;width:200px;height:80px;background:#185fa3;color:white;
+font:18px sans-serif;border:0;border-radius:8px;appearance:none}</style>
+<section><button>Save changes</button></section>
+<script>
+let log=[];
+for (const kind of ['keydown','keyup','pointerdown','pointerup','click','blur'])
+  addEventListener(kind,e=>{
+    if(e.isTrusted && e.key!=='F1') log.push(kind+'-'+(e.key||'mouse'));
+    document.title=document.hasFocus()+' '+log.join(',');
+  });
+document.title='ready';
+</script>""",None)
+            content.put(web,0,0)
+        elif snap_apps:
             import gi
             gi.require_version("WebKit2","4.1")
             from gi.repository import WebKit2
@@ -1112,6 +1135,12 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
             baseline = outputs()
             assert all(baseline.get(p)==raw for p,raw in historical.items()), "startup changed profile"
             assert not (Path("env/data")/"region-release-toolbar").exists()
+        elif snap_page:
+            wait(lambda:web.get_title()=="ready" and not web.is_loading(),"WebKit page loaded")
+            web.grab_focus()
+            key("z")
+            before="true keydown-z,keyup-z"
+            wait(lambda:web.get_title()==before,"trusted keyboard input to page")
         elif refreshing:
             wheel()
             control = snap("gtk-scroll-control")
@@ -1153,6 +1182,36 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
             assert origin.is_active()==passive, (observed(),focus_changes)
             if os.getenv("FLYPIN_CHECK_PASSIVE")=="1":
                 assert passive==full and (not full or focus_changes==[]), (observed(),focus_changes)
+            if snap_page:
+                assert passive and full and headless
+                assert reference.getpixel((410,300))==(24,95,163)
+                assert reference.getpixel((345,370))==(170,202,254)
+                def check_page(label,outer):
+                    shot=snap(label)
+                    for point,lit in [((410,300),True),((550,330),True),((345,370),outer),((640,235),outer),((740,375),False)]:
+                        assert (shot.getpixel(point)==reference.getpixel(point))==lit,(label,point,observed())
+                    assert web.get_title()==before and not focus_changes,(web.get_title(),focus_changes)
+                for px in (400,480):
+                    xd("mousemove",px,310)
+                    settle(.35)
+                    check_page("button-"+str(px),False)
+                for n in (1,2):
+                    xd("keydown","F2")
+                    wait(lambda:observed().count("down F2")==n,"picker F2 down")
+                    xd("keyup","F2")
+                    wait(lambda:observed().count("up F2")==n,"picker F2 up")
+                    settle(.35)
+                    check_page("page-mode-"+str(n),n==1)
+                xd("click",1)
+                wait(lambda:"toolbar 380,270,200,80" in observed(),"button selection at text")
+                snap("page-selection")
+                key("Escape")
+                wait(lambda:"closed" in observed() and source_ready(),"cancel back to page")
+                key("F2")
+                wait(lambda:web.get_title()==before+",keydown-F2,keyup-F2","page receives F2 again")
+                assert observed().count("down F2")==observed().count("up F2")==2 and not focus_changes
+                assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
+                return "F01-06 GNOME focused WebKit page, rounded button 200x80, F2 to 400x260 panel and back, text click, Escape, trusted F2 returned"
             if snap_apps:
                 assert passive and full and headless
                 assert reference.getpixel((875,330))==(24,95,163)

@@ -2525,6 +2525,7 @@ jobs:
           FLYPIN_CHECK_PASSIVE: '1'
           FLYPIN_FOCUS_SNAP: '1'
           FLYPIN_SNAP_APPS: ${{ contains(github.event.head_commit.message, '[gnome-apps]') && '1' || '0' }}
+          FLYPIN_SNAP_PAGE: ${{ contains(github.event.head_commit.message, '[snap-page]') && '1' || '0' }}
           FLYPIN_FROZEN_SOURCE: ${{ contains(github.event.head_commit.message, '[gnome-frozen]') && '1' || '0' }}
         run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" focus-fullscreen
       - name: Check fullscreen Enter and clipboard ownership
