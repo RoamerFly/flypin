@@ -1778,6 +1778,7 @@ jobs:
           path: |
             ${{ runner.temp }}/flypin-input-proof/checks.txt
             ${{ runner.temp }}/flypin-input-proof/error.txt
+            artifacts/parity/windows-input/scroll-gdi/
           retention-days: 7
       - name: Check foreground return to a topmost borderless document
         if: always() && !cancelled() && contains(github.event.head_commit.message, '[windows-tray]')

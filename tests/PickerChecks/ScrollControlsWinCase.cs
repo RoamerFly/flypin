@@ -136,7 +136,9 @@ public partial class SaveWindow
                     for (int i=0;i<8;i++)
                     {
                         using var sampled=await DesktopCapture.Grab(target,false,cancel);
-                        if (SameScrollPixels(sampled,expected)) return sampled!.Copy();
+                        if (sampled!=null && sampled.Width==expected.Width && sampled.Height==expected.Height &&
+                            sampled.Pixels.SequenceEqual(expected.Pixels)) return sampled.Copy();
+                        if (i==7) SameScrollPixels(sampled,expected);
                         await Task.Delay(40,cancel);
                     }
                     throw new IOException("GDI did not see the disposable Windows document");
