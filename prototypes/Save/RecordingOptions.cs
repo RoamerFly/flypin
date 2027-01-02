@@ -409,7 +409,32 @@ internal sealed class RecordingOptions : Window
         (output.SelectedItem as Device)?.Id,(input.SelectedItem as Device)?.Id)
         .ForMode((Source&1)!=0 && !OperatingSystem.IsMacOS(),(Source&2)!=0);
 
-    private void PopulateAudio(RecordingAudioDevice[] devices)
+    // A selected endpoint can vanish between accepting the dialog and the
+    // worker's first inventory. Restore IDs, never device positions or a path.
+    internal async Task RestoreAfterDeviceLoss(RecordingOptions previous, RecordingAudioDevice[] devices)
+    {
+        foreach (var (from,to) in new[]{(previous.output,output),(previous.input,input),(previous.camera,camera)})
+            if (previous.deviceLabels.TryGetValue(from,out var labels)) deviceLabels[to]=new(labels);
+        system.IsChecked=(previous.Source&1)!=0;
+        mic.IsChecked=(previous.Source&2)!=0;
+        cues.IsChecked=cues.IsEnabled && previous.Clicks;
+        quick.IsChecked=previous.FastPath!=null; // Ask for a destination again on Start.
+        PopulateAudio(devices,previous.Audio);
+        corner.SelectedIndex=previous.Corner;
+        if (previous.Camera is string id)
+        {
+            cameraRequested=true;
+            try { PopulateCamera(await ReadCameraChoices(),id); }
+            catch (Exception error)
+            {
+                cameraProblem=error.Message;
+                PopulateCamera(new(),id);
+            }
+        }
+        UpdateDevices();
+    }
+
+    private void PopulateAudio(RecordingAudioDevice[] devices, RecordingAudioSelection? restore=null)
     {
         foreach (var box in new[] { output,input })
         {
@@ -420,7 +445,7 @@ internal sealed class RecordingOptions : Window
             var list=devices.Where(d=>!shared && d is { Valid:true } && d.System==speaker)
                 .DistinctBy(d=>d.Id).OrderBy(d=>d.Name).ThenBy(d=>d.Id,StringComparer.Ordinal)
                 .Select(d=>(d.Id,d.Name));
-            Populate(box,label,list,(box.SelectedItem as Device)?.Id);
+            Populate(box,label,list,restore==null ? (box.SelectedItem as Device)?.Id : speaker ? restore.Output : restore.Mic);
         }
     }
 

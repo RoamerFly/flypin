@@ -183,7 +183,7 @@ internal static class RecordingToolbar
             audioMissing ? "录音组件缺失或损坏 · 可修复或静音录制" : micMissing ? "麦克风组件不可用 · 仍可录系统声" : compactNotice);
         bool canSample = cast == null && !windowsPattern && !RecordingHost.Fixture &&
             (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows() || RecordingHost.LocalX11);
-        async Task<RecordingOptions?> Configure(string? message)
+        async Task<RecordingOptions?> Configure(string? message, RecordingOptions? previous = null)
         {
             RecordingAudioDevice[] devices = [];
             string? queryProblem = null;
@@ -210,6 +210,7 @@ internal static class RecordingToolbar
                     hasAudio = issue == null || issue.Tool == "pacat";
                     return issue;
                 });
+            if (previous != null) await dialog.RestoreAfterDeviceLoss(previous,devices);
             if (queryProblem != null) dialog.ReportAudioQueryFailure(queryProblem);
             using var cancel = cast?.Revoked.Register(() => Dispatcher.UIThread.Post(() => {
                 if (dialog.IsVisible) dialog.Close(false);
@@ -992,8 +993,9 @@ internal static class RecordingToolbar
                     pauseKey?.Dispose();
                     pauseKey = null;
                     bar.Hide();
-                    var retry = await Configure("所选声音设备不可用，请重新选择");
+                    var retry = await Configure("请核对录音设备后重新开始。",settings);
                     if (retry == null) { completed.TrySetResult(null); return; }
+                    settings = retry;
                     source = retry.Source;
                     selectedAudio = retry.Audio;
                     camera = retry.Camera;

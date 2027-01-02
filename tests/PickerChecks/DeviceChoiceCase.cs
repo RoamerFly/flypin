@@ -32,7 +32,7 @@ public partial class SaveWindow
             await CheckWindowsInventory();
             return;
         }
-        if (list.Except(all).Any(s=>s is not ("narrow-label" or "stable-label" or "audio-label" or "removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
+        if (list.Except(all).Any(s=>s is not ("startup-retry" or "narrow-label" or "stable-label" or "audio-label" or "removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
             !(s=="linux-camera-id" && OperatingSystem.IsLinux()) &&
             (s is not ("partial-dshow" or "scan-failed" or "compact-repaired") || !OperatingSystem.IsWindows())) || list.Distinct().Count()!=list.Length)
             throw new ArgumentException("Unknown or duplicate device-choice case");
@@ -93,8 +93,9 @@ public partial class SaveWindow
                     : Task.FromResult(new Dictionary<string,string>(cameras));
             }
 
-            var options=new RecordingOptions(new(true,null,null,null,route=="missing"?"camera-module":null,null),
-                new(20,30,640,360),Root,false,true,false,true,true,null,devices,ReadAudio,ReadVideo);
+            RecordingOptions NewOptions()=>new(new(true,null,null,null,route=="missing"?"camera-module":null,null),
+                new(20,30,640,360),Root,false,true,route=="startup-retry",true,true,null,devices,ReadAudio,ReadVideo);
+            var options=NewOptions();
             var modal=ShowCapturableDialog<bool>(options,this);
             try
             {
@@ -154,6 +155,43 @@ public partial class SaveWindow
                 }
                 switch (route)
                 {
+                    case "startup-retry":
+                    {
+                        speaker.IsChecked=mic.IsChecked=true;
+                        if (!shared) output.SelectedIndex=2;
+                        input.SelectedIndex=2;
+                        await LoadVideo();
+                        corner.SelectedIndex=3;
+                        Field<CheckBox>("inputCues").IsChecked=Field<CheckBox>("quick").IsChecked=true;
+                        string oldPath=Path.Combine(Root,"initial.mp4"),newPath=Path.Combine(Root,"retry.mp4");
+                        options.ChooseQuickPath=()=>Task.FromResult<string?>(oldPath);
+                        Click("start");
+                        if (!await modal.WaitAsync(stop.Token) || options.FastPath!=oldPath)
+                            throw new IOException("First options were not accepted");
+                        var previous=options;
+                        var original=devices;
+                        devices=devices.Where(d=>d.Id!="mic-b").ToArray();
+                        options=NewOptions();
+                        await options.RestoreAfterDeviceLoss(previous,devices);
+                        int prompts=0;
+                        options.ChooseQuickPath=()=>{ prompts++; return Task.FromResult<string?>(newPath); };
+                        modal=ShowCapturableDialog<bool>(options,this);
+                        await Wait(()=>options.IsVisible && options.ClientSize.Width>320,"startup device retry");
+                        options.UpdateLayout();
+                        Check(options.Source==3 && options.Camera=="cam-b" && options.Corner==3 && options.Clicks &&
+                            Field<CheckBox>("quick").IsChecked==true && options.FastPath==null && prompts==0 &&
+                            !Field<Button>("start").IsEnabled && Field<TextBlock>("deviceNotice").Text!.Contains("麦克风"),
+                            "F09-07/08 startup retry retains mix, PiP, corner and cues, missing named mic blocks quick save");
+                        devices=original;
+                        Click("refreshDevices");
+                        await Wait(()=>Field<Button>("start").IsEffectivelyEnabled,"named mic restored");
+                        Click("start");
+                        Check(await modal.WaitAsync(stop.Token) && options.Audio.Output==expectedOutput &&
+                            options.Audio.Mic=="mic-b" && options.Camera=="cam-b" && options.Corner==3 &&
+                            prompts==1 && options.FastPath==newPath && !File.Exists(oldPath) && !File.Exists(newPath),
+                            "F09-07/08 original device IDs recovered, explicit new quick destination, no output written");
+                        break;
+                    }
                     case "audio-label":
                     {
                         using var mouse=new Pointer(419,PointerType.Mouse,true);

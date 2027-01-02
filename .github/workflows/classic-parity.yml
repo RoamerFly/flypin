@@ -3272,6 +3272,7 @@ jobs:
             contains(github.event.head_commit.message, '[rescan-weston]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"wayland":"device-choice"}]' ||
             contains(github.event.head_commit.message, '[camera-linux-id]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-choice","wayland":"device-choice"}]' ||
             contains(github.event.head_commit.message, '[record-question]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"record-question"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"record-question"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"record-question","wayland":"record-question"}]' ||
+            contains(github.event.head_commit.message, '[startup-retry]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"device-choice"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"device-choice"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-choice","wayland":"device-choice"}]' ||
             contains(github.event.head_commit.message, '[device-rescan]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"device-choice"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"device-choice"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-choice","wayland":"device-choice"}]' ||
             contains(github.event.head_commit.message, '[camera-open-mac]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[retake-arm15]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-retake"}]' ||
@@ -3327,6 +3328,9 @@ jobs:
       - name: Limit option checks to small regions and camera recovery hints
         if: contains(github.event.head_commit.message, '[small-pip]')
         run: echo "FLYPIN_DEVICE_CASES=08-width,08-height,08-min,08-warning" >> "$GITHUB_ENV"
+      - name: Restore choices after first startup loses a device
+        if: contains(github.event.head_commit.message, '[startup-retry]')
+        run: echo "FLYPIN_DEVICE_CHOICE=startup-retry" >> "$GITHUB_ENV"
       - name: Check only a failed rescan after removal
         if: contains(github.event.head_commit.message, '[device-rescan]')
         run: echo "FLYPIN_DEVICE_CHOICE=${{ contains(github.event.head_commit.message, '[narrow-label]') && 'narrow-label' || contains(github.event.head_commit.message, '[stable-label]') && 'stable-label' || contains(github.event.head_commit.message, '[audio-label]') && 'audio-label' || 'removed-scan-failed' }}" >> "$GITHUB_ENV"
