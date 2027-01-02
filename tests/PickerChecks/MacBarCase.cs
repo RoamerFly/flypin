@@ -281,8 +281,8 @@ public partial class SaveWindow
             await Task.Delay(450,token);
             Trace("source");
             if (retinaBar)
-                Check(page.RenderScaling==2 && MacPointer.RetinaBacking(page)==2,
-                    $"F09-09 2x source {area} on {screen}, render={page.RenderScaling}, backing={MacPointer.RetinaBacking(page)}");
+                Check(page.RenderScaling==2 && MacPointer.BarBacking(page)==2,
+                    $"F09-09 2x source {area} on {screen}, render={page.RenderScaling}, backing={MacPointer.BarBacking(page)}");
             if (!OwnsSource()) throw new IOException("Recording source must cover the complete original rectangle");
             Sample("before");
             using var preview=await DesktopCapture.Grab(area,true,token) ?? throw new IOException("Missing source");
@@ -537,7 +537,8 @@ public partial class SaveWindow
                 if (full) bars.Add(new(box.X*scale,box.Y*scale,box.Width*scale,box.Height*scale));
                 var inside=new PixelRect(box.X+8,box.Y+8,box.Width-16,box.Height-16);
                 var expected=narrow && !portrait ? new PixelSize(work.Width,(int)Math.Floor(work.Width/446d*192)) : new PixelSize(446,192);
-                Check(visible.IsVisible && visible.Topmost && (portrait ? controlsWork : screen).Contains(box) && box.Size==expected &&
+                Check((!retinaBar || visible.RenderScaling==1 && MacPointer.BarBacking(visible)==1) &&
+                    visible.IsVisible && visible.Topmost && (portrait ? controlsWork : screen).Contains(box) && box.Size==expected &&
                     (compact || !box.Intersects(area)) && MacPointer.MacPauseOwns(visible,inside,portrait) &&
                     (!narrow || (portrait ? controlsWork : work).Contains(box) && MacPointer.MacBarWindowBox(visible)==box &&
                         box.Intersects(area)==compact && (caption=="暂停" ||
@@ -1551,6 +1552,11 @@ public partial class SaveWindow
 
 internal static partial class MacPointer
 {
+    [DllImport(Obj, EntryPoint="objc_msgSend")]
+    private static extern double ReadBarScale(nint window,nint selector);
+    internal static double BarBacking(Window window) =>
+        ReadBarScale(NativeWindow(window),sel_registerName("backingScaleFactor"));
+
     [DllImport(CG)] private static extern nint CGDisplayCopyAllDisplayModes(uint display,nint options);
     [DllImport(CG)] private static extern nuint CGDisplayModeGetWidth(nint mode);
     [DllImport(CG)] private static extern nuint CGDisplayModeGetHeight(nint mode);
