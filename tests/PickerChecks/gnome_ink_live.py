@@ -1,5 +1,6 @@
 """Real GTK secondary output and GNOME ScreenCast, no simulated grant or video source."""
 from pathlib import Path
+import os
 import re
 import shutil
 import subprocess as sp
@@ -66,6 +67,9 @@ def check_frames(out,movie,cut):
 
 
 def run(out,app,window,view,events,snap,wait,settle,mic=None):
+    drag_resume=os.environ.get("FLYPIN_GNOME_DRAG_RESUME")=="1"
+    if drag_resume and (mic is not None or not __debug__):
+        raise RuntimeError("Drag-resume requires the live annotation fixture with assertions enabled")
     def observed():
         path=Path("wayland-input.txt")
         return path.read_text().splitlines() if path.exists() else []
@@ -111,10 +115,36 @@ def run(out,app,window,view,events,snap,wait,settle,mic=None):
             move(1380,830)
             settle(.6)
             overlay.visible_arrow("paused-blue")
+            if drag_resume:
+                # Keep the entire drag outside the crop on the authorized output.
+                # Move horizontally below it, or vertically alongside it.
+                x,y=left,top
+                dx,dy=((120 if x<2017 else -120),0) if y>=345 else (0,(120 if y<264 else -120))
+                assert y>=345 or x>=2340,(x,y)
+                seat.drive("mousemove",x+90,y+14,"sleep",.15,"mousedown",1)
+                try:
+                    for step in range(1,7):
+                        settle(.1)
+                        move(x+90+dx*step//6,y+14+dy*step//6)
+                    settle(.12)
+                finally:
+                    seat.drive("mouseup",1)
+                # Only observe Mutter between release and the real Continue click.
+                # No activating another window or pressing any other button.
+                left,top=overlay.placed()
+                print(f"::notice title=GNOME F09-09 drag::from={x},{y} to={left},{top} delta={dx},{dy}")
+                assert abs(left-x-dx)<=20 and abs(top-y-dy)<=20,overlay.state()
+                assert not any(s.startswith("monitor hidden 2 ") for s in observed())
+                snap("dragged-before-resume")
         button="pause" if n==1 else "save"
         logs=[s.split()[3:5] for s in observed() if s.startswith("monitor action "+button+" ")]
         assert len(logs)==n,logs
         click(left+int(logs[-1][0]),top+int(logs[-1][1]))
+        if drag_resume and n==1:
+            wait(lambda:any(s.startswith(("monitor hidden 2 ","monitor error ")) for s in observed()),
+                 "resume after one click on dragged toolbar",19)
+            assert not any(s.startswith("monitor error ") for s in observed()),observed()[-5:]
+            assert sum(s.startswith("monitor hidden 2 ") for s in observed())==1
     wait(lambda:app.poll()!=None,"close real recording",24)
     assert app.returncode==0 and movie.exists() and links()==0
     assert events().count("interface=org.freedesktop.portal.Session; member=Close\n")==1
@@ -127,6 +157,8 @@ def run(out,app,window,view,events,snap,wait,settle,mic=None):
         values=list(map(int,re.findall(r"\bint32 (-?\d+)",call.split("method call")[0])))
         assert values==[1600,0,1280,720,1920,180,420,165],values
     count=check_frames(out,movie,overlay.cut)
+    if drag_resume:
+        print(f"::notice title=GNOME F09-09 drag resume::one Continue click, {count} blue frames after resume, PipeWire 1/0")
     print(f"::notice title=GNOME F09-12/13 live::real system chooser and GTK secondary, PipeWire 1/0, "
           f"{overlay.cut} unmarked green + {count} blue with timed arrow, local crop 320,180 420x165, "
           "test crop, pause command and output path")
