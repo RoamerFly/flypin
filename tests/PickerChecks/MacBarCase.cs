@@ -65,7 +65,7 @@ public partial class SaveWindow
             Directory.EnumerateFileSystemEntries(Portable.Data).Any() || !MacPointer.MacPauseAllowed() ||
             monitor==null || Screens.All.Count!=(portrait?2:1) || native.Length!=Screens.All.Count ||
             !native.Contains(monitor.Bounds) || monitor.Scaling is not (1 or 2) ||
-            retinaBar && (monitor.Scaling!=2 || wholeSide || Screens.All.Single(s=>s.Bounds.Position==default).Scaling!=1) ||
+            retinaBar && wholeSide ||
             portrait && (!wideRetina && monitor.WorkingArea.Width>=446 || monitor.Bounds.Position==default))
             throw new IOException("Isolated Mac recording desktop required");
         // Require the preflight-only ScreenCaptureKit child and virtual mic
@@ -82,7 +82,12 @@ public partial class SaveWindow
                 .IndexOf("FLYPIN_TEST_MIC_OPEN"u8)<0)
             throw new IOException("Refusing a non-fixture microphone helper");
         var screen=monitor.Bounds;
-        int scale=(int)monitor.Scaling;
+        // Screen.Scaling on macOS describes desktop points. Verify the
+        // requested display mode against both the backing and captured pixels.
+        int scale=retinaBar ? 2 : (int)monitor.Scaling;
+        if (retinaBar && (MacPointer.CombinedFrame(native,out var low)==null ||
+            low.Length!=1 || low[0].Position!=default))
+            throw new IOException("Expected mixed-density recording desktop");
         var work=monitor.WorkingArea;
         var controlsWork=portrait ? Screens.All.Single(m=>m.Bounds.Position==default).WorkingArea : work;
         bool simulated=narrow && work.Width>=446;
@@ -275,6 +280,9 @@ public partial class SaveWindow
             else page.Position=area.Position;
             await Task.Delay(450,token);
             Trace("source");
+            if (retinaBar)
+                Check(page.RenderScaling==2 && MacPointer.RetinaBacking(page)==2,
+                    $"F09-09 2x source {area} on {screen}, render={page.RenderScaling}, backing={MacPointer.RetinaBacking(page)}");
             if (!OwnsSource()) throw new IOException("Recording source must cover the complete original rectangle");
             Sample("before");
             using var preview=await DesktopCapture.Grab(area,true,token) ?? throw new IOException("Missing source");
