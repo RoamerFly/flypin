@@ -205,7 +205,8 @@ def seat(stack,out,loss,x11,output,manual,quick):
     mute_reconnect=sys.argv[-1] in ("mute-reconnect","x11-mute-reconnect")
     startup_export=sys.argv[-1] in ("x11-startup-export","weston-startup-export")
     late_output=os.getenv("FLYPIN_LATE_DEVICE")=="output"
-    late_mic=os.getenv("FLYPIN_LATE_DEVICE") in ("mic","camera-mic")
+    default_mic=os.getenv("FLYPIN_LATE_DEVICE")=="default-mic"
+    late_mic=default_mic or os.getenv("FLYPIN_LATE_DEVICE") in ("mic","camera-mic")
     late=late_output or late_mic
     if late:
         assert startup_export and not sys.flags.optimize
@@ -396,7 +397,7 @@ def seat(stack,out,loss,x11,output,manual,quick):
     if output or mixed:
         ctl("set-default-sink","tone800")
     if not output:
-        remap(800,default_source,"FlyPin-M800")
+        default_module=remap(800,default_source,"FlyPin-M800")
     selected=endpoint("FlyPin-Z1200")
     ctl("set-default-source",default_source)
     initial=sources()
@@ -436,6 +437,17 @@ def seat(stack,out,loss,x11,output,manual,quick):
             wait(lambda:pulse_ids("sinks")==old_sinks and "tone1600.monitor" not in pulse_ids("sources"),
                  "remove only the named playback device after READY")
             assert sources()==initial
+        elif default_mic:
+            # With no physical input left Pulse chooses a monitor. The worker
+            # must reject this as a microphone rather than duplicate playback.
+            ctl("unload-module",selected)
+            ctl("unload-module",default_module)
+            def only_monitors():
+                endpoints={s["name"]:s["index"] for s in json.loads(ctl("-f","json","list","sources"))}
+                return (set(endpoints)=={"tone800.monitor","tone1200.monitor","tone1600.monitor"} and
+                        endpoints["tone1600.monitor"]==monitor and ctl("get-default-source") in endpoints and
+                        ctl("get-default-sink")==expected_sink)
+            wait(only_monitors,"remove both microphone inputs after READY")
         else:
             ctl("unload-module",selected)
             wait(lambda:sources()=={default_source:initial[default_source]},"remove only the named mic")
@@ -444,7 +456,8 @@ def seat(stack,out,loss,x11,output,manual,quick):
         wait(Path("rejected").is_file,reason+" and second dialog",18)
         empty()
         reply=Path("worker.txt").read_text().strip()
-        assert f"reply={reason} exit=3 output=tone1600 mic=flypin_selected" in reply
+        wanted_mic="default" if default_mic else "flypin_selected"
+        assert f"reply={reason} exit=3 output=tone1600 mic={wanted_mic}" in reply
         if late_output:
             assert sources()==initial and pulse_ids("sinks")==old_sinks
             add_selected_output()
@@ -455,6 +468,15 @@ def seat(stack,out,loss,x11,output,manual,quick):
             sinks=sorted(new_sinks.values())
             restored=sources()
             assert restored==initial
+        elif default_mic:
+            assert only_monitors()
+            retry_notice=Path("retry-notice.txt").read_text()
+            assert "麦克风打开失败" in retry_notice and "权限" not in retry_notice,retry_notice
+            remap(800,default_source,"FlyPin-M800")
+            endpoint("FlyPin-A1200")
+            ctl("set-default-source",default_source)
+            restored=sources()
+            assert set(restored)==set(initial) and all(restored[name][0]!=initial[name][0] for name in initial)
         else:
             assert sources()=={default_source:initial[default_source]}
             endpoint("FlyPin-A1200")
@@ -505,6 +527,8 @@ def seat(stack,out,loss,x11,output,manual,quick):
                    if late_mic else "Restored mic at index 2 to 1")
             if os.getenv("FLYPIN_LATE_DEVICE")=="camera-mic":
                 event+="; missing camera warning present before reselect, absent after disabling camera"
+            if default_mic:
+                event=f"Removed both mics after READY, monitor-only default rejected. {retry_notice}. Restored both inputs after disabling mic, 1600 Hz only, 800/1200 Hz leakage peaks appended"
             text=(f"{source}, private Pulse, routed UI. {reply}. {event}, "
                   f"explicit Start, sources {expected}, Stop and edit, export, cleanup. "
                   f"320x128 12fps, 48 kHz. Frames, samples, all-blue pixel peak, 800/1200/1600 Hz ranges: "
@@ -1093,7 +1117,7 @@ def isolated(binary,name,script,args,x11=False):
                    XDG_CACHE_HOME=temp+"/cache",XDG_SESSION_TYPE="wayland",WAYLAND_DISPLAY="flypin-audio",
                    PULSE_SERVER="unix:"+str(pulse/"native"),PULSE_RUNTIME_PATH=str(pulse),PULSE_STATE_PATH=str(pulse),
                    PULSE_COOKIE=str(pulse/"cookie"),LANG="C.UTF-8",NO_AT_BRIDGE="1",LIBGL_ALWAYS_SOFTWARE="1")
-        if os.getenv("FLYPIN_LATE_DEVICE") in ("output","mic","camera-mic"):
+        if os.getenv("FLYPIN_LATE_DEVICE") in ("output","mic","camera-mic","default-mic"):
             assert args in (["x11-startup-export"],["weston-startup-export"]) and Path(script).resolve()==Path(__file__).resolve()
             env["FLYPIN_LATE_DEVICE"]=os.environ["FLYPIN_LATE_DEVICE"]
         if os.getenv("FLYPIN_DEFAULT_STREAM_LOSS")=="1":

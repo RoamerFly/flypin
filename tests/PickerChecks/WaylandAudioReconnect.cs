@@ -152,7 +152,8 @@ public partial class SaveWindow
             WaylandAudioReconnect.CameraQuery=()=>Task.FromResult(File.Exists("removed")
                 ? new Dictionary<string,string>() : new() { [absent]="Temporary camera" });
         }
-        bool lateOutput=removed=="output", lateMic=removed=="mic" || cameraLoss, late=lateOutput || lateMic;
+        bool defaultMic=removed=="default-mic";
+        bool lateOutput=removed=="output", lateMic=removed=="mic" || defaultMic || cameraLoss, late=lateOutput || lateMic;
         if (late) Check(WaylandAudioReconnect.StartupExport,"late removal requires startup export");
         bool defaultStream=Environment.GetEnvironmentVariable("FLYPIN_DEFAULT_STREAM_LOSS")=="1";
         if (defaultStream) Check(loss && !x11 && !output && !manual && !pipewire,"private default input test");
@@ -241,9 +242,9 @@ public partial class SaveWindow
             devices.SelectedIndex==0 && (pipewire ? devices.ItemCount==3 && devices.SelectedItem?.ToString()==defaultLabel :
                 Labels()==defaultLabel+"|FlyPin-M800|FlyPin-Z1200"),State());
         toggle.IsChecked=true;
-        devices.SelectedIndex=defaultStream?0:pipewire?Named(devices,"flypin_selected"):2;
+        devices.SelectedIndex=defaultStream || defaultMic ? 0 : pipewire?Named(devices,"flypin_selected"):2;
         Idle();
-        Check((defaultStream ? devices.SelectedItem?.ToString()==defaultLabel : pipewire ? devices.SelectedIndex>0 : devices.SelectedItem?.ToString()=="FlyPin-Z1200") && start.IsEffectivelyEnabled,State());
+        Check((defaultStream || defaultMic ? devices.SelectedItem?.ToString()==defaultLabel : pipewire ? devices.SelectedIndex>0 : devices.SelectedItem?.ToString()=="FlyPin-Z1200") && start.IsEffectivelyEnabled,State());
         int notices=0,editors=0;
         bool savedOnOpen=false;
         using var observe=quick?Window.WindowOpenedEvent.AddClassHandler<Window>((w,_)=>{
@@ -254,7 +255,7 @@ public partial class SaveWindow
         },RoutingStrategies.Direct,true):null;
         if (pipewire || mutedRetake || WaylandAudioReconnect.StartupRetry)
         {
-            Step("choose named speaker alongside named microphone");
+            Step(defaultMic?"choose named speaker alongside default microphone":"choose named speaker alongside named microphone");
             Field<CheckBox>("systemAudio").IsChecked=true;
             unused.SelectedIndex=Named(unused,"tone1600");
             Check(dialog.Source==3 && unused.IsEffectivelyEnabled && unused.SelectedIndex>0 &&
@@ -271,7 +272,7 @@ public partial class SaveWindow
             }
             int launches=0,rejected=0;
             var acceptedDialog=dialog;
-            var wanted=new RecordingAudioSelection("tone1600","flypin_selected");
+            var wanted=new RecordingAudioSelection("tone1600",defaultMic ? null : "flypin_selected");
             async Task RemoveSelectedDevice()
             {
                 Check(++launches==1 && !acceptedDialog.IsVisible && Visible<RecordingOptions>()==null && acceptedDialog.Audio==wanted &&
@@ -279,20 +280,21 @@ public partial class SaveWindow
                 Step(late?"worker ready, awaiting "+removed+" removal":"accepted options, awaiting private mic removal");
                 File.WriteAllText("selected","");
                 await Wait(()=>File.Exists("removed"));
-                Step(late?"start with unavailable named "+removed:"launching recorder with unavailable selected mic");
+                Step(late?"start with unavailable "+removed:"launching recorder with unavailable selected mic");
             }
             if (late) WaylandAudioReconnect.BeforeFirstStart=RemoveSelectedDevice;
             else WaylandAudioReconnect.BeforeWorker=RemoveSelectedDevice;
             WaylandAudioReconnect.RejectedWorker=(worker,reply)=>
             {
                 Check(++rejected==1 && launches==1 && worker.StartInfo.FileName==RecordingToolbar.Backend &&
-                    worker.StartInfo.Environment[RecordingAudioSelection.MicKey]==wanted.Mic &&
+                    (defaultMic ? !worker.StartInfo.Environment.ContainsKey(RecordingAudioSelection.MicKey) :
+                        worker.StartInfo.Environment[RecordingAudioSelection.MicKey]==wanted.Mic) &&
                     worker.StartInfo.Environment[RecordingAudioSelection.OutputKey]==wanted.Output &&
-                    reply==(lateOutput?"NO_MONITOR":lateMic?"NO_MICROPHONE":"NO_AUDIO_DEVICE") && worker.ExitCode==3,"expected actual named-device rejection");
+                    reply==(lateOutput?"NO_MONITOR":lateMic?"NO_MICROPHONE":"NO_AUDIO_DEVICE") && worker.ExitCode==3,"expected actual audio device rejection");
                 if (cameraLoss)
                     Check(Controller()!.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Name=="recordingCamera" &&
                         t.IsVisible && t.Text=="摄像头不可用"),"missing worker camera warning before reselect");
-                File.WriteAllText("worker.txt",$"pid={worker.Id} reply={reply} exit={worker.ExitCode} output={wanted.Output} mic={wanted.Mic}\n");
+                File.WriteAllText("worker.txt",$"pid={worker.Id} reply={reply} exit={worker.ExitCode} output={wanted.Output} mic={wanted.Mic ?? "default"}\n");
             };
             try
             {
@@ -306,9 +308,19 @@ public partial class SaveWindow
                 start=Field<Button>("start");
                 refresh=Field<Button>("refreshDevices");
                 hint=Field<TextBlock>("deviceNotice");
-                bool Retained()=>Empty() && dialog.Source==3 && devices.SelectedIndex==Named(devices,wanted.Mic!) &&
+                bool Retained()=>Empty() && dialog.Source==3 && (defaultMic ?
+                    devices.SelectedIndex==0 && devices.SelectedItem?.ToString()==defaultLabel :
+                    devices.SelectedIndex==Named(devices,wanted.Mic!)) &&
                     unused.SelectedIndex==Named(unused,wanted.Output!) && refresh.IsEffectivelyEnabled;
-                Check(rejected==1 && Retained() && !start.IsEffectivelyEnabled &&
+                if (defaultMic)
+                {
+                    string help=ToolTip.GetTip(hint) as string ?? "";
+                    Check(rejected==1 && Retained() && devices.ItemCount==1 && hint.IsEffectivelyVisible &&
+                        hint.Text is { } notice && notice.Contains("麦克风打开失败") && help.Contains("输入设备") &&
+                        !new[]{"权限","未授权","拒绝","受限","已断开"}.Any(word=>(notice+help).Contains(word)),State()+" "+help);
+                    File.WriteAllText("retry-notice.txt",hint.Text+" / "+help);
+                }
+                else Check(rejected==1 && Retained() && !start.IsEffectivelyEnabled &&
                     hint.Text?.Contains(lateOutput?"系统声音设备已断开":"麦克风已断开")==true &&
                     (lateOutput?unused:devices).SelectedItem?.ToString()=="原设备不可用，请重新选择",State());
                 bool SingleInput()=>Empty() && dialog.Source==(lateOutput?2:1) &&
@@ -316,7 +328,7 @@ public partial class SaveWindow
                     (lateOutput ? devices.SelectedIndex==Named(devices,wanted.Mic!) :
                         unused.SelectedIndex==Named(unused,wanted.Output!)) && start.IsEffectivelyEnabled &&
                     hint.Text is { } message && !message.Contains("已断开") && !message.Contains("不可用") &&
-                    !message.Contains("系统声音设备") && ToolTip.GetTip(hint) as string==message;
+                    !message.Contains("系统声音设备") && !message.Contains("打开失败") && ToolTip.GetTip(hint) as string==message;
                 if (late)
                 {
                     if (cameraLoss)
