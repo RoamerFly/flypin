@@ -90,9 +90,9 @@ internal sealed partial class PinWindow
             Position = new PixelPoint(bounds.X - inset, bounds.Y - inset);
     }
 
-    // A Portal bitmap can contain several source pixels per logical point
-    // even when the Wayland window reports a scale of one.
-    private double PinZoomScale => rasterScale != 1 ? rasterScale : RenderScaling;
+    // The portal raster scale describes the original screenshot. Once
+    // mapped, use the current output for every 1:1 view and wheel step.
+    private double PinZoomScale => RenderScaling;
 
     private void ToggleOriginalView()
     {
@@ -197,6 +197,7 @@ internal sealed partial class PinWindow
             };
             view.PointerPressed += (_,_) => wheelAnchor = null;
             Deactivated += (_,_) => wheelAnchor = null;
+            ScalingChanged += (_,_) => wheelAnchor = null;
         }
         view.PointerWheelChanged += (_, e) => Wheel(e);
         view.PointerPressed += (_, e) =>

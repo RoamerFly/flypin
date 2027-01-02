@@ -2308,7 +2308,7 @@ jobs:
           PIXEL_SCALES: ${{ contains(github.event.head_commit.message, '[only-125]') && '125' || contains(github.event.head_commit.message, '[only-200]') && '200' || '125 200' }}
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          if [[ "$FLYPIN_GNOME_175" == 1 && -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+          if [[ ( "$FLYPIN_GNOME_175" == 1 || "$FLYPIN_GNOME_ZOOM_TOGGLE" == 1 || "$FLYPIN_GNOME_ZOOM_MOVE" == 1 ) && -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
             sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources
           fi
           sudo apt-get -o Acquire::Retries=3 update -qq
