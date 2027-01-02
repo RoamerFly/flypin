@@ -198,9 +198,13 @@ internal sealed partial class RegionPicker : Decorator
     }
     private string? mediaPrompt;
     private bool reselectRecording;
-    private bool CanStartMedia => !Browsing && depth == 0 && !custom && !confirmPortal &&
-        mode == CaptureShapeMode.Rectangle && shape == null &&
+    private bool MediaRectangle => !Browsing && depth == 0 && !custom && !confirmPortal &&
+        mode == CaptureShapeMode.Rectangle && shape == null;
+    private bool CanStartMedia => MediaRectangle &&
         (!combinedDisplay || recalled is PixelRect box && monitorAreas.Any(m => m.Intersect(box) == box));
+    private bool CanStartScroll => CanStartMedia || MediaRectangle && combinedDisplay &&
+        physicalBounds?.Size == selectionSize && recalled is PixelRect box &&
+        ScrollToolbar.CoveredDesktop(box,monitorAreas);
     private (PixelPoint Origin, PixelRect Box, int Horizontal, int Vertical)? moving;
 
     private void MoveCustom(Point point)
@@ -351,6 +355,7 @@ internal sealed partial class RegionPicker : Decorator
             hint = "请在新画面上拖动框选，按 Enter 确认   ·   Esc 取消";
         if (mediaPrompt != null) hint = mediaPrompt + "\n" + hint;
         else if (CanChooseAction && CanStartMedia) hint += "\nL 长截图   ·   G 录屏";
+        else if (CanChooseAction && CanStartScroll) hint += "\nL 长截图";
         if (layerWarning != null) hint = layerWarning;
         if (depth > 0) hint = $"第 {depth} 层 · Esc 返回上一层\n" + hint;
         if (!custom && !confirmPortal && mediaPrompt == null && layerWarning == null &&

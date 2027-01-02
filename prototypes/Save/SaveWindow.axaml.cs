@@ -897,6 +897,12 @@ public partial class SaveWindow : Window
                             ? MacPointer.DisplayPixels(area,size,m)
                             : new PixelRect(m.X-area.X,m.Y-area.Y,m.Width,m.Height);
                         var monitor = displays.FirstOrDefault(m => Pixels(m).Intersect(mediaBox) == mediaBox);
+                        // Long capture can read across adjacent outputs on a physical
+                        // 1:1 desktop. A recorder still needs a single native output.
+                        if (monitor.Width == 0 && media is RegionAction.Scroll or RegionAction.ScrollHorizontal &&
+                            area.Size == size && area == DesktopCapture.Combined(displays) &&
+                            ScrollToolbar.CoveredDesktop(SelectionBounds(area,size,mediaBox),displays))
+                            monitor = area;
                         if (monitor.Width == 0) throw new IOException("长截图和录屏的选区需要位于同一屏幕。");
                         var sourcePixels = Pixels(monitor);
                         var local = new PixelRect(mediaBox.X - sourcePixels.X, mediaBox.Y - sourcePixels.Y, mediaBox.Width, mediaBox.Height);

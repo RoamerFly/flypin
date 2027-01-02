@@ -148,7 +148,10 @@ public partial class SaveWindow
         var box = SelectionBounds(display,anchor.Frame,selection);
         var single = displays.FirstOrDefault(d => d.Intersect(box) == box);
         if (single.Width <= 0 || anchor.ActiveWindow != null)
-            throw new IOException("请在单个屏幕上重新框选长截图区域。");
+        {
+            if (display.Size == anchor.Frame && ScrollToolbar.CoveredDesktop(box,displays)) return anchor;
+            throw new IOException("请在可见屏幕内重新框选长截图区域。");
+        }
         return new ReviewAnchor(single,single.Size,new(box.X-single.X,box.Y-single.Y,box.Width,box.Height),
             ReviewAnchor.CurrentBackend);
     }

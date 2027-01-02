@@ -38,7 +38,7 @@ internal sealed partial class RegionPicker
     private bool ChooseAction(RegionAction kind)
     {
         if (browser?.Busy == true || reviewingText || !CanChooseAction || recalled is not PixelRect selected || !FinishText(true) ||
-            (RegionToolbarSettings.RequiresMedia(kind) && !CanStartMedia)) return false;
+            (RegionToolbarSettings.RequiresMedia(kind) && !Enabled(kind))) return false;
         if (ActionTool(kind) is PinTool tool) { UseTool(tool); return true; }
         switch (kind)
         {
@@ -122,7 +122,8 @@ internal sealed partial class RegionPicker
     {
         RegionAction.Undo => ink?.CanUndo == true,
         RegionAction.Refresh => !Browsing && depth == 0 && frameControls != null,
-        RegionAction.Scroll or RegionAction.ScrollHorizontal or RegionAction.Record => CanStartMedia,
+        RegionAction.Scroll or RegionAction.ScrollHorizontal => CanStartScroll,
+        RegionAction.Record => CanStartMedia,
         _ => true
     };
 

@@ -43,6 +43,30 @@ internal static class ScrollToolbar
     // The portal has no absolute placement and docks its preview separately.
     internal const int CaptureGap = 10;
 
+    // Only the direct Windows and X11 paths read a single physical rectangle
+    // on subsequent frames. Retina and portal sources use per-output rasters.
+    internal static bool CoveredDesktop(PixelRect box,PixelRect[] displays) =>
+        (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal) &&
+        box.Box().CoveredBy(displays.Select(d=>d.Box()).ToArray());
+
+    internal readonly record struct Output(PixelRect Bounds, PixelRect Work, double Scale);
+
+    internal static Output Home(Output[] outputs,PixelRect target) => outputs.MaxBy(output =>
+    {
+        var part=output.Bounds.Intersect(target);
+        return (long)part.Width*part.Height;
+    });
+
+    internal static Output[] Outputs(Screens screens,PixelRect[] displays) => displays.Select(bounds =>
+    {
+        // RandR can split a single X11 framebuffer before the UI backend has
+        // separate Screen instances. Never let its work area straddle a seam.
+        var screen=screens.All.FirstOrDefault(s=>s.Bounds==bounds) ??
+            screens.ScreenFromPoint(new PixelPoint(bounds.X+bounds.Width/2,bounds.Y+bounds.Height/2));
+        var work=screen?.WorkingArea.Intersect(bounds) ?? bounds;
+        return new Output(bounds,work.Width>0 && work.Height>0 ? work : bounds,screen?.Scaling ?? 1);
+    }).ToArray();
+
     internal static PixelRect CapturePlacement(PixelRect work, PixelRect target, double scale,
         int stripWidth, int stripHeight)
     {
@@ -122,8 +146,26 @@ internal static class ScrollToolbar
         var target = new PixelRect(area.X + region.X, area.Y + region.Y, region.Width, region.Height);
         var placementTarget = desktop == area.Size ? target : CastMonitor.Map(area, desktop, region);
         var editor = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow as SaveWindow;
+        var panelArea = area;
+        Output[]? panelOutputs = null;
+        if (cast==null && !OperatingSystem.IsMacOS() && !DesktopCapture.UsesPortal && editor!=null && desktop==area.Size)
+        {
+            var displays=DesktopCapture.Displays(editor.Screens,false).Areas;
+            if (displays.Length>1 && !displays.Contains(area) && DesktopCapture.Combined(displays)==area)
+            {
+                if (!CoveredDesktop(target,displays)) throw new IOException("选区包含屏幕之间的空隙，请重新框选。");
+                panelOutputs=Outputs(editor.Screens,displays);
+            }
+        }
         var work = area;
-        if (!DesktopCapture.UsesPortal && editor?.Screens.All.FirstOrDefault(s => s.Bounds == area) is { } screen)
+        if (panelOutputs!=null)
+        {
+            var home=Home(panelOutputs,target);
+            panelArea=home.Bounds;
+            work=home.Work;
+            scale=home.Scale;
+        }
+        else if (!DesktopCapture.UsesPortal && editor?.Screens.All.FirstOrDefault(s => s.Bounds == area) is { } screen)
         {
             var inset = screen.WorkingArea.Intersect(area);
             if (inset.Width > 0 && inset.Height > 0) work = inset;
@@ -233,8 +275,8 @@ internal static class ScrollToolbar
         }
         EnableMove(bar,grip);
         if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(bar,picker:true);
-        using var panels = new ScrollPanels(bar,area,cast == null && !DesktopCapture.UsesPortal ? placementTarget : null,
-            units,portalDock,region,desktop,preview,maskSelection: mask != null ? target : null);
+        using var panels = new ScrollPanels(bar,panelArea,cast == null && !DesktopCapture.UsesPortal ? placementTarget : null,
+            units,portalDock,region,desktop,preview,maskSelection: mask != null ? target : null,outputs:panelOutputs);
         // Sharing ends independently of the document. It must cancel the wheel
         // and any pending read, but never an active save or the user's decision.
         using var stop = new CancellationTokenSource();
@@ -264,7 +306,7 @@ internal static class ScrollToolbar
         TaskCompletionSource? resumeAction = null;
         ScrollDriver? driver = null;
         int direction = 1, missed = 0;
-        void Message(string text) => feedback.Report(bar,Dimensions(),text,area,
+        void Message(string text) => feedback.Report(bar,Dimensions(),text,panelArea,
             cast==null ? placementTarget : null, reviewing || text=="滚动后点下一帧");
         void RememberShared(int prepended)
         {

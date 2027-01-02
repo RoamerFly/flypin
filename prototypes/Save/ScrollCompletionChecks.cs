@@ -87,9 +87,11 @@ public partial class SaveWindow
                             PixelRect left=new(-1280,0,1280,720), right=new(0,0,1280,720), both=new(-1280,0,2560,720);
                             var combined=new ReviewAnchor(both,both.Size,selection.WithX(1352),ReviewAnchor.CurrentBackend);
                             var local=ResolveScrollAnchor(combined,[left,right],false);
+                            var seam=combined with { Selection=selection.WithX(1210) };
                             Check(local.Display==right && local.Selection==selection &&
-                                Refused(combined with { Selection=selection.WithX(1210) },[left,right]),
-                                "combined desktop maps to one monitor, rejects crossing seam");
+                                ResolveScrollAnchor(seam,[left,right],false)==seam &&
+                                Refused(seam,[left,new PixelRect(5,0,1275,720)]),
+                                "combined desktop maps one monitor, keeps a covered seam and rejects gaps");
                         }
                     }
                     continue;

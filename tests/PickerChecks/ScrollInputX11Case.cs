@@ -16,6 +16,61 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+    private async Task CheckScrollSeamX11(IClassicDesktopStyleApplicationLifetime app,PixelRect box,
+        PixelRect home,SKBitmap page,Window receiver,Image image,CancellationToken token)
+    {
+        Task Wait(Func<bool> ready,string reason)=>InkUndoCase.Until(ready,reason,token);
+        PixelRect Frame(Window w)=>new(w.PointToScreen(default),PixelSize.FromSize(w.ClientSize,w.RenderScaling));
+        var displays=DesktopCapture.Displays(Screens,false).Areas;
+        var desktop=DesktopCapture.Combined(displays);
+        var anchor=new ReviewAnchor(desktop,desktop.Size,box,"x11");
+        Check(ResolveScrollAnchor(anchor,displays,false)==anchor && ResolveScrollAnchor(anchor,displays,true)==anchor &&
+            !ScrollToolbar.CoveredDesktop(box,[displays[0],home.WithX(home.X+2)]) &&
+            ScrollToolbar.CoveredDesktop(new PixelRect(-40,120,240,160),[new(-800,0,800,900),new(0,0,800,900)]),
+            "F06-04 either scroll direction keeps the covered seam; reject gaps; negative-origin geometry");
+        new LongCaptureSettings(LongIncludeCursor:false).Store(Portable.Data);
+        int wheels=0;
+        receiver.AddHandler(InputElement.PointerWheelChangedEvent,(_,e)=>
+        {
+            if (e.Delta.Y<0) { wheels++; Canvas.SetTop(image,-20); }
+        },RoutingStrategies.Tunnel);
+        RegionAction? action=null;
+        var capture=Capture(cancel:token,completed:value=>action=value);
+        RegionPicker? Picker()=>app.Windows.Where(w=>w.IsVisible && w.IsActive)
+            .SelectMany(w=>w.GetVisualDescendants()).OfType<RegionPicker>().SingleOrDefault();
+        await Wait(()=>Picker() is { Bounds.Width:>0 } || capture.IsCompleted,"combined selector");
+        if (capture.IsCompleted) { await capture; throw new IOException("No combined picker"); }
+        var picker=Picker()!;
+        await Task.Delay(300,token);
+        await XInput($"mousemove {box.X} {box.Y} sleep 0.1 mousedown 1 sleep 0.1 mousemove {box.Right} {box.Bottom} sleep 0.1 mouseup 1",token);
+        await Wait(()=>picker.GetVisualDescendants().OfType<Button>().Any(b=>b.Tag is RegionAction.Scroll && b.IsEnabled),"scroll unavailable");
+        var tools=picker.GetVisualDescendants().OfType<Button>().ToArray();
+        Check(tools.Any(b=>b.Tag is RegionAction.Record && !b.IsEnabled),"F06-04 seam enables L, keeps G disabled");
+        await XKey("l",token);
+        Window? Toolbar()=>app.Windows.FirstOrDefault(w=>w.IsVisible && w.Title=="FlyPin 滚动截图");
+        await Wait(()=>Toolbar() is { ClientSize.Width:>0 } || capture.IsCompleted,"scroll toolbar");
+        if (capture.IsCompleted) { await capture; throw new IOException("No cross-display capture"); }
+        var bar=Toolbar()!;
+        var status=bar.GetVisualDescendants().OfType<TextBlock>().Single(c=>c.Name=="dimensions");
+        var initial=Frame(bar);
+        Check(home.Contains(initial) && initial.Y==box.Bottom+10 && status.Text=="240 × 160",
+            $"F06-04 initial {initial}, largest intersection {home}, selection {box}");
+        bar.Position=new PixelPoint(box.X,box.Y);
+        await Wait(()=>Frame(bar).Intersects(box),"move bar onto selection");
+        scrollController!.Recall();
+        await Wait(()=>bar.IsVisible && Frame(bar)==initial,"recall to largest monitor");
+        await XInput($"mousemove {box.X+100} {box.Y+80} sleep 0.1 click 5",token);
+        await Wait(()=>wheels==1 && status.Text=="240 × 180","one real wheel step reached both sides of seam");
+        var done=bar.GetVisualDescendants().OfType<Button>().Single(c=>c.Name=="done");
+        var point=done.PointToScreen(new Point(done.Bounds.Width/2,done.Bounds.Height/2));
+        await XInput($"mousemove {point.X} {point.Y} sleep 0.1 click 1",token);
+        await capture.WaitAsync(token);
+        Check(action==RegionAction.Scroll && source is { Width:240, Height:180 } && source.Pixels.SequenceEqual(page.Pixels),
+            "F06-04 XTEST drag, L, recall, wheel and Done; 43200 pixels match original");
+        using var png=source!.Encode(SKEncodedImageFormat.Png,100);
+        File.WriteAllBytes(Path.Combine(Root,"scroll-seam.png"),png.ToArray());
+    }
+
     private async Task CheckScrollLayoutX11(IClassicDesktopStyleApplicationLifetime app,CancellationToken token)
     {
         RequirePinXvfb();
@@ -62,6 +117,20 @@ public partial class SaveWindow
             await InkUndoCase.Until(()=>receiver.IsActive && image.Bounds.Width==240,"layout source",token);
             await Task.Delay(350,token);
             var target=new PixelRect(receiver.PointToScreen(default),new PixelSize(240,160));
+            if (Environment.GetEnvironmentVariable("FLYPIN_SCROLL_LAYOUT")=="seam")
+            {
+                await RandR("--setmonitor","left","740/196x1000/265+0+0","screen");
+                left=true;
+                await RandR("--setmonitor","right","860/228x1000/265+740+0","none");
+                right=true;
+                var home=new PixelRect(740,0,860,1000);
+                Layout(new PixelRect(0,0,740,1000),home);
+                await Task.Delay(350,token);
+                Check(receiver.PointToScreen(default)==target.Position && target.X<740 && target.X+120>740,
+                    "F06-04 fixture starts on left, majority on right "+target);
+                await CheckScrollSeamX11(app,target,home,page,receiver,image,token);
+                return;
+            }
             Check(receiver.RenderScaling==1 && target.X<800 && target.Right>800,"F06-19 selection across future seam "+target);
             await XInput("mousemove 800 500 sleep 0.15",token);
             using var first=await DesktopCapture.Grab(target,false,token) ?? throw new IOException("No X11 seed");
@@ -152,7 +221,7 @@ public partial class SaveWindow
             throw new IOException("Expected fresh scroll state");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(19));
         var token = deadline.Token;
-        if (Environment.GetEnvironmentVariable("FLYPIN_SCROLL_LAYOUT")=="1")
+        if (Environment.GetEnvironmentVariable("FLYPIN_SCROLL_LAYOUT") is "1" or "seam")
         {
             await CheckScrollLayoutX11(app,token);
             return;

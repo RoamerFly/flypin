@@ -132,7 +132,7 @@ internal sealed partial class RegionPicker
         var monitor = MonitorBounds(area);
         bool showSnap = targets != null && depth == 0 && !Browsing && (!passive || passiveSnap);
         int state = (recalled == null ? 0 : inkMode ? 1 : shape != null ? 2 : 3) + (Dark ? 4 : 0) + (CanStartMedia ? 8 : 0) + (passive ? 16 : 0) + (depth > 0 ? 32 : 0)
-            + (!showSnap ? 0 : targets!.VisualOnly ? 64 : 128);
+            + (!showSnap ? 0 : targets!.VisualOnly ? 64 : 128) + (CanStartScroll ? 256 : 0);
         if (keyRows == null || state != hintState)
         {
             var rows = new List<(FormattedText Key,FormattedText Action)>();
@@ -186,6 +186,7 @@ internal sealed partial class RegionPicker
                         Add("Shift+C","识字");
                         if (guides.GuideMode == 0) Add("Alt","显示辅助线");
                         if (CanStartMedia) Add("L / G","长截图 / 录屏");
+                        else if (CanStartScroll) Add("L","长截图");
                     }
                     Add("Ctrl+T","置顶贴图");
                 }

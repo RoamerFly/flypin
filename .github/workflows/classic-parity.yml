@@ -3681,7 +3681,7 @@ jobs:
           exit "$failed"
       - name: Monitor source changes during long capture
         if: matrix.x11 == 'scroll-input-x11' && contains(github.event.head_commit.message, '[scroll-layout]')
-        run: echo 'FLYPIN_SCROLL_LAYOUT=1' >> "$GITHUB_ENV"
+        run: echo "FLYPIN_SCROLL_LAYOUT=${{ contains(github.event.head_commit.message, '[scroll-seam]') && 'seam' || '1' }}" >> "$GITHUB_ENV"
       - name: Select X11 mixed movement and scaling case
         if: matrix.x11 == 'pin-detail' && contains(github.event.head_commit.message, '[pin-rebase]')
         run: echo 'FLYPIN_PIN_CASES=07-rebase' >> "$GITHUB_ENV"

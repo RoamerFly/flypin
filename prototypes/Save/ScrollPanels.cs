@@ -14,7 +14,7 @@ namespace FlyPin.Desktop;
 // turn transparent pixels into an opaque black rectangle over the source.
 internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? target, double scale,
     Grid? portalDock = null, PixelRect region = default, PixelSize desktop = default, Button? previewButton = null,
-    PixelRect? maskSelection = null) : IDisposable
+    PixelRect? maskSelection = null, ScrollToolbar.Output[]? outputs = null) : IDisposable
 {
     private readonly List<Window> shades = [];
     private readonly ThumbnailView view = new();
@@ -90,14 +90,13 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
             return;
         }
         if (target is not { } box) return;
-        work = (toolbar.Screens.ScreenFromPoint(box.Position)?.WorkingArea ?? screen).Intersect(screen);
+        work = outputs==null ? (toolbar.Screens.ScreenFromPoint(box.Position)?.WorkingArea ?? screen).Intersect(screen)
+            : ScrollToolbar.Home(outputs,box).Work;
         if (work.Width <= 0 || work.Height <= 0) work = screen;
-        var selection = screen.Intersect(box);
-        if (selection.Width == 0 || selection.Height == 0) return;
-        void Shade(int x,int y,int width,int height)
+        void Shade(int x,int y,int width,int height,double dpi)
         {
             if (width < 2 || height < 2) return;
-            var panel = Passive("长截图选区外遮罩",new PixelRect(x,y,width,height),scale);
+            var panel = Passive("长截图选区外遮罩",new PixelRect(x,y,width,height),dpi);
             shades.Add(panel);
             panel.Background = Brush.Parse("#081317");
             panel.Opacity = .47;
@@ -107,12 +106,19 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
             var actual = new PixelRect(panel.Position,PixelSize.FromSize(panel.ClientSize,MacPointer.DesktopScale(panel.RenderScaling)));
             if (actual.Intersects(box)) throw new IOException("遮罩与选区重叠。");
         }
+        void ShadeOutput(PixelRect bounds,double dpi)
+        {
+            var selection=bounds.Intersect(box);
+            if (selection.Width==0 || selection.Height==0) return;
+            Shade(bounds.X,bounds.Y,bounds.Width,selection.Y-bounds.Y,dpi);
+            Shade(bounds.X,selection.Bottom,bounds.Width,bounds.Bottom-selection.Bottom,dpi);
+            Shade(bounds.X,selection.Y,selection.X-bounds.X,selection.Height,dpi);
+            Shade(selection.Right,selection.Y,bounds.Right-selection.Right,selection.Height,dpi);
+        }
         try
         {
-            Shade(screen.X,screen.Y,screen.Width,selection.Y-screen.Y);
-            Shade(screen.X,selection.Bottom,screen.Width,screen.Bottom-selection.Bottom);
-            Shade(screen.X,selection.Y,selection.X-screen.X,selection.Height);
-            Shade(selection.Right,selection.Y,screen.Right-selection.Right,selection.Height);
+            if (outputs==null) ShadeOutput(screen,scale);
+            else foreach (var output in outputs) ShadeOutput(output.Bounds,output.Scale);
         }
         catch (Exception) { ClearShades(); } // Keep the unmodified capture area available.
         toolbar.PositionChanged += Moved;
@@ -228,7 +234,12 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
         if (Dock(work,scale)) return true;
         // LongCaptureLayout.Preview checks all connected monitors before
         // offering an overlapping preview on an explicit user request.
-        foreach (var other in toolbar.Screens.All)
+        if (outputs!=null)
+        {
+            foreach (var output in outputs)
+                if (output.Bounds!=screen && Dock(output.Work,output.Scale)) return true;
+        }
+        else foreach (var other in toolbar.Screens.All)
             if (!other.Bounds.Intersects(screen) && Dock(other.WorkingArea,MacPointer.DesktopScale(other.Scaling))) return true;
         if (expanded && work.Width >= w && work.Height >= h)
         {

@@ -117,7 +117,16 @@ public partial class SaveWindow
                 // Inside the work area a strip dragged over the document is
                 // still hidden on each read. Recall must clear that overlap
                 // too, or it vanishes again as soon as acquisition resumes.
-                bool outside = !bar.Screens.All.Any(s=>s.WorkingArea.Contains(bounds));
+                ScrollToolbar.Output[]? outputs=null;
+                if (selection is { } crop && !OperatingSystem.IsMacOS())
+                {
+                    var displays=DesktopCapture.Displays(bar.Screens,false).Areas;
+                    if (displays.Length>1 && !displays.Any(d=>d.Intersect(crop)==crop) &&
+                        ScrollToolbar.CoveredDesktop(crop,displays))
+                        outputs=ScrollToolbar.Outputs(bar.Screens,displays);
+                }
+                bool outside = outputs==null ? !bar.Screens.All.Any(s=>s.WorkingArea.Contains(bounds))
+                    : !outputs.Any(s=>s.Work.Contains(bounds));
                 if (outside || selection is { } selected && bounds.Intersects(selected))
                 {
                     var screen = (selection is { } target ? bar.Screens.ScreenFromPoint(target.Position) : null) ??
@@ -127,7 +136,9 @@ public partial class SaveWindow
                         var work = screen.WorkingArea;
                         if (selection is { } box)
                         {
-                            var slot = ScrollToolbar.CapturePlacement(work,box,MacPointer.DesktopScale(screen.Scaling),
+                            var home=outputs==null ? new ScrollToolbar.Output(screen.Bounds,work,MacPointer.DesktopScale(screen.Scaling))
+                                : ScrollToolbar.Home(outputs,box);
+                            var slot = ScrollToolbar.CapturePlacement(home.Work,box,home.Scale,
                                 (int)Math.Ceiling(bar.Width),(int)Math.Ceiling(bar.Height));
                             // A full-screen manual capture may have no clear
                             // slot. Preserve a reachable user position then.
