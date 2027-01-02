@@ -7,7 +7,7 @@ namespace FlyPin.Desktop;
 
 internal sealed partial class RegionPicker
 {
-    internal static void CheckRegionInk(RenderTargetBitmap frame)
+    private static void CheckMediaDesktop(RenderTargetBitmap frame)
     {
         static void Check(bool ok, string step)
         {
@@ -28,7 +28,21 @@ internal sealed partial class RegionPicker
             monitorAreas = monitors, regionAction = _ => {}, recalled = new PixelRect(100,140,1000,480) };
         Check(multi.CanStartMedia,"single physical display within virtual desktop");
         multi.recalled = new PixelRect(1800,300,380,200);
-        Check(!multi.CanStartMedia,"crossing physical displays must not start media");
+        Check(!multi.CanStartMedia && !multi.CanStartScroll,"unmapped desktop refuses both media routes");
+        multi.physicalBounds=desktop;
+        Check(!multi.CanStartMedia && multi.CanStartScroll==(!OperatingSystem.IsMacOS() && !DesktopCapture.UsesPortal),
+            "only direct Windows and X11 scrolling permits a fully covered seam");
+        multi.recalled = new PixelRect(1800,120,380,200);
+        Check(!multi.CanStartScroll,"a gap in the virtual desktop must not enter long capture");
+    }
+
+    internal static void CheckRegionInk(RenderTargetBitmap frame)
+    {
+        CheckMediaDesktop(frame);
+        static void Check(bool ok, string step)
+        {
+            if (!ok) throw new IOException("Selection ink: " + step);
+        }
         // Reverse drag in a letterboxed view at 150%. The ink layer must be
         // sized in image pixels and must not include the desktop offset.
         var region = ToPixels(new Rect(12, 20, 320, 200), new PixelSize(480, 300),

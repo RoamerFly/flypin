@@ -16,6 +16,13 @@ internal sealed partial class RegionPicker
         {
             Portable.Data = temp.FullName;
             AppBuilder.Configure<Program>().UsePlatformDetect().SetupWithoutStarting();
+            if (Environment.GetEnvironmentVariable("FLYPIN_PICKER_CASE")=="media-desktop")
+            {
+                using var sample = new RenderTargetBitmap(new PixelSize(640,480));
+                CheckMediaDesktop(sample);
+                Console.WriteLine("PASS media desktop permissions at visible seam, unmapped frame and monitor gap");
+                return 0;
+            }
             var prefs = new CaptureGuideSettings(GuideMode: 1, GuideThirds: true);
             prefs.Store(temp.FullName);
             var mouse = new SelectionMouseSettings(MiddleClick: SelectionMouseAction.Pin);

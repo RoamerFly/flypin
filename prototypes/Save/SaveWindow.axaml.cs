@@ -903,7 +903,10 @@ public partial class SaveWindow : Window
                             area.Size == size && area == DesktopCapture.Combined(displays) &&
                             ScrollToolbar.CoveredDesktop(SelectionBounds(area,size,mediaBox),displays))
                             monitor = area;
-                        if (monitor.Width == 0) throw new IOException("长截图和录屏的选区需要位于同一屏幕。");
+                        if (monitor.Width == 0)
+                            throw new IOException(media == RegionAction.Record ? "录屏选区需要位于同一屏幕。" :
+                                OperatingSystem.IsMacOS() ? "请在单个屏幕上重新框选长截图区域。" :
+                                "长截图选区包含屏幕间空隙或无法映射，请重新框选。");
                         var sourcePixels = Pixels(monitor);
                         var local = new PixelRect(mediaBox.X - sourcePixels.X, mediaBox.Y - sourcePixels.Y, mediaBox.Width, mediaBox.Height);
                         using var screenFrame = new SKBitmap();
