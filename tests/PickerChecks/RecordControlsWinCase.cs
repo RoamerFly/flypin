@@ -34,7 +34,7 @@ public partial class SaveWindow
         ProfileTestDesktop.Require();
         string[] all = ["standard","quick","full","narrow","palette"];
         var cases = Environment.GetEnvironmentVariable("FLYPIN_RECORD_CONTROLS_WIN")?.Split(',') ?? all;
-        if (cases.Except(all).Any() || cases.Distinct().Count() != cases.Length)
+        if (cases.Except(all).Any(c=>c!="quick-board") || cases.Distinct().Count() != cases.Length)
             throw new IOException("Unknown or repeated recording controls case");
         if (!OperatingSystem.IsWindows() || app.MainWindow != this || !workbench || IsVisible || registered.Count != 0 ||
             canReactivate || tray != null || source != null || TestRecordDialog || capturing || editingVideo ||
@@ -54,8 +54,11 @@ public partial class SaveWindow
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             var token = limit.Token;
-            bool quick = route == "quick", compact = route is "full" or "narrow";
+            bool quick = route is "quick" or "quick-board", compact = route is "full" or "narrow";
             string prefix = "F09-09 "+route+" ";
+            if (route=="quick-board" && (Screens.All.Count!=1 || work.Width<1000 || work.Height<680 ||
+                screen.Scaling*height+16>260))
+                throw new IOException("Quick board requires one private output with space for the controller only");
             var area = route switch
             {
                 "full" => new PixelRect(work.Position,new PixelSize(640,360)),
@@ -67,6 +70,7 @@ public partial class SaveWindow
             {
                 "full" => new PixelRect(area.Size),
                 "narrow" => new PixelRect(12,8,240,140),
+                "quick-board" => new PixelRect(340,260,(area.Width-680)&~1,(area.Height-520)&~1),
                 "quick" => new PixelRect(area.Width-336,area.Height-176,320,160),
                 _ => new PixelRect(20,24,320,160)
             };
@@ -121,6 +125,39 @@ public partial class SaveWindow
                     TimeSpan.TryParse(label.Split(' ',StringSplitOptions.RemoveEmptyEntries)[1],out var elapsed) &&
                     elapsed >= TimeSpan.FromSeconds(1);
                 await Wait(() => Caption("录制中") && RecordingToolbar.DropPatternInput != null, "live controls "+status.Text);
+                bool At(Control? command, int x,int y,int w,int h) =>
+                    command?.TranslatePoint(default,control) is { } p &&
+                    command.TranslatePoint(new Point(command.Bounds.Width,command.Bounds.Height),control) is { } q &&
+                    Math.Abs(p.X*control.RenderScaling-x) < 1 && Math.Abs(p.Y*control.RenderScaling-y) < 1 &&
+                    Math.Abs((q.X-p.X)*control.RenderScaling-w) < 1 && Math.Abs((q.Y-p.Y)*control.RenderScaling-h) < 1;
+                if (route=="quick-board")
+                {
+                    void LayoutCheck(bool paused)
+                    {
+                        control.UpdateLayout();
+                        var stop=Find("停止并保存") ?? throw new IOException("Missing Stop");
+                        var at=stop.PointToScreen(default)-control.PointToScreen(default);
+                        Check(At(stop,155,28,150,34) &&
+                            (Find("继续")!=null)==paused && Find("暂停")==null && Find("重录")==null,
+                            prefix+$"paused={paused}, stop at {at}, continue visible={Find("继续")!=null}");
+                    }
+                    LayoutCheck(false);
+                    Press(Find("标注")!);
+                    RecordingInkBoard? Board()=>app.Windows.OfType<RecordingInkBoard>().SingleOrDefault(w=>w.IsVisible);
+                    await Wait(()=>Board()!=null && Caption("已暂停"),"board paused");
+                    Board()!.Close();
+                    await Wait(()=>Board()==null && Find("继续")!=null,"return to controls");
+                    LayoutCheck(true);
+                    Press(Find("继续")!);
+                    await Wait(()=>Caption("录制中") && Find("停止并保存")!=null,"resume");
+                    await Task.Delay(1100,token);
+                    LayoutCheck(false);
+                    Press(Find("停止并保存")!);
+                    await running.WaitAsync(token);
+                    Check(lastRecording==Path.Combine(folder,"控件.mp4") && File.Exists(lastRecording) &&
+                        !control.IsVisible && !Directory.EnumerateDirectories(folder).Any(),prefix+"saved and released");
+                    continue;
+                }
                 if (route=="palette")
                 {
                     bool ColorOf(Button? button,string key) =>
@@ -158,11 +195,6 @@ public partial class SaveWindow
                         Math.Abs(control.ClientSize.Height*control.RenderScaling-height) < 0.01,
                         prefix+"topmost HWND "+actual+" work="+area+" target="+selected+" scale="+control.RenderScaling+
                         " client="+control.ClientSize+" "+status.Text);
-                    bool At(Control? command, int x,int y,int w,int h) =>
-                        command?.TranslatePoint(default,control) is { } p &&
-                        command.TranslatePoint(new Point(command.Bounds.Width,command.Bounds.Height),control) is { } q &&
-                        Math.Abs(p.X*control.RenderScaling-x) < 1 && Math.Abs(p.Y*control.RenderScaling-y) < 1 &&
-                        Math.Abs((q.X-p.X)*control.RenderScaling-w) < 1 && Math.Abs((q.Y-p.Y)*control.RenderScaling-h) < 1;
                     var ink = control.GetVisualDescendants().OfType<Canvas>().Single(c => c.Name == "recordingInkTools");
                     string geometry = string.Join(" ", new[] { "暂停", "重录", "停止并保存", "停止并剪辑", "操作桌面" }
                         .Select(Find).OfType<Button>().Select(b => $"{b.Content}={b.TranslatePoint(default,control)}/{b.Bounds.Size}"));
