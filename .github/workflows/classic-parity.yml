@@ -1705,6 +1705,8 @@ jobs:
             if ($LASTEXITCODE) {exit $LASTEXITCODE}
             Copy-Item -LiteralPath ./install-recording.ps1 -Destination "$here/install-recording.ps1"
             & "$here/install-recording.ps1"
+          } elseif ("${{ contains(github.event.head_commit.message, '[windows-scroll-gdi]') }}" -eq 'true') {
+            dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets" -o "$env:RUNNER_TEMP/flypin-scroll-gdi-publish"
           } elseif ("${{ contains(github.event.head_commit.message, '[explorer]') }}" -eq 'true') {
             dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:Version=$env:FLYPIN_VERSION" "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/windows_explorer.targets" -o "$env:RUNNER_TEMP/flypin-explorer-publish"
           } else {
@@ -1737,6 +1739,18 @@ jobs:
             python -I -B -X utf8 tests/PickerChecks/windows_record_origin.py move closed covered fresh
           } elseif ("${{ contains(github.event.head_commit.message, '[explorer]') }}" -eq 'true') {
             python -I -B -X utf8 tests/PickerChecks/windows_explorer.py
+          } elseif ("${{ contains(github.event.head_commit.message, '[windows-scroll-gdi]') }}" -eq 'true') {
+            if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Requires a disposable runner' }
+            $env:FLYPIN_CHECK_INCREMENT='scroll-controls-win'
+            $env:FLYPIN_SCROLL_CONTROLS_WIN='gdi-recall'
+            $profile=Join-Path $env:RUNNER_TEMP ("flypin-scroll-gdi-"+[guid]::NewGuid().ToString('N'))
+            $process=Start-Process -FilePath "$env:RUNNER_TEMP/flypin-scroll-gdi-publish/FlyPin.Save.exe" -ArgumentList ('"'+$profile+'"') -PassThru
+            if (!$process.WaitForExit(30000)) { Stop-Process -Id $process.Id; throw 'Windows GDI scroll proof timed out' }
+            $proof=New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP/flypin-input-proof"
+            Get-ChildItem -LiteralPath $profile -File | Copy-Item -Destination $proof.FullName
+            if (Test-Path -LiteralPath "$profile/error.txt") { Get-Content -LiteralPath "$profile/error.txt" }
+            if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+            Get-Content -LiteralPath "$profile/checks.txt"
           } elseif ("${{ contains(github.event.head_commit.message, '[scroll-pointer]') }}" -eq 'true') {
             python -I -B -X utf8 tests/PickerChecks/windows_scroll_pointer.py both
           } elseif ("${{ contains(github.event.head_commit.message, '[scale-125]') }}" -eq 'true') {
@@ -1761,7 +1775,9 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: classic-input-win-x64
-          path: ${{ runner.temp }}/flypin-input-proof/checks.txt
+          path: |
+            ${{ runner.temp }}/flypin-input-proof/checks.txt
+            ${{ runner.temp }}/flypin-input-proof/error.txt
           retention-days: 7
       - name: Check foreground return to a topmost borderless document
         if: always() && !cancelled() && contains(github.event.head_commit.message, '[windows-tray]')

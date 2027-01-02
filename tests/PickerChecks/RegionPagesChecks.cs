@@ -64,6 +64,8 @@ internal sealed partial class RegionPicker
         Reject(("new",left,1.25,false,0),original[1]);
         Reject(("left",left,1.5,false,0),original[1]);
         Reject(original[0],("main",right,2,true,2));
+        // A primary-output switch can leave the raster dimensions unchanged.
+        Reject(("left",left,1.25,true,0),("main",right,2,false,0));
         Reject(("left",left.WithY(210),1.25,false,0),original[1]);
         // 125% to 200%, image width 200 -> 227, glow inset 12 -> 20.
         // Reverse drag and an odd image width cover both rounding directions.
@@ -73,7 +75,7 @@ internal sealed partial class RegionPicker
             PinWindow.MixedDpiOffset(267,224,20,12,-1)!=35 ||
             PinWindow.MixedDpiOffset(227,200,0,0,0)!=13)
             throw new IOException("Cross-DPI grip moved the opposite image edge");
-        Console.WriteLine("PASS negative-origin pixel ownership, steps at 4 gaps and 2 seams; stable retake and 5 changed layouts; 5 DPI grip offsets");
+        Console.WriteLine("PASS negative-origin pixel ownership, steps at 4 gaps and 2 seams; stable retake and 6 changed layouts; 5 DPI grip offsets");
         return 0;
     }
 

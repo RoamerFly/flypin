@@ -1,4 +1,5 @@
 #if CLASSIC_NATIVE
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -15,13 +16,34 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+    private static void RequireHostedScrollCapture()
+    {
+        var temp=Environment.GetEnvironmentVariable("RUNNER_TEMP");
+        if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+            !Path.IsPathFullyQualified(temp ?? "") || Path.GetDirectoryName(Root)!=Path.GetFullPath(temp!) ||
+            !Path.GetFileName(Root).StartsWith("flypin-scroll-gdi-",StringComparison.Ordinal) ||
+            !ScrollInputDesktop.IsActive())
+            throw new IOException("GDI proof requires the disposable hosted Windows input desktop and a new profile");
+    }
+
+    private static class ScrollInputDesktop
+    {
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+        [DllImport("user32.dll")] private static extern nint GetThreadDesktop(uint id);
+        [DllImport("user32.dll")] private static extern bool GetUserObjectInformationW(nint handle,int index,out int info,int count,out int bytes);
+        internal static bool IsActive() => GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()),6,
+            out int active,4,out _) && active!=0;
+    }
+
     internal async Task CheckScrollControlsWin(IClassicDesktopStyleApplicationLifetime app)
     {
-        ProfileTestDesktop.Require();
         string[] groups=["wheel","move","corner"];
         var runs=Environment.GetEnvironmentVariable("FLYPIN_SCROLL_CONTROLS_WIN")?.Split(',',StringSplitOptions.TrimEntries) ?? groups;
+        if (runs is ["gdi-recall"]) RequireHostedScrollCapture();
+        else ProfileTestDesktop.Require();
         string[] edges=["recall-top","recall-bottom","recall-left","recall-right"];
-        if (runs.Except(groups).Except(edges).Except(["layout"]).Any() || runs.Distinct().Count()!=runs.Length || app.MainWindow!=this ||
+        if (runs.Except(groups).Except(edges).Except(["layout","gdi-recall"]).Any() || runs.Distinct().Count()!=runs.Length || app.MainWindow!=this ||
             app.Windows.Any(w=>w.IsVisible) || !workbench || canReactivate || capturing || tray!=null || registered.Count!=0 ||
             scrollController!=null || Portable.Data!=Path.Combine(Path.GetFullPath(Root),"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
@@ -47,7 +69,13 @@ public partial class SaveWindow
             var rows=new StackPanel();
             for (int n=1;n<=150;n++) rows.Children.Add(new TextBlock {Text="仅供测试 · 第 "+n+" 行",Height=40});
             var viewer=new ScrollViewer {Content=rows,Focusable=true};
-            var receiver=new Window {Title="FlyPin · 隔离文档",Content=viewer,ShowInTaskbar=false,
+            bool native=id=="gdi-recall";
+            var page=new Canvas { Width=area.Width/scale, Height=area.Height/scale };
+            var document=new Image { Stretch=Stretch.Fill,
+                IsHitTestVisible=false };
+            page.Children.Add(document);
+            Avalonia.Media.Imaging.Bitmap? visibleFrame=null;
+            var receiver=new Window {Title="FlyPin · 隔离文档",Content=native ? page : viewer,ShowInTaskbar=false,
                 WindowDecorations=WindowDecorations.None,WindowStartupLocation=WindowStartupLocation.Manual,
                 Position=area.Position,Width=area.Width/scale,Height=area.Height/scale};
             using var stop=CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -64,7 +92,8 @@ public partial class SaveWindow
                 viewer.Focus();
                 bool Active()=>CaptureFocus.GetActiveWindow()==handle && CaptureFocus.GetFocus()==handle &&
                     viewer.IsKeyboardFocusWithin && receiver.IsActive;
-                await Wait(()=>Active() && viewer.Extent.Height>viewer.Viewport.Height && viewer.Viewport.Height>250,"receiver focus");
+                await Wait(()=>native ? receiver.IsActive && CaptureFocus.GetActiveWindow()==handle :
+                    Active() && viewer.Extent.Height>viewer.Viewport.Height && viewer.Viewport.Height>250,"receiver focus");
                 bool recall=edges.Contains(id);
                 int x=id=="recall-left"?0:id=="recall-right"?area.Width-400:(area.Width-400)/2;
                 int y=id=="recall-top"?0:id=="recall-bottom"?area.Height-240:(area.Height-240)/2;
@@ -82,9 +111,43 @@ public partial class SaveWindow
                     points.Add(viewer.PointToScreen(e.GetPosition(viewer)));
                 },RoutingStrategies.Tunnel);
                 Window? Preview()=>app.Windows.FirstOrDefault(w=>w.IsVisible && w.Title=="长图预览");
-                using var seed=id is "move" or "layout"?ScrollPattern(false,0,region.Height,region.Width):
+                if (native)
+                {
+                    document.Width=region.Width/scale;
+                    document.Height=region.Height/scale;
+                    Canvas.SetLeft(document,region.X/scale);
+                    Canvas.SetTop(document,region.Y/scale);
+                    RenderOptions.SetBitmapInterpolationMode(document,Avalonia.Media.Imaging.BitmapInterpolationMode.None);
+                }
+                void Paint(SKBitmap frame)
+                {
+                    using var encoded=frame.Encode(SKEncodedImageFormat.Png,100);
+                    using var bytes=encoded.AsStream();
+                    var bitmap=new Avalonia.Media.Imaging.Bitmap(bytes);
+                    document.Source=bitmap;
+                    visibleFrame?.Dispose();
+                    visibleFrame=bitmap;
+                }
+                async Task<SKBitmap> GrabMatching(SKBitmap expected,CancellationToken cancel)
+                {
+                    RequireHostedScrollCapture();
+                    if (ThroughProbe.Hit(center)!=handle || !guard.Visible())
+                        throw new IOException("Private source lost its native hit target");
+                    for (int i=0;i<8;i++)
+                    {
+                        using var sampled=await DesktopCapture.Grab(target,false,cancel);
+                        if (SameScrollPixels(sampled,expected)) return sampled!.Copy();
+                        await Task.Delay(40,cancel);
+                    }
+                    throw new IOException("GDI did not see the disposable Windows document");
+                }
+                using var first=native ? ScrollPattern(false,0,region.Height,region.Width) : null;
+                using var nextFrame=native ? ScrollPattern(false,40,region.Height,region.Width) : null;
+                if (first!=null) Paint(first);
+                using var seed=native ? await GrabMatching(first!,token) :
+                    id is "move" or "layout"?ScrollPattern(false,0,region.Height,region.Width):
                     new SKBitmap(region.Width,region.Height,SKColorType.Bgra8888,SKAlphaType.Premul);
-                if (id is not ("move" or "layout")) seed.Erase(SKColors.AliceBlue);
+                if (!native && id is not ("move" or "layout")) seed.Erase(SKColors.AliceBlue);
                 var session=new ScrollSession(seed,false);
                 async Task<SKBitmap?> Read(CancellationToken cancel)
                 {
@@ -116,6 +179,11 @@ public partial class SaveWindow
                             app.Windows.Where(w=>w.IsVisible && w!=receiver).All(w=>!BoundsOf(w).Intersects(target));
                         await hiddenGate.Task.WaitAsync(cancel);
                     }
+                    if (native)
+                    {
+                        var frame=await GrabMatching(clear ? nextFrame! : first!,cancel);
+                        return frame;
+                    }
                     return null;
                 }
                 operation=ScrollToolbar.RunSession(session,area,region,area.Size,scale,false,null,null,
@@ -146,6 +214,23 @@ public partial class SaveWindow
                 }
                 var preview=Find<Button>("toggleLongPreview");
                 var initial=BoundsOf(bar);
+                if (native)
+                {
+                    Check(!initial.Intersects(target) && guard.Visible(),"Initial control strip avoids the live document");
+                    bar.Position=new PixelPoint(initial.X,center.Y-Dip(22));
+                    await Wait(()=>!bar.IsVisible && clear,"overlap deferred read");
+                    Paint(nextFrame!);
+                    scrollController!.Recall();
+                    hiddenGate.SetResult();
+                    await Wait(()=>session.Length==280 && BoundsOf(bar)==initial && bar.IsVisible,"GDI append and recall");
+                    Click(Find<Button>("done"));
+                    using var stitched=await operation.WaitAsync(token);
+                    operation=null;
+                    using var expected=ScrollPattern(false,0,280,400);
+                    Check(SameScrollPixels(stitched,expected),
+                        $"F06-04 hosted Windows GDI document at {target}, 40 rows appended after recall, 112000 pixels exact");
+                    continue;
+                }
                 if (id=="wheel")
                 {
                     var panels=app.Windows.Where(w=>w.IsVisible && w!=receiver).ToArray();
@@ -270,6 +355,7 @@ public partial class SaveWindow
                 stop.Cancel();
                 if (operation!=null) { using var discarded=await operation.WaitAsync(TimeSpan.FromSeconds(2)); }
                 receiver.Close();
+                visibleFrame?.Dispose();
             }
         }
     }

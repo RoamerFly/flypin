@@ -745,15 +745,17 @@ public partial class SaveWindow : Window
                 if (!await DelayedCapture.Wait(request.Plan.Seconds, selection.Token) || closed) return;
             }
             var (displays, current) = DesktopCapture.Displays(Screens,out var pointer);
-            var fixedLayout = review?.Fixed != null && !DesktopCapture.UsesPortal &&
-                (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+            // A new Wayland authorization can return the old raster size
+            // even if the outputs changed while its dialog was open.
+            var fixedLayout = review?.Fixed != null && (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
                 ? RecordingControlsWin.LayoutOf(this) : null;
             void VerifyRetakeLayout()
             {
                 if (fixedLayout == null) return;
                 ReviewCapture.RequireOriginalLayout(fixedLayout,RecordingControlsWin.LayoutOf(this));
                 // On X11 RandR can change before Avalonia refreshes Screens.
-                if (OperatingSystem.IsLinux() && !DesktopCapture.Displays(Screens,false).Areas.SequenceEqual(displays))
+                if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal &&
+                    !DesktopCapture.Displays(Screens,false).Areas.SequenceEqual(displays))
                     throw new ReviewAnchor.LayoutChangedException();
             }
             var plan = request?.Plan is { Placement: > 0 } custom ? custom : null;
