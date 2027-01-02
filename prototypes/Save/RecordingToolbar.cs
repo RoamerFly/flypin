@@ -908,6 +908,9 @@ internal static class RecordingToolbar
                     if (completed.Task.IsCompleted || shared.Revoked.IsCancellationRequested) return;
                 }
                 windowsControls?.CheckBeforeRecording(bar);
+#if FLYPIN_X11_STARTUP_OBSERVER
+                if (WaylandAudioReconnect.BeforeWorker is { } observe) await observe();
+#endif
                 child = Process.Start(info) ?? throw new IOException("录屏组件启动失败。");
                 if (OperatingSystem.IsWindows()) windowsJob = WindowsRecordingJob.Attach(child);
                 if (info.RedirectStandardError)
@@ -984,6 +987,9 @@ internal static class RecordingToolbar
                     // The recorder checks explicit IDs before creating a session.
                     // Keep the original capture area and let the user choose again.
                     await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+#if FLYPIN_X11_STARTUP_OBSERVER
+                    WaylandAudioReconnect.RejectedWorker?.Invoke(child,welcome);
+#endif
                     child.Dispose();
                     child = null;
                     windowsJob?.Dispose();

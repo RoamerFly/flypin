@@ -203,7 +203,8 @@ def seat(stack,out,loss,x11,output,manual,quick):
     muted_retake=sys.argv[-1] in ("retake-muted","x11-retake-muted")
     quick_paused=sys.argv[-1]=="quick-paused-loss"
     mute_reconnect=sys.argv[-1] in ("mute-reconnect","x11-mute-reconnect")
-    mixed=quick or muted_retake
+    startup_retry=sys.argv[-1]=="x11-startup-retry"
+    mixed=quick or muted_retake or startup_retry
     retake_default=os.getenv("FLYPIN_RETAKE_DEFAULT")=="1"
     modal_loss=os.getenv("FLYPIN_MODAL_DEFAULT")=="1"
     assert not modal_loss or (follow and not quick and not retake_default)
@@ -394,6 +395,37 @@ def seat(stack,out,loss,x11,output,manual,quick):
         if not default_stream: active.append(monitor)
         sinks=sorted(s["index"] for s in json.loads(ctl("-f","json","list","sinks")))
         assert len(sinks)==3
+    if startup_retry:
+        assert x11 and not default_stream and not output
+        app=launch("app","./FlyPin.Save","x11-startup-retry")
+        wait(Path("selected").is_file,"first dialog closed after successful device checks",18)
+        def empty():
+            assert not routes() and not list(Path.cwd().rglob(".FlyPin-*"))
+            assert not list(Path.cwd().rglob("*.mkv")) and not list(Path.cwd().rglob("*.mp4"))
+        empty()
+        assert sources()==initial
+        ctl("unload-module",selected)
+        wait(lambda:sources()=={default_source:initial[default_source]},"remove only the named mic")
+        Path("removed").touch()
+        wait(Path("rejected").is_file,"NO_AUDIO_DEVICE and blocked second dialog",18)
+        empty()
+        assert sources()=={default_source:initial[default_source]}
+        reply=Path("worker.txt").read_text().strip()
+        assert "reply=NO_AUDIO_DEVICE exit=3 output=tone1600 mic=flypin_selected" in reply
+        endpoint("FlyPin-A1200")
+        restored=sources()
+        assert restored[default_source]==initial[default_source] and restored[selected_source][1]=="FlyPin-A1200"
+        assert restored[selected_source][0]!=initial[selected_source][0]
+        Path("restored").touch()
+        assert app.wait(timeout=18)==0 and Path("step.txt").read_text()=="done"
+        empty()
+        assert sources()==restored
+        text=(f"Xvfb private Pulse. Removed flypin_selected after first confirmation, before worker launch. {reply}. "
+              "Second dialog blocked Start and retained both IDs. Restored renamed mic at index 2 to 1, "
+              "refreshed and cancelled. No recording session, MKV or MP4 left.")
+        (out/"result.txt").write_text(text+"\n")
+        print("::notice title=X11 F09-07 startup retry::"+text)
+        return
     for hz in ((800,1200,1600) if mixed and not follow else (800,1200)):
         wave=array.array("h",(round(8400*math.sin(math.tau*hz*n/48000)) for n in range(48000//hz)))
         raw=home/f"{hz}.raw"
@@ -992,7 +1024,7 @@ def isolated(binary,name,script,args,x11=False):
             sp.run(command,
                    cwd=app,env=env,check=True,timeout=80)
         finally:
-            for name in ("step.txt","failure.txt","segments.txt"):
+            for name in ("step.txt","failure.txt","segments.txt","worker.txt"):
                 if (app/name).is_file():
                     shutil.copy2(app/name,out/name)
 
@@ -1001,7 +1033,7 @@ if __name__=="__main__":
     if not (__debug__ and sys.platform=="linux" and os.geteuid() and os.getenv("RUNNER_ENVIRONMENT")=="github-hosted"
             and os.getenv("GITHUB_ACTIONS")=="true"):
         sys.exit("Requires a disposable GitHub-hosted Linux runner")
-    x11=sys.argv[-1] in ("x11-mute-reconnect","x11-retake-muted","x11-loss","x11-output-stop","x11-quick-mix-loss","x11-pulse-stop","retake-audio-race")
+    x11=sys.argv[-1] in ("x11-startup-retry","x11-mute-reconnect","x11-retake-muted","x11-loss","x11-output-stop","x11-quick-mix-loss","x11-pulse-stop","retake-audio-race")
     output=sys.argv[-1] in ("output-loss","x11-output-stop")
     manual=sys.argv[-1]=="paused-loss"
     quick=sys.argv[-1] in ("quick-paused-loss","quick-mix-loss","x11-quick-mix-loss")

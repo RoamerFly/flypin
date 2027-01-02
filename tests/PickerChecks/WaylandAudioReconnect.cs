@@ -15,6 +15,9 @@ namespace FlyPin.Desktop;
 // controls, microphone capture and export are all normal production code.
 internal sealed class WaylandAudioReconnect : Application
 {
+    internal static Func<Task>? BeforeWorker;
+    internal static Action<System.Diagnostics.Process,string>? RejectedWorker;
+    internal static bool StartupRetry { get; private set; }
     private static bool loss,x11,output,manual,quick,pipewire,pulseStop,retakeRace,mutedRetake,muteReconnect,quickPaused;
     private static bool VirtualDisplay(string home)
     {
@@ -39,7 +42,8 @@ internal sealed class WaylandAudioReconnect : Application
         mutedRetake=args is ["retake-muted" or "x11-retake-muted"];
         muteReconnect=args is ["mute-reconnect" or "x11-mute-reconnect"];
         quickPaused=args is ["quick-paused-loss"];
-        x11=pulseStop || retakeRace || args is ["x11-mute-reconnect" or "x11-retake-muted" or "x11-loss" or "x11-output-stop" or "x11-quick-mix-loss"];
+        StartupRetry=args is ["x11-startup-retry"];
+        x11=StartupRetry || pulseStop || retakeRace || args is ["x11-mute-reconnect" or "x11-retake-muted" or "x11-loss" or "x11-output-stop" or "x11-quick-mix-loss"];
         output=args is ["output-loss" or "x11-output-stop"];
         manual=args is ["paused-loss"];
         quick=quickPaused || args is ["quick-mix-loss" or "x11-quick-mix-loss"];
@@ -233,13 +237,71 @@ public partial class SaveWindow
             notices++;
             savedOnOpen=File.Exists(movie) && new FileInfo(movie).Length>1024;
         },RoutingStrategies.Direct,true):null;
-        if (pipewire || mutedRetake)
+        if (pipewire || mutedRetake || WaylandAudioReconnect.StartupRetry)
         {
             Step("choose named speaker alongside named microphone");
             Field<CheckBox>("systemAudio").IsChecked=true;
             unused.SelectedIndex=Named(unused,"tone1600");
             Check(dialog.Source==3 && unused.IsEffectivelyEnabled && unused.SelectedIndex>0 &&
                 Field<CheckBox>("quick").IsChecked!=true && start.IsEffectivelyEnabled,State());
+        }
+        if (WaylandAudioReconnect.StartupRetry)
+        {
+            int launches=0,rejected=0;
+            var acceptedDialog=dialog;
+            var wanted=new RecordingAudioSelection("tone1600","flypin_selected");
+            WaylandAudioReconnect.BeforeWorker=async ()=>
+            {
+                Check(++launches==1 && !acceptedDialog.IsVisible && Visible<RecordingOptions>()==null && acceptedDialog.Audio==wanted &&
+                    Controller()!=null,"expected the accepted mixed-device dialog before worker launch");
+                Step("accepted options, awaiting private mic removal");
+                File.WriteAllText("selected","");
+                await Wait(()=>File.Exists("removed"));
+                Step("launching recorder with unavailable selected mic");
+            };
+            WaylandAudioReconnect.RejectedWorker=(worker,reply)=>
+            {
+                Check(++rejected==1 && launches==1 && worker.StartInfo.FileName==RecordingToolbar.Backend &&
+                    worker.StartInfo.Environment[RecordingAudioSelection.MicKey]==wanted.Mic &&
+                    worker.StartInfo.Environment[RecordingAudioSelection.OutputKey]==wanted.Output &&
+                    reply=="NO_AUDIO_DEVICE" && worker.ExitCode==3,"expected actual named-device rejection");
+                File.WriteAllText("worker.txt",$"pid={worker.Id} reply={reply} exit={worker.ExitCode} output={wanted.Output} mic={wanted.Mic}\n");
+            };
+            try
+            {
+                Step("confirm mix before removal");
+                Click(start);
+                await Wait(()=>Visible<RecordingOptions>() is { } retry && retry!=acceptedDialog && retry.ClientSize.Width>0);
+                dialog=Visible<RecordingOptions>()!;
+                dialog.UpdateLayout();
+                devices=Field<ComboBox>("microphoneDevice");
+                unused=Field<ComboBox>("systemAudioDevice");
+                start=Field<Button>("start");
+                refresh=Field<Button>("refreshDevices");
+                hint=Field<TextBlock>("deviceNotice");
+                bool Retained()=>Empty() && dialog.Source==3 && devices.SelectedIndex==Named(devices,wanted.Mic!) &&
+                    unused.SelectedIndex==Named(unused,wanted.Output!) && refresh.IsEffectivelyEnabled;
+                Check(rejected==1 && Retained() && !start.IsEffectivelyEnabled && hint.Text?.Contains("麦克风已断开")==true &&
+                    devices.SelectedItem?.ToString()=="原设备不可用，请重新选择",State());
+                Step("second dialog blocked, restore same ID with a new name");
+                File.WriteAllText("rejected","");
+                await Wait(()=>File.Exists("restored"));
+                Check(!start.IsEffectivelyEnabled && Retained(),State());
+                Click(refresh);
+                await Wait(()=>refresh.IsEffectivelyEnabled && start.IsEffectivelyEnabled);
+                Check(Retained() && devices.SelectedIndex==1 && devices.SelectedItem?.ToString()=="FlyPin-A1200",State());
+                Click(Field<Button>("cancel"));
+                Check(await run.WaitAsync(token)==null && launches==1 && rejected==1 && Empty() &&
+                    Visible<RecordingOptions>()==null && Visible<VideoExportDialog>()==null && !File.Exists(movie),
+                    "cancel after worker rejection must leave no take");
+                Step("done");
+                return;
+            }
+            finally
+            {
+                WaylandAudioReconnect.BeforeWorker=null;
+                WaylandAudioReconnect.RejectedWorker=null;
+            }
         }
         if (quick && defaultStream)
         {

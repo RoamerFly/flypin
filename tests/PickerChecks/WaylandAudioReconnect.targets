@@ -1,6 +1,7 @@
 <Project>
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
     <StartupObject>FlyPin.Desktop.WaylandAudioReconnect</StartupObject>
+    <DefineConstants>$(DefineConstants);FLYPIN_X11_STARTUP_OBSERVER</DefineConstants>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
