@@ -441,7 +441,9 @@ internal static class RecordingToolbar
                 },
                 message => { Hint(message); draw.Content = "标注"; });
             if (monitorLayer != null) inline.BindMonitor(monitorLayer);
-            if (windowsControls != null) inline.Panel.VerticalAlignment = VerticalAlignment.Top;
+            // 1.0.1 anchors the two rows at y=66 and y=103. Centering the
+            // 70-unit canvas in the 75-unit slot moves both rows down.
+            inline.Panel.VerticalAlignment = VerticalAlignment.Top;
             tools.Child = inline.Panel;
         }
         AttachInline();

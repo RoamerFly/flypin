@@ -83,6 +83,7 @@ public partial class SaveWindow
             }
             void Geometry(string caption)
             {
+                if (inkResume) Check(true,RecordingBarLayout.Verify(bar!,caption));
                 var box=new PixelRect(bar!.Position,PixelSize.FromSize(bar.ClientSize,bar.RenderScaling));
                 Check(bar.IsVisible && bar.Topmost && screen.Intersect(box)==box &&
                     box.Size==(narrow ? new PixelSize(390,167) : new PixelSize(446,192)) &&

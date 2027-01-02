@@ -452,6 +452,8 @@ internal sealed partial class RegionPicker
                 await Task.Delay(180);
                 if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_MONITOR_INK")=="1")
                 {
+                    if (Environment.GetEnvironmentVariable("FLYPIN_MONITOR_DUAL_INK")=="1")
+                        Log(RecordingBarLayout.Verify(window,"继续",quick:true));
                     var panel=window.GetVisualDescendants().OfType<Canvas>().Single(c=>c.Name=="recordingInkTools");
                     if (!panel.IsEffectivelyVisible || !panel.IsEffectivelyEnabled || panel.Children.Count!=11)
                         throw new IOException("RecordingInlineInk not available on the paused bar");
