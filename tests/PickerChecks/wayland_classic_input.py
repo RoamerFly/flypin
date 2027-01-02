@@ -673,7 +673,7 @@ def exercise(name, out, host, win):
         snap_page=os.getenv("FLYPIN_SNAP_PAGE")=="1"
         chrome_case=os.getenv("FLYPIN_SNAP_CHROME")=="1"
         if snap_page or chrome_case:
-            document="""<!doctype html><meta charset="utf-8">
+            snap_html="""<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>body{margin:0;background:#e9e9e9}section{position:absolute;left:300px;top:200px;width:400px;height:260px;background:#aacafe}
 button{position:absolute;left:80px;top:70px;width:200px;height:80px;background:#185fa3;color:white;
@@ -694,7 +694,7 @@ document.title='ready';
                 from gi.repository import WebKit2
                 web=WebKit2.WebView.new_with_context(WebKit2.WebContext.new_ephemeral())
                 web.set_size_request(1600,1000)
-                web.load_html(document,None)
+                web.load_html(snap_html,None)
                 content.put(web,0,0)
         elif snap_apps:
             import gi
@@ -1161,7 +1161,7 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
             assert binary,"Chrome unavailable on runner"
             print(sp.check_output([binary,"--version"],text=True))
             path_doc=Path.home()/"snap.html"
-            path_doc.write_text(document.replace("document.title=", "document.title='FlyPinPage-'+")
+            path_doc.write_text(snap_html.replace("document.title=", "document.title='FlyPinPage-'+")
                                 .replace("+' '+log", "+'_'+log").replace(" && e.key!=='F1'", ""))
             with (out/"chrome.log").open("wb") as log:
                 chrome=sp.Popen([binary,"--ozone-platform=wayland","--no-first-run","--no-default-browser-check",
