@@ -3305,6 +3305,7 @@ jobs:
             contains(github.event.head_commit.message, '[empty-intel]') && '[{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"}]' ||
             contains(github.event.head_commit.message, '[empty-resume]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"capture-retake","wayland":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[mac-muted-reconnect]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"}]' ||
+            contains(github.event.head_commit.message, '[mac-audio-access]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-normal"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-normal"}]' ||
             contains(github.event.head_commit.message, '[mac-muted-retake]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"}]' ||
             contains(github.event.head_commit.message, '[quick-board]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-normal"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-normal"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"origin-x-bar-normal"}]' ||
             contains(github.event.head_commit.message, '[mac-tray-pause]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"}]' ||
@@ -3571,7 +3572,11 @@ jobs:
           if [[ "$FLYPIN_COMPACT_MIC" == 1 ]]; then
             xcrun clang -fobjc-arc -DFLYPIN_MIC_FIXTURE -framework Foundation -framework AVFoundation -framework CoreMedia -framework AudioToolbox prototypes/Recording/mac_microphone.m -o "$RUNNER_TEMP/flypin-mic-fixture"
           fi
-          if [[ "$FLYPIN_MAC_QUICK_BOARD" == 1 ]]; then
+          if [[ "${{ contains(github.event.head_commit.message, '[mac-audio-access]') }}" == true ]]; then
+            export FLYPIN_MAC_BAR_SCOPE=0 FLYPIN_MAC_BAR_NATIVE_FULLSCREEN=0
+            export FLYPIN_TEST_MIC=tone FLYPIN_TEST_MIC_OPEN=denied
+            python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
+          elif [[ "$FLYPIN_MAC_QUICK_BOARD" == 1 ]]; then
             export FLYPIN_MAC_BAR_SCOPE=0 FLYPIN_MAC_BAR_NATIVE_FULLSCREEN=0
             python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
           elif [[ "$FLYPIN_EMPTY_RESUME" == 1 ]]; then

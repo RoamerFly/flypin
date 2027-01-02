@@ -3,6 +3,12 @@ using System.Runtime.InteropServices;
 
 internal sealed class MacMicrophone : IAsyncDisposable
 {
+    internal sealed class PermissionException(bool restricted, Exception inner)
+        : IOException(restricted ? "麦克风访问受系统限制。" : "麦克风访问被拒绝。", inner)
+    {
+        internal bool Restricted { get; } = restricted;
+    }
+
     private readonly Process child;
     private readonly Task pump;
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -88,8 +94,21 @@ internal sealed class MacMicrophone : IAsyncDisposable
                     stalled = true;
                     Signal();
                 }
+                IOException failure = new("Microphone unavailable", e);
+                if (!ready.Task.IsCompleted && e is EndOfStreamException)
+                {
+                    // EOF may arrive before the helper exit is observable.
+                    // Closing stdin first can trigger its normal shutdown path.
+                    try
+                    {
+                        await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(1));
+                        if (child.ExitCode is 7 or 8)
+                            failure = new PermissionException(child.ExitCode == 8, e);
+                    }
+                    catch (TimeoutException) { }
+                }
                 child.StandardInput.Close();
-                if (!ready.TrySetException(new IOException("Microphone unavailable", e)))
+                if (!ready.TrySetException(failure))
                     Console.Error.WriteLine("MIC_DISCONNECTED");
             }
         }

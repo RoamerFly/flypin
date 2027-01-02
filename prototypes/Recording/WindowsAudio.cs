@@ -7,6 +7,12 @@ using NAudio.Wave.SampleProviders;
 
 internal sealed class WindowsAudio : IAsyncDisposable
 {
+    internal sealed class AccessDeniedException(bool systemSound, Exception cause)
+        : IOException(systemSound ? "Playback capture access denied" : "Microphone capture access denied", cause)
+    {
+        internal bool SystemSound { get; } = systemSound;
+    }
+
     // Read endpoint metadata only. Capture is created later, after Start.
     internal static RecordingAudioDevice[] ListDevices()
     {
@@ -79,6 +85,9 @@ internal sealed class WindowsAudio : IAsyncDisposable
 
         internal Input(bool system, bool synthetic, string id, bool muted)
         {
+            // Scope E_ACCESSDENIED to opening WASAPI. A pipe, endpoint query
+            // or buffer failure is not evidence of denied capture access.
+            bool openingCapture = false;
             try
             {
                 Id = id;
@@ -95,6 +104,13 @@ internal sealed class WindowsAudio : IAsyncDisposable
                         Frequency = system ? (id == "B" ? 1600 : 800) : 1200, Gain = 0.4, Type = SignalGeneratorType.Sin
                     };
 #if FLYPIN_DIAGNOSTICS
+                    if (Environment.GetEnvironmentVariable("FLYPIN_TEST_AUDIO_DENIED") == (system ? "output" : "mic") &&
+                        Environment.GetCommandLineArgs().Contains("--windows-pattern"))
+                    {
+                        openingCapture = true;
+                        if (system) throw new System.Runtime.InteropServices.COMException("Pattern loopback denied", unchecked((int)0x80070005));
+                        throw new UnauthorizedAccessException("Pattern microphone denied");
+                    }
                     if (Environment.GetEnvironmentVariable("FLYPIN_TEST_STEREO") == (system ? "1" : "mic"))
                         signal = new StereoProbe(system ? 44100 : 48000);
 #endif
@@ -108,8 +124,10 @@ internal sealed class WindowsAudio : IAsyncDisposable
                     device = endpoints.GetDevice(id);
                     if (device.State != DeviceState.Active)
                         throw new InvalidOperationException("Audio endpoint unavailable");
+                    openingCapture = true;
                     capture = system ? new WasapiLoopbackCapture(device) : new WasapiCapture(device);
                     format = capture.WaveFormat;
+                    openingCapture = false;
                     if (format is WaveFormatExtensible ext) format = ext.ToStandardWaveFormat();
                 }
                 queue = new DeviceAudioBuffer(format);
@@ -122,7 +140,22 @@ internal sealed class WindowsAudio : IAsyncDisposable
                 }
                 data = new float[Block * channels];
                 lastPacket = Environment.TickCount64;
-                capture?.StartRecording();
+                if (capture != null)
+                {
+                    openingCapture = true;
+                    capture.StartRecording();
+                }
+            }
+            catch (Exception error) when (openingCapture && (error is UnauthorizedAccessException ||
+                error is System.Runtime.InteropServices.COMException && error.HResult == unchecked((int)0x80070005)))
+            {
+                try { Dispose(); }
+                catch (Exception cleanup) when (cleanup is System.Runtime.InteropServices.COMException or
+                    UnauthorizedAccessException or InvalidOperationException or NAudio.MmException)
+                {
+                    Console.Error.WriteLine("AUDIO_RELEASE_FAILED");
+                }
+                throw new AccessDeniedException(system, error);
             }
             catch { Dispose(); throw; }
         }
@@ -271,7 +304,7 @@ internal sealed class WindowsAudio : IAsyncDisposable
             }
             catch (Exception e) when (e is System.Runtime.InteropServices.COMException or
                 InvalidOperationException or ArgumentException or NotSupportedException or
-                UnauthorizedAccessException or NAudio.MmException)
+                UnauthorizedAccessException or AccessDeniedException or NAudio.MmException)
             {
                 // Unplugged endpoints may remain listed until the next refresh.
             }

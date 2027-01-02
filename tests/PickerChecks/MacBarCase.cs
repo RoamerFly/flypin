@@ -37,7 +37,11 @@ public partial class SaveWindow
         if (encoderAudio && (!encoder || Env("FLYPIN_TEST_MIC")!="tone"))
             throw new IOException("Encoder audio requires the native portrait timer and virtual microphone");
         bool mutedRetake=Env("FLYPIN_MAC_MUTED_RETAKE")=="1";
-        bool withMic=micLoss || encoderAudio || mutedRetake;
+        bool micPermission=Env("FLYPIN_TEST_MIC_OPEN")=="denied";
+        if (micPermission && (mode!="normal" || Env("MAC_CASES")!="capture-mac-bar-normal" ||
+            Env("FLYPIN_TEST_MIC")!="tone"))
+            throw new IOException("Expected isolated Mac microphone permission fixture");
+        bool withMic=micLoss || encoderAudio || mutedRetake || micPermission;
         bool reconnect=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="reconnect";
         bool quickLoss=portrait && Env("FLYPIN_MAC_QUICK_LOSS")=="1";
         bool quickBoard=Env("FLYPIN_MAC_QUICK_BOARD")=="1";
@@ -70,6 +74,9 @@ public partial class SaveWindow
             if (input.LinkTarget!=null || Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(input.FullName)))!=hashes[index])
                 throw new IOException("Expected the staged native "+file);
         }
+        if (micPermission && File.ReadAllBytes(Path.Combine(tools,"FlyPin.Microphone")).AsSpan()
+                .IndexOf("FLYPIN_TEST_MIC_OPEN"u8)<0)
+            throw new IOException("Refusing a non-fixture microphone helper");
         var screen=monitor.Bounds;
         int scale=(int)monitor.Scaling;
         var work=monitor.WorkingArea;
@@ -536,8 +543,8 @@ public partial class SaveWindow
                 {
                     token.ThrowIfCancellationRequested();
                     var bounds=portrait && host!=dialog ? controlsWork : narrow ? work : screen;
-                    if ((!compact && !portrait && !quickBoard) || recordingPause!=null || !tool.IsEffectivelyVisible || !tool.IsEffectivelyEnabled ||
-                        (host==dialog ? !(narrow || confirms || quickBoard) || tool!=Field<Button>("start") :
+                    if ((!compact && !portrait && !quickBoard && !micPermission) || recordingPause!=null || !tool.IsEffectivelyVisible || !tool.IsEffectivelyEnabled ||
+                        (host==dialog ? !(narrow || confirms || quickBoard || micPermission) || tool!=Field<Button>("start") :
                             (confirms || mutedRetake) && host!=bar ? host.Owner!=bar || !host.IsActive ||
                                 host.Title is not ("重新录制" or "退出录屏") || tool.Content as string!=caption :
                             host!=bar || !State().StartsWith(expectedState ?? (caption=="暂停" ? "录制中" : micLoss ? "音频设备中断" : encoder ? "编码器中断" : reconnect && caption=="继续" ? "屏幕布局已恢复" : disconnect && caption=="停止并剪辑" ? "屏幕布局已变化" : "已暂停")) || ButtonFor(caption)!=tool) ||
@@ -630,6 +637,51 @@ public partial class SaveWindow
                         });
                 }
                 Console.WriteLine($"::notice title=Mac F09-09 drag::{phase} {box} to {host.Position} via native pointer");
+            }
+            if (micPermission)
+            {
+                bool NoMicDraft()=>!Directory.EnumerateDirectories(Portable.Workspace("temp"),".FlyPin-*").Any() &&
+                    !File.Exists(movie) && recordingPause==null && Visible<VideoExportDialog>()==null && bar?.IsVisible!=true;
+                async Task RejectMic(bool restricted)
+                {
+                    var initial=dialog;
+                    var selector=Field<ComboBox>("microphoneDevice");
+                    if (restricted) selector.SelectedIndex=0;
+                    var expectedIndex=restricted?0:1;
+                    var reason=restricted?"麦克风受限":"麦克风未授权";
+                    var guidance=restricted?"系统限制":"系统设置";
+                    var goMic=Field<Button>("start");
+                    Check(dialog.Source==2 && selector.IsEffectivelyEnabled && selector.SelectedIndex==expectedIndex &&
+                        selector.ItemCount==3 && dialog.Camera==null && Field<CheckBox>("quick").IsChecked!=true,
+                        $"F09-07 virtual microphone index {expectedIndex} before {reason}");
+                    dialog.Activate();
+                    await Until(()=>dialog.IsActive && Accessible(dialog,goMic),"native microphone start "+reason);
+                    await ClickNative(dialog,goMic,"开始录制",false);
+                    await Until(()=>Visible<RecordingOptions>() is { } next && next!=initial && next.ClientSize.Width>0,
+                        "reopen after "+reason);
+                    dialog=Visible<RecordingOptions>()!;
+                    dialog.UpdateLayout();
+                    var warning=Field<TextBlock>("deviceNotice");
+                    var detail=ToolTip.GetTip(warning) as string;
+                    var current=Field<ComboBox>("microphoneDevice");
+                    Check(!initial.IsVisible && initial.Audio.Output==null &&
+                        (restricted ? initial.Audio.Mic==null : initial.Audio.Mic?.StartsWith("av:")==true) &&
+                        dialog.Source==2 && current.SelectedIndex==expectedIndex && current.IsEffectivelyEnabled &&
+                        Field<Button>("cancel").IsEffectivelyEnabled && warning.IsEffectivelyVisible &&
+                        warning.Text?.Contains(reason)==true && detail?.Contains(guidance)==true && NoMicDraft(),
+                        $"F09-07 {reason} index={current.SelectedIndex} notice={warning.Text} tooltip={detail}, no draft");
+                }
+                try
+                {
+                    await RejectMic(false);
+                    Environment.SetEnvironmentVariable("FLYPIN_TEST_MIC_OPEN","restricted");
+                    await RejectMic(true);
+                    Field<Button>("cancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Check(await run.WaitAsync(token)==null && Visible<RecordingOptions>()==null && NoMicDraft(),
+                        "F09-07 cancellation after two microphone permission failures left no recording session");
+                }
+                finally { Environment.SetEnvironmentVariable("FLYPIN_TEST_MIC_OPEN","denied"); }
+                return;
             }
             if (quickBoard)
             {

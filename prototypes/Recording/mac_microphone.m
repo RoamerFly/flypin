@@ -10,6 +10,14 @@ static NSString *deviceKey(NSString *identifier) {
         base64EncodedStringWithOptions:0]];
 }
 
+// Match the camera helper. Only an explicit TCC decision is a permission
+// error. A missing device, a busy input or a session failure stays generic.
+static int permissionCode(AVAuthorizationStatus status) {
+    if (status == AVAuthorizationStatusDenied) return 7;
+    if (status == AVAuthorizationStatusRestricted) return 8;
+    return 0;
+}
+
 #ifndef FLYPIN_MIC_FIXTURE
 static NSArray<AVCaptureDevice *> *microphones(void) {
     AVCaptureDeviceType microphone = AVCaptureDeviceTypeBuiltInMicrophone;
@@ -124,6 +132,12 @@ int main(int argc, char **argv) {
         names[deviceKey(@"fixture-one")] = @"测试麦克风";
         names[deviceKey(@"fixture-two")] = @"测试麦克风";
 #else
+        // Permission can change between discovery and opening the input.
+        // Keep --list passive and let the user select a device before a prompt.
+        if (![selection isEqualToString:@"--list"]) {
+            int code = permissionCode([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]);
+            if (code) return code;
+        }
         AVCaptureDevice *selected = nil;
         if (selection) {
             for (AVCaptureDevice *device in microphones()) {
@@ -139,14 +153,21 @@ int main(int argc, char **argv) {
             return json && fwrite(json.bytes, 1, json.length, stdout) == json.length ? 0 : 3;
         }
         if (selection && !names[selection]) return 2;
+#ifdef FLYPIN_MIC_FIXTURE
+        // A test input never requests access to a real microphone. Simulate
+        // the decision only on open, after a successful device enumeration.
+        if (![NSProcessInfo.processInfo.environment[@"FLYPIN_TEST_MIC"] isEqualToString:@"tone"]) return 2;
+        NSString *mode = NSProcessInfo.processInfo.environment[@"FLYPIN_TEST_MIC_OPEN"];
+        if ([mode isEqualToString:@"denied"]) return permissionCode(AVAuthorizationStatusDenied);
+        if ([mode isEqualToString:@"restricted"]) return permissionCode(AVAuthorizationStatusRestricted);
+        if ([mode isEqualToString:@"failure"]) return 2;
+#endif
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
             char c;
             read(STDIN_FILENO,&c,1);
             _exit(0);
         });
 #ifdef FLYPIN_MIC_FIXTURE
-        // Test binaries never access a runner microphone or request TCC permission.
-        if (![NSProcessInfo.processInfo.environment[@"FLYPIN_TEST_MIC"] isEqualToString:@"tone"]) return 2;
         BOOL simulateLoss=[NSProcessInfo.processInfo.environment[@"FLYPIN_MAC_MULTI_ROUTE"] isEqualToString:@"micloss"];
         // The hosted interruption test selects the first of two same-name
         // virtual inputs. A silent fallback to default must fail immediately.
@@ -215,7 +236,10 @@ int main(int argc, char **argv) {
         __attribute__((objc_precise_lifetime)) Input *mic = [Input new];
         mic.stereo = stereo;
         [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
-            if (!granted) _exit(2);
+            if (!granted) {
+                int code = permissionCode([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]);
+                _exit(code ? code : 2);
+            }
             [mic start:selection ? selected : [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio]];
         }];
         dispatch_main();

@@ -183,7 +183,7 @@ internal static class RecordingToolbar
             audioMissing ? "录音组件缺失或损坏 · 可修复或静音录制" : micMissing ? "麦克风组件不可用 · 仍可录系统声" : compactNotice);
         bool canSample = cast == null && !windowsPattern && !RecordingHost.Fixture &&
             (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows() || RecordingHost.LocalX11);
-        async Task<RecordingOptions?> Configure(string? message, RecordingOptions? previous = null)
+        async Task<RecordingOptions?> Configure(string? message, RecordingOptions? previous = null, RecordingOptions.AudioAccess? failure = null)
         {
             RecordingAudioDevice[] devices = [];
             string? queryProblem = null;
@@ -215,6 +215,7 @@ internal static class RecordingToolbar
                 });
             if (previous != null) await dialog.RestoreAfterDeviceLoss(previous,devices);
             if (queryProblem != null) dialog.ReportAudioQueryFailure(queryProblem);
+            if (failure != null) dialog.ReportAccessFailure(failure);
             using var cancel = cast?.Revoked.Register(() => Dispatcher.UIThread.Post(() => {
                 if (dialog.IsVisible) dialog.Close(false);
             }));
@@ -266,6 +267,7 @@ internal static class RecordingToolbar
         bool showCommands = settings.SupportsCommands;
         var sound = new Button { Width = 138, IsVisible = false, Height = 30, Padding = new(3,0), FontSize = 12,
             HorizontalContentAlignment = HorizontalAlignment.Center };
+        RecordingOptions.AudioAccess? denied = null;
         bool muted = false, micLost = false, outputLost = false, routing = false, inputUnavailable = false;
         // Only a definitive disconnect in the current segment counts.
         // Ordinary recordings pause for recovery. Quick MP4 seals the readable
@@ -282,12 +284,13 @@ internal static class RecordingToolbar
         {
             bool withMic = source >= 2;
             string action = muted ? "开启麦克风" : "关闭麦克风";
-            string? warning = micLost ? (outputLost ? "双路断开" : "麦克风断开") :
+            string? warning = denied != null ? denied.Label : micLost ? (outputLost ? "双路断开" : "麦克风断开") :
                 outputLost ? "系统声断开" : routing ? "重试系统声" : inputUnavailable ? "音源不可用" : null;
             sound.Content = warning != null ? warning + (!withMic ? "" : muted ? "·开麦" : "·关麦")
                 : withMic ? action : labels[source];
             sound.Classes.Set("audioWarning", muted || warning != null);
             var details = new List<string>();
+            if (denied != null) details.Add(denied.Help);
             if (routing) details.Add("暂时无法确认播放设备，正在重试。请检查系统声音。");
             if (outputLost) details.Add(selectedAudio.Output == null && !pausedForInput ? "系统声音断开，正在重试默认播放设备。"
                 : "系统声音断开，请检查所选播放设备的连接。");
@@ -598,6 +601,7 @@ internal static class RecordingToolbar
                     ? "屏幕布局已恢复 · 编码器已中断，点继续重试或停止并剪辑" :
                 !recording && encoderLost ? (fastPath == null ? encoderNotice : "编码器中断 · 已恢复可保存的片段") :
                 !recording && layoutInterrupted ? "屏幕布局已恢复 · 点继续录制，或停止并剪辑" :
+                !recording && pausedForInput && denied != null ? denied.Label + " · 可重试或停止并剪辑" :
                 !recording && pausedForInput ? (child == null ? "所选音源不可用 · 重连后点继续，也可停止并剪辑" : audioNotice) :
                 (recording ? "录制中   " : "已暂停   ") + clock.Display() + $"     {region.Width} × {region.Height}";
         }
@@ -702,6 +706,8 @@ internal static class RecordingToolbar
 #endif
             // Only errors reported before opening the new clip can be
             // retried here. A started encoder requires the recovery protocol.
+            if (state == "RECORDING" && !recording && RecordingOptions.AudioAccess.FromReply(reply) != null)
+                return reply!;
             if (state == "RECORDING" && CanRetryAudio() &&
                 reply is ("NO_WINDOWS_AUDIO" or "NO_AUDIO_DEVICE" or "NO_MONITOR" or "NO_MICROPHONE"))
                 return "NO_INPUT";
@@ -771,7 +777,9 @@ internal static class RecordingToolbar
                 encoderLost = true;
                 return;
             }
-            inputUnavailable = reason == "NO_INPUT";
+            denied = RecordingOptions.AudioAccess.FromReply(reason);
+            if (denied != null) micLost = outputLost = routing = false;
+            inputUnavailable = reason == "NO_INPUT" || denied != null;
             Display();
             UpdateAudio();
             if (pendingStart)
@@ -842,7 +850,7 @@ internal static class RecordingToolbar
                 RecordingDraft.Cleanup(session,ink.Timeline);
             }
             if (ShareEnded() || completed.Task.IsCompleted) return;
-            var retry = await Configure("请核对录音设备后重新开始。",settings);
+            var retry = await Configure("请核对录音设备后重新开始。",settings,RecordingOptions.AudioAccess.FromReply(reason));
             if (retry == null) { completed.TrySetResult(null); return; }
             settings = retry;
             source = retry.Source;
@@ -1133,7 +1141,9 @@ internal static class RecordingToolbar
 #endif
             try { reply = await Expect("RECORDING", startCommand); }
             finally { startingSegment = false; }
-            if (reply is "NO_MONITOR" or "NO_MICROPHONE" or "NO_WINDOWS_AUDIO")
+            bool permissionFailure = RecordingOptions.AudioAccess.FromReply(reply) != null;
+            if ((permissionFailure && !pausedForInput && clock.SealedCount == 0 && replacement == null) ||
+                reply is "NO_MONITOR" or "NO_MICROPHONE" or "NO_WINDOWS_AUDIO")
             {
                 await ReselectAudio(reply, true);
                 return;
@@ -1143,7 +1153,7 @@ internal static class RecordingToolbar
                 Volatile.Write(ref mediaSegment,null);
                 return; // Handle completes the normal grant-loss or resize path.
             }
-            if (reply is "NO_INPUT" or "EMPTY_START" or "UNCONFIRMED_START")
+            if (permissionFailure || reply is "NO_INPUT" or "EMPTY_START" or "UNCONFIRMED_START")
             {
                 windowsControls?.ReleaseProtection(bar);
                 await StartUnavailable(reply);
@@ -1177,6 +1187,7 @@ internal static class RecordingToolbar
             }
             if (pausedForInput)
             {
+                denied = null;
                 inputUnavailable = emptyStart = pausedForInput = encoderLost = false;
                 if (!lossPending) { micLost = outputLost = false; UpdateAudio(); }
             }

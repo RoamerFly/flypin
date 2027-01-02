@@ -359,6 +359,11 @@ try
                     macMic = new MacMicrophone(muted, selection.Mic);
                     await macMic.Ready;
                 }
+                catch (MacMicrophone.PermissionException e)
+                {
+                    Console.WriteLine(e.Restricted ? "MIC_RESTRICTED" : "MIC_ACCESS_DENIED");
+                    return 3;
+                }
                 catch (Exception e) when (e is IOException or TimeoutException or System.ComponentModel.Win32Exception)
                 {
                     Console.WriteLine("NO_MICROPHONE");
@@ -477,6 +482,11 @@ try
                     windowsAudio = new WindowsAudio(monitor, mic, muted, syntheticAudio, selection.Output, selection.Mic,
                         windowsRemainder);
                     windowsRemainder = null;
+                }
+                catch (WindowsAudio.AccessDeniedException e)
+                {
+                    Console.WriteLine(e.SystemSound ? "MONITOR_ACCESS_DENIED" : "MIC_ACCESS_DENIED");
+                    return 3;
                 }
                 catch (Exception e)
                 {
