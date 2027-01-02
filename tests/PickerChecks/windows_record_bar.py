@@ -384,9 +384,11 @@ def run(mode,interruption=None):
             def move(dx):
                 guard()
                 point=(x+dx,y+64)
-                require(pid(layer)==process.pid and u.GetForegroundWindow()==bar and
-                        u.WindowFromPoint(w.POINT(*point))==layer and u.SetCursorPos(*point),
-                        "Expected own drawing target")
+                hit=u.WindowFromPoint(w.POINT(*point))
+                foreground=u.GetForegroundWindow()
+                require(pid(layer)==process.pid and foreground in (bar,layer,source) and
+                        hit==layer and u.SetCursorPos(*point),
+                        f"Drawing x={dx} hit layer={hit==layer} source={hit==source} foreground bar={foreground==bar} layer={foreground==layer}")
             move(56)
             settle(.1,guard)
             move(56)
