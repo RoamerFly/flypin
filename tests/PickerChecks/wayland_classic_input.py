@@ -1216,7 +1216,10 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
             if chrome_case:
                 hits=out/"owner-hits"
                 wait(lambda:hits.exists() and hits.read_text()=="1","Shell captured F1")
-                assert source_ready() and doc_title()==before
+                # Shell reserves the press only. Observe Chrome's release before
+                # activating the private portal so it cannot mask picker leakage.
+                before+=",keyup-F1"
+                wait(lambda:source_ready() and doc_title()==before,"Chrome saw only Shell F1 release")
                 origin.activate_capture()
             wait(lambda:len(requested)==step and any(line.startswith("open ") for line in observed()),
                  "source F1 -> private shortcuts portal -> screenshot -> native picker",14)
