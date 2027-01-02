@@ -478,7 +478,10 @@ internal sealed partial class PinWindow
         Trace("opened");
         PointerEntered+=(_,_)=>Trace("enter");
         PointerExited+=(_,_)=>Trace("exit");
-        AddHandler(PointerMovedEvent,(_,e)=>Trace($"move {e.GetPosition(this)}"),RoutingStrategies.Tunnel,true);
+        AddHandler(PointerMovedEvent,(_,e)=>{
+            var b=e.GetCurrentPoint(this).Properties;
+            Trace($"move {e.GetPosition(this)} {b.PointerUpdateKind} L={b.IsLeftButtonPressed} M={b.IsMiddleButtonPressed}");
+        },RoutingStrategies.Tunnel,true);
         ScalingChanged+=(_,_)=>Trace("scale");
         SizeChanged+=(_,_)=>Trace("size");
         AddHandler(PointerPressedEvent,(_,e)=>Trace($"down {e.GetPosition(this)} {e.Source}"),RoutingStrategies.Tunnel,true);

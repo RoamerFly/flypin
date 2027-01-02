@@ -189,11 +189,25 @@ internal sealed partial class PinWindow
             pointer = null;
         }
         Closed += (_,_) => EndGrip();
+        IPointer? compositorMove = null;
+        bool middleDown = false;
         if (DesktopCapture.UsesPortal)
         {
-            view.PointerExited += (_,_) => wheelAnchor = null;
+            view.PointerExited += (_,_) => { wheelAnchor = null; middleDown = false; };
             view.PointerMoved += (_,e) => {
                 if (wheelAnchor?.Local != e.GetPosition(this)) wheelAnchor = null;
+                // Mutter owns the release after BeginMoveDrag. Avalonia may
+                // then deliver the next button changes as pointer moves.
+                if (e.Pointer != compositorMove || Editing || locked || resizing != null) return;
+                var buttons = e.GetCurrentPoint(view).Properties;
+                if (buttons.PointerUpdateKind == PointerUpdateKind.MiddleButtonPressed)
+                    middleDown = true;
+                if (middleDown && buttons.PointerUpdateKind == PointerUpdateKind.MiddleButtonReleased)
+                {
+                    middleDown = false;
+                    ToggleOriginalView();
+                    e.Handled = true;
+                }
             };
             view.PointerPressed += (_,_) => wheelAnchor = null;
             Deactivated += (_,_) => wheelAnchor = null;
@@ -205,7 +219,11 @@ internal sealed partial class PinWindow
             if (locked || Editing || e.Handled || !e.GetCurrentPoint(view).Properties.IsLeftButtonPressed) return;
             var at = e.GetPosition(this);
             var edge = Edge(at, e.KeyModifiers);
-            if ((e.ClickCount == 2 || edge == default) && TryWindowMove(e)) return;
+            if ((e.ClickCount == 2 || edge == default) && TryWindowMove(e))
+            {
+                if (e.ClickCount != 2 && PinInput.IsGnomeWayland(this)) compositorMove = e.Pointer;
+                return;
+            }
             // 1.0.1 starts each resize at the actual client width. The last
             // requested zoom can differ by a fraction of a pixel after layout.
             var initial = new PixelSize((int)Math.Round(ClientSize.Width * RenderScaling),
@@ -298,6 +316,7 @@ internal sealed partial class PinWindow
         };
         view.PointerReleased += (_, e) =>
         {
+            if (compositorMove == e.Pointer) { compositorMove = null; middleDown = false; }
             if (resizing?.Pointer == e.Pointer && e.InitialPressMouseButton == MouseButton.Left)
             {
                 // Wayland gives us surface-local pointer coordinates. Moving
